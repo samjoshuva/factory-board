@@ -111,7 +111,7 @@ impl MetricKind {
             Self::GateBlocks => "gate blocks",
             Self::MoveRefusals => "refused moves",
             Self::ProvingFailures => "failed Proving runs",
-            Self::Reworks => "sends back to Building",
+            Self::Reworks => "sends back to the build",
             Self::MergeRefusals => "refused merges",
             Self::PullRequestWarnings => "pull request warnings",
         }
@@ -364,10 +364,7 @@ pub(crate) fn digest(state: &BoardState, since: Option<u64>, until: u64) -> Dige
                     if to.is_done() {
                         shipped += 1;
                     }
-                    let left_review = state
-                        .flow_of(card)
-                        .and_then(|f| f.phase(from.as_str()))
-                        .is_some_and(|p| p.step == crate::blueprint::StepType::Approval);
+                    let left_review = from == crate::blueprint::REVIEW;
                     if left_review && !to.is_done() {
                         reworks += 1;
                         lines.push(format!("sent back from {from} to {to} after review"));

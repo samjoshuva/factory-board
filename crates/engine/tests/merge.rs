@@ -53,7 +53,7 @@ fn in_review(fakes: &Fakes, method: &str, changed: [&[&str]; 2]) -> Engine {
             state.cards.push(Card {
                 id,
                 title: title.into(),
-                phase: Phase::new("Building"), waiting: true,
+                phase: Phase::new("Build"), waiting: true,
                 status: Status::Idle,
                 kind: CardKind::Ticket,
                 created_at: 0, origin: Default::default(),
@@ -80,7 +80,7 @@ fn in_review(fakes: &Fakes, method: &str, changed: [&[&str]; 2]) -> Engine {
         fakes.worktrees.set_changed_files(files);
         fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("s", &["Built it"], 0.1, 3));
         engine.dispatch(Command::StartRun { card: id, repo: "/repo".into(), prompt: None }).unwrap();
-        engine.dispatch(Command::MoveCard { card: id, to: Phase::new("Proving"), by: Mover::Agent }).unwrap();
+        engine.dispatch(Command::MoveCard { card: id, to: Phase::new("Checks"), by: Mover::Agent }).unwrap();
         engine.dispatch(Command::RunProving { card: id, repo: "/repo".into() }).unwrap();
         engine.dispatch(Command::SendToReview { card: id, approve_unproved: true }).unwrap();
     }
@@ -247,11 +247,11 @@ fn an_approval_does_not_cover_gated_files_that_a_later_rework_adds() {
     engine.dispatch(Command::ApproveMergeGate { card: review }).unwrap();
 
     // Rework of #2 now touches a migration too.
-    engine.dispatch(Command::MoveCard { card: 2, to: Phase::new("Building"), by: Mover::Founder }).unwrap();
+    engine.dispatch(Command::MoveCard { card: 2, to: Phase::new("Build"), by: Mover::Founder }).unwrap();
     fakes.worktrees.set_changed_files(&["db/migrations/002_more.sql"]);
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("s2", &["Reworked"], 0.1, 3));
     engine.dispatch(Command::ResumeRun { card: 2, repo: "/repo".into() }).unwrap();
-    engine.dispatch(Command::MoveCard { card: 2, to: Phase::new("Proving"), by: Mover::Agent }).unwrap();
+    engine.dispatch(Command::MoveCard { card: 2, to: Phase::new("Checks"), by: Mover::Agent }).unwrap();
     engine.dispatch(Command::RunProving { card: 2, repo: "/repo".into() }).unwrap();
     engine.dispatch(Command::SendToReview { card: 2, approve_unproved: true }).unwrap();
 
@@ -449,7 +449,7 @@ fn a_merge_refused_over_conflicts_can_be_sent_back_to_fix_them() {
     engine.dispatch(Command::FixConflicts { card: review, repo: "/repo".into() }).unwrap();
 
     assert!(!engine.card_page(review).unwrap().conflicted);
-    assert_eq!(engine.card_page(1).unwrap().card.phase, Phase::new("Building"));
+    assert_eq!(engine.card_page(1).unwrap().card.phase, Phase::new("Build"));
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("s2", &["Merged it"], 0.1, 3));
     engine.dispatch(Command::ResumeRun { card: 1, repo: "/repo".into() }).unwrap();
     let prompt = fakes.agent.requests.lock().unwrap().last().unwrap().prompt.clone();
@@ -476,7 +476,7 @@ fn with_the_orchestrator_on_a_conflict_goes_back_by_itself() {
 
         assert!(events.iter().any(|e| matches!(e, Event::MergeRefused { .. })));
         assert!(events.iter().any(|e| matches!(e, Event::ChangesRequested { review: r, card: 1 } if *r == review)), "{events:?}");
-        assert_eq!(phase(&engine, 1), Phase::new("Building"));
+        assert_eq!(phase(&engine, 1), Phase::new("Build"));
         assert!(!engine.card_page(review).unwrap().conflicted, "nothing left to press");
         let feedback = engine.state().proving[&1].feedback.clone().unwrap();
         assert!(feedback.contains("git merge origin/main"), "{feedback}");

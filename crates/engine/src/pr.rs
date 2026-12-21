@@ -10,7 +10,7 @@
 //!
 //! Grouped Tickets are each built on their own branch; the board merges those branches into the
 //! lead's before it pushes. [`Command::RequestChanges`] takes a pull request back: its new review
-//! comments and the founder's note go to the lead Ticket, which returns to Building.
+//! comments and the founder's note go to the lead Ticket, which returns to its build step.
 //!
 //! Credentials: the board pushes and opens the PR with the founder's `gh` login. The agent
 //! never gets that login or any merge power; see [`AGENT_GH_CONFIG_DIR`] and
@@ -740,7 +740,7 @@ impl Engine {
     }
 
     /// The founder asks for changes: the new review comments and the note go to the lead
-    /// Ticket, which moves back to Building and resumes its session. Comments from people
+    /// Ticket, which moves back to its build step and resumes its session. Comments from people
     /// without write access to the repo are left out, as they would steer the agent.
     /// Changes asked for at an approval with no pull request (a folder or local delivery): the
     /// card goes back to the phase that reworks it and the founder's note is what the agent reads.
@@ -751,7 +751,7 @@ impl Engine {
         }
         Self::require_in_review(next, &[card])?;
         let found = next.cards.iter().find(|c| c.id == card).cloned().expect("checked above");
-        let Some(rework) = next.rework_dest(&found) else {
+        let Some(rework) = next.back_dest(&found) else {
             return Err(EngineError::Invalid("this blueprint has no agent phase before the approval to send the card back to.".into()));
         };
         let record = next.proving.entry(card).or_default();
@@ -817,7 +817,7 @@ impl Engine {
         }
         Self::require_in_review(next, &pr.tickets)?;
         let lead = next.cards.iter().find(|c| c.id == pr.lead).cloned();
-        let Some(rework) = lead.as_ref().and_then(|c| next.rework_dest(c)) else {
+        let Some(rework) = lead.as_ref().and_then(|c| next.back_dest(c)) else {
             return Err(EngineError::Invalid(
                 "this blueprint has no agent phase before the review to send the card back to. Fix: make the change on its branch yourself.".into(),
             ));

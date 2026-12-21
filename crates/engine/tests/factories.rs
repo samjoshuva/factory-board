@@ -94,6 +94,7 @@ fn sample_file() -> FactoryFile {
         name: "Issue tracker factory".into(),
         description: "The tracker product.".into(),
         default_blueprint: Some("build".into()),
+        review_children: false,
         codebases: vec![
             FactoryCodebase { name: "api".into(), folder: "/work/api".into(), repo: Some("acme/api".into()), owns: "The HTTP API".into() },
             FactoryCodebase { name: "ui".into(), folder: "/work/ui".into(), repo: None, owns: "The React app".into() },

@@ -16,7 +16,7 @@ fn engine(fakes: &Fakes, services: &str) -> Engine {
     fakes.worktrees.set_changed_files(&["tests/plan.rs"]);
     {
         let mut state = fakes.store.saved.lock().unwrap();
-        state.cards.push(Card { id: 7, title: "Plan steps".into(), phase: Phase::new("Building"), waiting: true, status: Status::Idle, kind: Default::default(), created_at: 0 , origin: Default::default()});
+        state.cards.push(Card { id: 7, title: "Plan steps".into(), phase: Phase::new("Build"), waiting: true, status: Status::Idle, kind: Default::default(), created_at: 0 , origin: Default::default()});
         state.github.issues.entry(7).or_default().body = "Body\n\n## Acceptance criteria\n\n1. A step is refused\n".into();
         state.plans.insert(
             7,
@@ -41,7 +41,7 @@ fn build(engine: &mut Engine) {
 }
 
 fn prove(engine: &mut Engine) -> factory_board_engine::ProvingRecord {
-    engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Proving"), by: Mover::Agent }).unwrap();
+    engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Checks"), by: Mover::Agent }).unwrap();
     engine.dispatch(Command::RunProving { card: 7, repo: "/repo".into() }).unwrap();
     engine.card_page(7).unwrap().proving.unwrap()
 }

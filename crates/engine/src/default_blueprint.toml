@@ -1,35 +1,16 @@
-# The software blueprint Factory ships with. A team copies this and makes it their own.
-# Project commands (checks, proof) stay in each repo's factory.toml. A repo with a blueprint.toml
-# uses that instead; skills, prompts and the retry limit it leaves out come from factory.toml.
+# What a Project without a blueprint file runs: plan, build, and merge once you approve. It needs no
+# skills. After the last step the board runs its Checks, then stops in Review for you.
 
-version = 1
-default = "software"
+version = 2
 
 [blueprints.software]
-agent = "claude"
+deliver = "pull request"
 
-[[blueprints.software.phases]]
-name = "Planning"
-step = "agent"
-wait = true
+[[blueprints.software.steps]]
+name = "Plan"
+do = "Write a short plan for the ticket: the steps, the files they touch and how each acceptance criterion will be proved. List anything the request leaves open as a question to answer before it is built."
+approve = true
 
-[[blueprints.software.phases]]
-name = "Building"
-step = "agent"
-
-[[blueprints.software.phases]]
-name = "Proving"
-step = "checks"
-project_checks = true
-judge_criteria = true
-review = true
-on_fail = { back_to = "Building" }
-
-[[blueprints.software.phases]]
-name = "Review"
-step = "approval"
-
-[[blueprints.software.phases]]
-name = "Merge"
-step = "deliver"
-pull_request = true
+[[blueprints.software.steps]]
+name = "Build"
+do = "Build the approved plan in small tested steps and commit them on this branch. Fix anything the checks or the review sent back."

@@ -15,7 +15,7 @@ fn board(fakes: &Fakes) -> Engine {
         state.cards.push(Card {
             id: 7,
             title: "Export".into(),
-            phase: Phase::new("Building"),
+            phase: Phase::new("Build"),
             waiting: true,
             status: Status::Idle,
             kind: Default::default(),
@@ -61,7 +61,7 @@ fn a_clean_build_goes_on_to_proving_without_anyone_asking() {
     engine.dispatch(Command::RunChain { card: 7, repo: "/repo".into(), prompt: None, resume: false }).unwrap();
 
     assert!(engine.state().proving.get(&7).is_some_and(|p| !p.runs.is_empty()), "its checks ran");
-    assert_ne!(here(&engine).0, Phase::new("Building"));
+    assert_ne!(here(&engine).0, Phase::new("Build"));
 }
 
 #[test]

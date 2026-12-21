@@ -29,7 +29,7 @@ fn put(fakes: &Fakes, id: u64, phase: &str, waiting: bool) {
         origin: Default::default(),
     });
     state.github.issues.entry(id).or_default().body = BODY.into();
-    if phase == "Building" {
+    if phase == "Build" {
         state.plans.insert(
             id,
             Plan {
@@ -97,7 +97,7 @@ fn carry_on(engine: &mut Engine) -> Vec<u64> {
 fn a_build_stopped_by_the_limit_is_paused_and_carries_on_in_its_session_after_the_reset() {
     let fakes = Fakes::new();
     project(&fakes, 1);
-    put(&fakes, 7, "Building", true);
+    put(&fakes, 7, "Build", true);
     script(&fakes, [limited("s1")]);
     let mut engine = open(&fakes, NOW);
 
@@ -132,7 +132,7 @@ fn a_build_stopped_by_the_limit_is_paused_and_carries_on_in_its_session_after_th
 fn meeting_the_limit_again_waits_again_and_repeats_the_task_once() {
     let fakes = Fakes::new();
     project(&fakes, 1);
-    put(&fakes, 7, "Building", true);
+    put(&fakes, 7, "Build", true);
     script(&fakes, [limited("s1"), ScriptedRun::at_usage_limit("s1", Some(AFTER + 5_000)), built("s1")]);
     build(&mut open(&fakes, NOW), 7).unwrap();
 
@@ -150,9 +150,9 @@ fn work_asked_for_during_the_pause_is_kept_and_started_a_few_at_a_time() {
     let fakes = Fakes::new();
     project(&fakes, 1);
     for id in [7, 8] {
-        put(&fakes, id, "Building", true);
+        put(&fakes, id, "Build", true);
     }
-    put(&fakes, 9, "Planning", false);
+    put(&fakes, 9, "Plan", false);
     script(&fakes, [limited("s1")]);
     let mut engine = open(&fakes, NOW);
     build(&mut engine, 7).unwrap();
@@ -178,7 +178,7 @@ fn work_asked_for_during_the_pause_is_kept_and_started_a_few_at_a_time() {
 fn a_person_who_moves_or_puts_off_a_held_card_decides() {
     let fakes = Fakes::new();
     project(&fakes, 2);
-    put(&fakes, 7, "Building", true);
+    put(&fakes, 7, "Build", true);
     script(&fakes, [limited("s1")]);
     let mut engine = open(&fakes, NOW);
     build(&mut engine, 7).unwrap();
@@ -193,7 +193,7 @@ fn a_person_who_moves_or_puts_off_a_held_card_decides() {
 fn proving_stopped_by_the_limit_spends_no_retry_and_runs_again() {
     let fakes = Fakes::new();
     project(&fakes, 1);
-    put(&fakes, 7, "Building", true);
+    put(&fakes, 7, "Build", true);
     // The build, then the reviewer that reads its change.
     script(&fakes, [built("s1"), limited("review")]);
     let mut engine = open(&fakes, NOW);
@@ -206,7 +206,7 @@ fn proving_stopped_by_the_limit_spends_no_retry_and_runs_again() {
     let record = &engine.state().proving[&7];
     assert_eq!((record.retries_used, record.stopped.clone(), record.runs.len()), (0, None, 0));
     assert_eq!(status(&engine, 7), Status::Idle);
-    assert_eq!(engine.state().cards[0].phase, "Proving");
+    assert_eq!(engine.state().cards[0].phase, "Checks");
 
     fakes.agent.reviewer_finds_nothing();
     let mut engine = open(&fakes, AFTER);
@@ -247,15 +247,15 @@ fn the_orchestrator_pauses_without_counting_a_failure_and_looks_again_after_the_
 fn a_worker_at_the_limit_is_left_to_carry_on_and_is_no_news_to_the_orchestrator() {
     let fakes = Fakes::new();
     project(&fakes, 1);
-    put(&fakes, 7, "Building", true);
-    put(&fakes, 8, "Building", true);
+    put(&fakes, 7, "Build", true);
+    put(&fakes, 8, "Build", true);
     let mut engine = orchestrated(&fakes, NOW);
     let start = Attempt::board("start_worker", json!({"card": 7, "brief": "Add the export first."}));
     script(&fakes, [ScriptedRun::attempting("o", vec![start]), limited("s1")]);
     engine.dispatch(Command::WakeOrchestrator { repo: REPO.into() }).unwrap();
 
     assert!(engine.state().orchestrator.wakes.is_empty(), "{:?}", engine.state().orchestrator.wakes);
-    engine.dispatch(Command::CheckWaits).unwrap();
+    engine.dispatch(Command::CheckBoard).unwrap();
     assert!(engine.state().orchestrator.wakes.is_empty(), "it is not pressed to fill slots during the pause");
 
     // After the reset the Worker's card is not the Orchestrator's to touch.
@@ -276,8 +276,8 @@ fn a_worker_at_the_limit_is_left_to_carry_on_and_is_no_news_to_the_orchestrator(
 fn work_the_orchestrator_asked_for_waits_for_the_reset_with_its_brief() {
     let fakes = Fakes::new();
     project(&fakes, 2);
-    put(&fakes, 7, "Building", true);
-    put(&fakes, 8, "Building", true);
+    put(&fakes, 7, "Build", true);
+    put(&fakes, 8, "Build", true);
     let mut engine = orchestrated(&fakes, NOW);
     let start = |card: u64| Attempt::board("start_worker", json!({"card": card, "brief": format!("Brief for {card}.")}));
     script(&fakes, [ScriptedRun::attempting("o", vec![start(7), start(8)]), limited("s1")]);
@@ -296,7 +296,7 @@ fn work_the_orchestrator_asked_for_waits_for_the_reset_with_its_brief() {
 fn with_no_reset_time_it_tries_again_later_and_later() {
     let fakes = Fakes::new();
     project(&fakes, 1);
-    put(&fakes, 7, "Building", true);
+    put(&fakes, 7, "Build", true);
     script(&fakes, (0..5).map(|_| ScriptedRun::at_usage_limit("s1", None)));
     let mut engine = open(&fakes, NOW);
     let events = build(&mut engine, 7).unwrap();
@@ -315,7 +315,7 @@ fn with_no_reset_time_it_tries_again_later_and_later() {
 fn the_founder_can_end_the_pause() {
     let fakes = Fakes::new();
     project(&fakes, 1);
-    put(&fakes, 7, "Building", true);
+    put(&fakes, 7, "Build", true);
     script(&fakes, [limited("s1"), built("s1")]);
     let mut engine = open(&fakes, NOW);
     build(&mut engine, 7).unwrap();
@@ -328,7 +328,7 @@ fn the_founder_can_end_the_pause() {
 #[test]
 fn a_done_check_at_the_limit_is_still_due() {
     const NOTES: &str = "/notes";
-    const FLOW: &str = "version = 1\ndefault = \"letter\"\n\n[blueprints.letter]\n\n[[blueprints.letter.phases]]\nname = \"Reply\"\nstep = \"agent\"\ndone_when = \"reply.txt answers the letter\"\n\n[[blueprints.letter.phases]]\nname = \"Read\"\nstep = \"approval\"\n";
+    const FLOW: &str = "version = 2\n\n[blueprints.letter]\n\n[[blueprints.letter.steps]]\nname = \"Reply\"\ncheck = [\"reply.txt answers the letter\"]\n";
     let fakes = Fakes::new();
     fakes.folders.set_folder(NOTES, false);
     fakes.repo.put("blueprint.toml", FLOW);
@@ -345,14 +345,14 @@ fn a_done_check_at_the_limit_is_still_due() {
     script(&fakes, [ScriptedRun { messages: vec![AgentMessage::Done(done)], outcome: RunOutcome::Completed, attempts: vec![] }]);
     let mut engine = open(&fakes, AFTER);
     assert_eq!(carry_on(&mut engine), [card]);
-    assert_eq!(engine.state().cards[0].phase, "Read");
+    assert_eq!(engine.state().cards[0].phase, "Review");
 }
 
 #[test]
 fn a_retro_at_the_limit_runs_again_on_the_same_card() {
     let fakes = Fakes::new();
     project(&fakes, 1);
-    put(&fakes, 7, "Building", true);
+    put(&fakes, 7, "Build", true);
     let mut engine = open(&fakes, NOW);
     engine.dispatch(Command::ConnectRepo { repo: "me/board".into() }).unwrap();
     script(&fakes, [limited("r")]);
@@ -385,13 +385,13 @@ fn a_setup_at_the_limit_keeps_the_words_and_says_why() {
 fn what_an_older_version_recorded_as_failed_at_the_limit_carries_on_too() {
     let fakes = Fakes::new();
     project(&fakes, 2);
-    put(&fakes, 7, "Building", true);
+    put(&fakes, 7, "Build", true);
     script(&fakes, [built("s1")]);
     let mut engine = orchestrated(&fakes, NOW);
     build(&mut engine, 7).unwrap();
     {
         let mut saved = fakes.store.saved.lock().unwrap();
-        saved.cards[0].phase = Phase::new("Proving");
+        saved.cards[0].phase = Phase::new("Checks");
         saved.cards[0].status = Status::NeedsYou;
         saved.proving.entry(7).or_default().stopped = Some("Environment problem, no retry spent: The criteria judge failed: You've hit your 5-hour limit \u{b7} resets 6:40pm (Asia/Calcutta) Then run Proving again.".into());
         saved.orchestrator.failure = Some("The Orchestrator failed: You've hit your 5-hour limit \u{b7} resets 6:40pm (Asia/Calcutta). Fix: check that Claude Code is installed.".into());

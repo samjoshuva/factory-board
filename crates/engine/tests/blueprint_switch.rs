@@ -6,12 +6,7 @@ use factory_board_engine::blueprint::DEFAULT_BLUEPRINT;
 use factory_board_engine::{Command, Engine, Mover, Phase};
 
 fn flow(name: &str, label: &str, first: &str) -> String {
-    format!(
-        "[blueprints.{name}]\nlabels = [\"{label}\"]\n\
-         [[blueprints.{name}.phases]]\nname = \"{first}\"\nstep = \"agent\"\n\
-         [[blueprints.{name}.phases]]\nname = \"Sign-off\"\nstep = \"approval\"\n\
-         [[blueprints.{name}.phases]]\nname = \"Ship\"\nstep = \"deliver\"\npull_request = true\n"
-    )
+    format!("[blueprints.{name}]\nlabels = [\"{label}\"]\ndeliver = \"folder\"\n[[blueprints.{name}.steps]]\nname = \"{first}\"\n")
 }
 
 /// The built-in "software" Blueprint plus "hotfix" and "docs".
@@ -46,8 +41,8 @@ fn each_blueprint_shows_its_own_columns_and_only_its_own_cards() {
     let plain = import(&fakes, &mut engine, "Plain", &["inbox"]);
     let urgent = import(&fakes, &mut engine, "Urgent", &["inbox", "hotfix"]);
 
-    assert_eq!(names(&engine, "software"), ["Inbox", "Planning", "Building", "Proving", "Review", "Merge", "Done"]);
-    assert_eq!(names(&engine, "hotfix"), ["Inbox", "Fixing", "Sign-off", "Ship", "Done"]);
+    assert_eq!(names(&engine, "software"), ["Inbox", "Plan", "Build", "Checks", "Review", "Done"]);
+    assert_eq!(names(&engine, "hotfix"), ["Inbox", "Fixing", "Review", "Done"]);
     assert_eq!(ids(&engine, "software"), [plain]);
     assert_eq!(ids(&engine, "hotfix"), [urgent]);
     // The plain board is the default Blueprint's.
@@ -84,7 +79,7 @@ fn a_card_matching_two_blueprints_is_refused_naming_both_and_stays_visible() {
     let both = import(&fakes, &mut engine, "Both", &["inbox", "hotfix", "docs"]);
 
     let refused = engine
-        .dispatch(Command::MoveCard { card: both, to: Phase::new("Planning"), by: Mover::Founder })
+        .dispatch(Command::MoveCard { card: both, to: Phase::new("Plan"), by: Mover::Founder })
         .unwrap_err()
         .to_string();
     assert!(refused.contains("\"docs\"") && refused.contains("\"hotfix\""), "{refused}");

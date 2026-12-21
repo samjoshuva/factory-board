@@ -10,7 +10,7 @@ const TOML: &str = "[repo]\nbase_branch = \"main\"\n\n[gates]\noutward_allow = [
 fn card(id: u64, phase: Phase, status: Status) -> Card {
     // `Ready` stands for a card waiting inside Building.
     let waiting = phase == "Ready";
-    let phase = if waiting { Phase::new("Building") } else { phase };
+    let phase = if waiting { Phase::new("Build") } else { phase };
     Card { id, title: format!("card {id}"), phase, waiting, status, kind: CardKind::Ticket, created_at: 0, origin: Default::default() }
 }
 
@@ -22,7 +22,7 @@ fn seed(fakes: &Fakes, cards: Vec<Card>) {
 #[test]
 fn a_run_left_running_by_a_crash_is_failed_with_a_plain_timeline_entry() {
     let fakes = Fakes::new();
-    seed(&fakes, vec![card(1, Phase::new("Building"), Status::Running)]);
+    seed(&fakes, vec![card(1, Phase::new("Build"), Status::Running)]);
     fakes.store.saved.lock().unwrap().runs.insert(
         1,
         RunRecord { state: RunState::Running, worktree: Some("/w".into()), session_id: Some("s".into()), ..Default::default() },
@@ -47,7 +47,7 @@ fn a_run_left_running_by_a_crash_is_failed_with_a_plain_timeline_entry() {
 #[test]
 fn a_planning_or_proving_run_cut_off_by_a_crash_is_recovered_too() {
     let fakes = Fakes::new();
-    seed(&fakes, vec![card(1, Phase::new("Planning"), Status::Running), card(2, Phase::new("Proving"), Status::Running)]);
+    seed(&fakes, vec![card(1, Phase::new("Plan"), Status::Running), card(2, Phase::new("Checks"), Status::Running)]);
 
     let engine = Engine::new(fakes.ports(5)).unwrap();
 
@@ -82,7 +82,7 @@ fn a_run_waiting_at_a_gate_is_not_a_crash_and_keeps_its_approval() {
 #[test]
 fn a_recovered_card_can_be_resumed_by_the_founder() {
     let fakes = Fakes::new();
-    seed(&fakes, vec![card(1, Phase::new("Building"), Status::Running)]);
+    seed(&fakes, vec![card(1, Phase::new("Build"), Status::Running)]);
     fakes.store.saved.lock().unwrap().runs.insert(
         1,
         RunRecord { state: RunState::Running, worktree: Some("/w".into()), session_id: Some("s".into()), ..Default::default() },
@@ -100,7 +100,7 @@ fn recovery_notifies_once_and_a_restart_does_not_repeat_old_notices() {
     let fakes = Fakes::new();
     seed(
         &fakes,
-        vec![card(1, Phase::new("Building"), Status::Running), card(2, Phase::new("Planning"), Status::NeedsYou)],
+        vec![card(1, Phase::new("Build"), Status::Running), card(2, Phase::new("Plan"), Status::NeedsYou)],
     );
     let mut engine = Engine::new(fakes.ports(5)).unwrap();
 

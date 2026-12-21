@@ -224,7 +224,7 @@ fn ready() -> (Fakes, Engine, u64, String) {
     let (fakes, engine, id, key) = ticket();
     let mut state = engine.state().clone();
     let card = state.cards.iter_mut().find(|c| c.id == id).unwrap();
-    (card.phase, card.waiting, card.status) = (Phase::new("Building"), true, Status::Idle);
+    (card.phase, card.waiting, card.status) = (Phase::new("Build"), true, Status::Idle);
     state.plans.insert(
         id,
         Plan {
@@ -248,7 +248,7 @@ fn build(fakes: &Fakes, engine: &mut Engine, id: u64) {
     fakes.worktrees.set_changed_files(&["src/app.ts"]);
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("s", &["Built it"], 0.1, 3));
     engine.dispatch(Command::StartRun { card: id, repo: "/repo".into(), prompt: None }).unwrap();
-    engine.dispatch(Command::MoveCard { card: id, to: Phase::new("Proving"), by: Mover::Agent }).unwrap();
+    engine.dispatch(Command::MoveCard { card: id, to: Phase::new("Checks"), by: Mover::Agent }).unwrap();
     engine.dispatch(Command::RunProving { card: id, repo: "/repo".into() }).unwrap();
     engine.dispatch(Command::SendToReview { card: id, approve_unproved: true }).unwrap();
 }
@@ -260,7 +260,7 @@ fn each_change_of_stage_writes_the_tasks_status_once() {
 
     build(&fakes, &mut engine, id);
     sync(&mut engine);
-    move_to(&mut engine, id, "Building");
+    move_to(&mut engine, id, "Build");
     sync(&mut engine);
     move_to(&mut engine, id, "Done");
     sync(&mut engine);
@@ -294,7 +294,7 @@ fn only_the_latest_status_waits_while_offline() {
 fn a_persons_status_wins_and_the_card_follows_it() {
     let (fakes, mut engine, id, key) = ticket();
     fakes.tasks.refuse(Some("offline"));
-    move_to(&mut engine, id, "Building");
+    move_to(&mut engine, id, "Build");
     fakes.tasks.refuse(None);
     fakes.tasks.edit(&key, |i| i.status = Some(WorkStatus::Done));
 
@@ -311,7 +311,7 @@ fn status_writing_can_be_turned_off() {
     let (fakes, mut engine, id, key) = ticket();
     engine.dispatch(Command::SetSourceWrites { status: false, results: true }).unwrap();
 
-    move_to(&mut engine, id, "Building");
+    move_to(&mut engine, id, "Build");
     move_to(&mut engine, id, "Done");
     sync(&mut engine);
 
@@ -321,7 +321,7 @@ fn status_writing_can_be_turned_off() {
 }
 
 fn finish(engine: &mut Engine, id: u64) {
-    move_to(engine, id, "Building");
+    move_to(engine, id, "Build");
     move_to(engine, id, "Done");
 }
 
@@ -331,7 +331,7 @@ fn a_finished_card_leaves_its_result_once_and_shows_it() {
     finish(&mut engine, id);
     sync(&mut engine);
     let mut later = Engine::new(fakes.ports(200)).unwrap();
-    move_to(&mut later, id, "Building");
+    move_to(&mut later, id, "Build");
     move_to(&mut later, id, "Done");
     sync(&mut later);
 
@@ -411,10 +411,10 @@ fn criteria_written_on_the_board_reach_the_tasks_text() {
     assert!(fakes.tasks.item(&fakes.tasks.keys()[0]).body.contains("It exports"));
 }
 
-/// The Ticket in Planning with a plan that splits it in two.
+/// The Ticket in Plan with a plan that splits it in two.
 fn split(fakes: &Fakes, engine: &Engine, id: u64) -> Engine {
     let mut state = engine.state().clone();
-    state.cards.iter_mut().find(|c| c.id == id).unwrap().phase = Phase::new("Planning");
+    state.cards.iter_mut().find(|c| c.id == id).unwrap().phase = Phase::new("Plan");
     let child = |title: &str| ChildDraft { title: title.into(), criteria: vec![format!("{title} works")], codebase: None };
     state.plans.insert(
         id,

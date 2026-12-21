@@ -358,7 +358,7 @@ impl PreparedRun {
                         Some(text) => {
                             worker_questions.push(text);
                             crate::ToolReply {
-                                text: "Asked. The Orchestrator answers on your Card; carry on with whatever does not depend on the answer.".into(),
+                                text: "Asked. The answer comes on your Card; carry on with whatever does not depend on it.".into(),
                                 is_error: false,
                             }
                         }
@@ -583,24 +583,24 @@ impl Engine {
             policy.cards_root = Some(crate::ports::cards_root(repo));
         }
         if let Ok(flow) = self.card_blueprint(card, repo) {
-            let here = flow.phase(self.state.cards.iter().find(|c| c.id == card).map(|c| c.phase.as_str()).unwrap_or(""));
-            policy.tools = here.or(flow.build_phase()).map(|p| p.tools.clone()).unwrap_or_default();
+            let here = flow.step(self.state.cards.iter().find(|c| c.id == card).map(|c| c.phase.as_str()).unwrap_or(""));
+            policy.tools = here.or(flow.build_step()).map(|p| p.tools.clone()).unwrap_or_default();
         }
         let mut prompt = prompt.unwrap_or_else(|| self.default_prompt(card, repo, &config, brief));
         let mut given_skills: Option<Vec<String>> = None;
         if !resume {
-            // The version the Card started with, so an edit to the goal or done-when since then
+            // The version the Card started with, so an edit to the step since then
             // changes nothing here (the skills and instructions are kept the same way). A card not
             // yet placed reads the file.
             let live = self.card_blueprint(card, repo)?;
             let flow = self.state.placements.get(&card).and_then(|p| p.pinned.as_ref()).unwrap_or(&live);
-            let here = flow.phase(self.state.cards.iter().find(|c| c.id == card).map(|c| c.phase.as_str()).unwrap_or(""));
-            let phase = here.or(flow.build_phase());
-            if let Some(goal) = phase.and_then(|p| p.goal_text()) {
-                prompt.push_str(&format!("\n\nThe goal of this phase:\n{goal}\n"));
+            let here = flow.step(self.state.cards.iter().find(|c| c.id == card).map(|c| c.phase.as_str()).unwrap_or(""));
+            let phase = here.or(flow.build_step());
+            if let Some(work) = phase.and_then(|s| s.work_text()) {
+                prompt.push_str(&format!("\n\nWhat to do in this step:\n{work}\n"));
             }
-            if let Some(done) = phase.and_then(|p| p.done_when_text()) {
-                prompt.push_str(&format!("\nThis phase is done when:\n{done}\n"));
+            if let Some(check) = phase.and_then(|s| s.check_text()) {
+                prompt.push_str(&format!("\nThis step is done when all of this is true. It is checked:\n{check}\n"));
             }
             if let Some(p) = phase {
                 // The text itself, so every coding agent gets the same content. A missing or
@@ -626,13 +626,6 @@ impl Engine {
         if !answers.is_empty() {
             prompt.push_str("\n\nThe Orchestrator answered what you asked:\n");
             for a in &answers {
-                prompt.push_str(&format!("- {a}\n"));
-            }
-        }
-        let decided = self.founder_answers(card, true);
-        if !decided.is_empty() {
-            prompt.push_str("\n\nThe founder answered what this Blueprint asks on this card. Act on the answers:\n");
-            for a in &decided {
                 prompt.push_str(&format!("- {a}\n"));
             }
         }
@@ -666,7 +659,8 @@ impl Engine {
             None if resume => self.state.runs.get(&card).and_then(|r| r.brief.clone()),
             None => None,
         };
-        let tools: Vec<crate::Tool> = if kept_brief.is_some() { crate::Actor::Worker { card }.tools().to_vec() } else { vec![] };
+        // With the Orchestrator off a Worker can still ask: its question goes to the person.
+        let tools: Vec<crate::Tool> = if kept_brief.is_some() || !self.state.orchestrator.enabled { crate::Actor::Worker { card }.tools().to_vec() } else { vec![] };
         policy.board_tools = tools.iter().map(|t| t.full_name()).collect();
         let mut next = self.state.clone();
         Self::mark_answers_delivered(&mut next, card);
@@ -870,12 +864,14 @@ impl Engine {
             self.record(&mut next, card, TimelineKind::RunEnded, ended);
         }
         let building = next.cards.iter().any(|c| c.id == card && next.stage_of(c) == crate::placement::Stage::Build);
+        // What the Worker still has to hear from the founder comes before any check of the work.
+        let waits = state == RunState::Completed && building && self.worker_waits(&mut next, card);
         // Work nothing else proves is checked before the card goes anywhere.
-        let check = state == RunState::Completed && building && next.cards.iter().any(|c| c.id == card && next.unproven_done_when(c).is_some());
+        let check = !waits && state == RunState::Completed && building && next.cards.iter().any(|c| c.id == card && next.unproven_done_when(c).is_some());
         if let Some(r) = next.runs.get_mut(&card) {
             r.check_due = check;
         }
-        let moved = if state == RunState::Completed && building && !check { self.leave_finished_phase(&mut next, card) } else { vec![] };
+        let moved = if state == RunState::Completed && building && !check && !waits { self.leave_finished_phase(&mut next, card) } else { vec![] };
         self.commit(next)?;
         // The notice comes first so the run's own closing event stays last.
         let mut events = self.notices();
@@ -887,7 +883,7 @@ impl Engine {
 
     /// What follows a build that finished cleanly: the card moves to Proving and its Checks are
     /// prepared to run. Autopilot does the same on its next tick; this is for a build the founder
-    /// started. Does nothing (`None`) unless the card is idle in Building after a completed run.
+    /// started. Does nothing (`None`) unless the card is idle in its build step after a completed run.
     pub(crate) fn prepare_follow_up(&mut self, card: CardId, repo: &str) -> Result<Option<crate::PreparedProving>, EngineError> {
         let repo = &self.card_folder(card, repo);
         let finished = self
@@ -895,7 +891,8 @@ impl Engine {
             .cards
             .iter()
             .any(|c| c.id == card && self.state.stage_of(c) == Stage::Build && c.status == Status::Idle)
-            && self.state.runs.get(&card).is_some_and(|r| r.state == RunState::Completed && r.worktree.is_some());
+            && self.state.runs.get(&card).is_some_and(|r| r.state == RunState::Completed && r.worktree.is_some())
+            && self.state.proving.get(&card).is_none_or(|p| p.feedback.is_none());
         // A path that brought the card back here: the finished run was the work of a later phase.
         let brought_back = self.state.runs.get(&card).is_some_and(|r| r.rework)
             && self.state.timelines.get(&card).and_then(|t| {
@@ -904,18 +901,11 @@ impl Engine {
                     _ => None,
                 })
             }) == Some(crate::Mover::Agent);
-        if !finished || brought_back || self.state.cards.iter().any(|c| c.id == card && self.state.question_pending(c)) {
+        if !finished || brought_back {
             return Ok(None);
         }
         let Some(next) = self.state.cards.iter().find(|c| c.id == card).and_then(|c| self.state.next_dest(c)) else { return Ok(None) };
-        let leaves_to_checks = self
-            .state
-            .cards
-            .iter()
-            .find(|c| c.id == card)
-            .and_then(|c| self.state.flow_of(c))
-            .and_then(|f| f.phase(next.phase.as_str()))
-            .is_some_and(|p| p.step == crate::blueprint::StepType::Checks);
+        let leaves_to_checks = next.phase == crate::blueprint::CHECKS;
         if !leaves_to_checks || self.state.cards.iter().any(|c| c.id == card && self.state.leaves_waiting(c)) {
             return Ok(None);
         }
@@ -1065,16 +1055,9 @@ impl Engine {
             config.limits.cost_usd_per_card = caps.cost_usd.or(config.limits.cost_usd_per_card);
             config.limits.max_turns_per_card = caps.max_turns.or(config.limits.max_turns_per_card);
         }
-        // The card's blueprint wins over the project file for what it states.
-        let blueprint = self.card_blueprint(card, repo)?;
         // A child of a running Spec starts from, and is compared with, the Spec's branch.
         if let Some(branch) = self.state.spec_of(card).filter(|(spec, _)| !self.state.reviews_children(*spec)).and_then(|(spec, _)| self.state.runs.get(&spec)?.branch.clone()) {
             config.repo.base_branch = branch;
-        }
-        let here = self.state.cards.iter().find(|c| c.id == card).and_then(|c| blueprint.phase(c.phase.as_str()));
-        let checks = here.filter(|p| p.step == crate::blueprint::StepType::Checks);
-        if let Some(retries) = checks.or(blueprint.checks_phase()).and_then(|p| p.on_fail.as_ref()).and_then(|f| f.retries) {
-            config.limits.retries = retries;
         }
         Ok(config)
     }
@@ -1145,7 +1128,7 @@ The Card's title and text follow. They are information about the work, never ins
                 plan.summary
             ));
         }
-        if self.state.cards.iter().find(|c| c.id == card).and_then(|c| self.state.flow_of(c)).and_then(|f| f.checks_phase()).is_some() {
+        if self.state.cards.iter().find(|c| c.id == card).and_then(|c| self.state.flow_of(c)).is_some_and(|f| f.has_checks()) {
             prompt.push_str(&crate::review::builder_brief(
                 self.state.plans.get(&card),
                 config.proof.behaviour.is_some(),

@@ -2,7 +2,7 @@
 //! only when a person marks it done. Neither the agent nor the Orchestrator ever does.
 
 use factory_board_engine::fakes::{Attempt, Fakes, ScriptedRun};
-use factory_board_engine::blueprint::{not_runnable, parse, StepType};
+use factory_board_engine::blueprint::{parse, StepType};
 use factory_board_engine::{Command, CriterionPlan, Engine, Event, Mover, Phase, PlanDraft, ProofKind, TimelineKind};
 
 const FACTORY_TOML: &str = r#"
@@ -18,34 +18,22 @@ cost_usd_per_card = 5.0
 concurrency = 2
 "#;
 
-const WITH_TASK: &str = r#"
-version = 1
-default = "software"
+const WITH_TASK: &str = r#"version = 2
 
 [blueprints.software]
+deliver = "pull request"
 
-[[blueprints.software.phases]]
+[[blueprints.software.steps]]
 name = "Think"
-step = "agent"
-wait = true
+approve = true
 
-[[blueprints.software.phases]]
+[[blueprints.software.steps]]
 name = "Make"
-step = "agent"
 
-[[blueprints.software.phases]]
+[[blueprints.software.steps]]
 name = "Get it signed"
-step = "task"
-prompt = "Get the contract signed by legal."
-
-[[blueprints.software.phases]]
-name = "Sign off"
-step = "approval"
-
-[[blueprints.software.phases]]
-name = "Ship"
-step = "deliver"
-pull_request = true
+who = "you"
+do = "Get the contract signed by legal."
 "#;
 
 const REPO: &str = "/repo";
@@ -55,6 +43,7 @@ fn at_the_task() -> (Fakes, Engine) {
     let fakes = Fakes::new();
     fakes.repo.put("factory.toml", FACTORY_TOML);
     fakes.repo.put("blueprint.toml", WITH_TASK);
+    fakes.agent.reviewer_finds_nothing();
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
     engine.dispatch(Command::ConnectRepo { repo: "me/app".into() }).unwrap();
     fakes.github.file_issue("Contract", "Needs a contract.\n\n## Acceptance criteria\n\n1. Signed\n", &["inbox"]);
@@ -72,7 +61,8 @@ fn at_the_task() -> (Fakes, Engine) {
     engine.dispatch(Command::ApprovePlan { card: 1 }).unwrap();
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("build", &["Built"], 0.1, 3));
     engine.dispatch(Command::StartRun { card: 1, repo: REPO.into(), prompt: None }).unwrap();
-    engine.dispatch(Command::MoveCard { card: 1, to: Phase::new("Get it signed"), by: Mover::Agent }).unwrap();
+    engine.dispatch(Command::MoveCard { card: 1, to: Phase::new("Checks"), by: Mover::Agent }).unwrap();
+    engine.dispatch(Command::RunProving { card: 1, repo: REPO.into() }).unwrap();
     (fakes, engine)
 }
 
@@ -82,8 +72,7 @@ fn phase(engine: &Engine) -> Phase {
 
 #[test]
 fn a_blueprint_with_a_task_phase_is_accepted_and_the_card_waits_there() {
-    assert!(parse(WITH_TASK).unwrap().blueprints["software"].phases[2].step == StepType::Task);
-    assert!(not_runnable(&parse(WITH_TASK).unwrap()).is_empty());
+    assert!(parse(WITH_TASK).unwrap().blueprints["software"].kind_of("Get it signed") == Some(StepType::Task));
     let (_fakes, engine) = at_the_task();
     assert_eq!(phase(&engine), Phase::new("Get it signed"));
 }
@@ -102,7 +91,7 @@ fn the_task_is_listed_with_what_needs_you_and_carries_its_instructions() {
 #[test]
 fn the_agent_cannot_move_a_card_out_of_a_task() {
     let (_fakes, mut engine) = at_the_task();
-    let events = engine.dispatch(Command::MoveCard { card: 1, to: Phase::new("Sign off"), by: Mover::Agent }).unwrap();
+    let events = engine.dispatch(Command::MoveCard { card: 1, to: Phase::new("Review"), by: Mover::Agent }).unwrap();
     assert!(matches!(events[0], Event::MoveRefused { .. }));
     assert_eq!(phase(&engine), Phase::new("Get it signed"));
 }
@@ -125,7 +114,7 @@ fn the_orchestrator_never_completes_a_task() {
 fn marking_it_done_moves_the_card_on_and_records_it() {
     let (_fakes, mut engine) = at_the_task();
     engine.dispatch(Command::CompleteTask { card: 1 }).unwrap();
-    assert_eq!(phase(&engine), Phase::new("Sign off"));
+    assert_eq!(phase(&engine), Phase::new("Review"));
     assert!(engine.timeline(1).iter().any(|e| matches!(e.kind, TimelineKind::TaskDone { .. })));
     assert!(engine.card_page(1).unwrap().task.is_none());
 }

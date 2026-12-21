@@ -233,12 +233,12 @@ impl Engine {
         Ok(out)
     }
 
-    /// `(skill, "blueprint / phase")` for every agent phase that names a skill.
+    /// `(skill, "blueprint / step")` for every step that names a skill.
     fn skill_usage(&self, repo: &str) -> Vec<(String, String)> {
         let Ok(file) = self.project_blueprints(repo) else { return vec![] };
         let mut out = vec![];
         for (wname, w) in &file.blueprints {
-            for p in &w.phases {
+            for p in &w.steps {
                 let at = format!("{wname} / {}", p.name);
                 for s in &p.skills {
                     out.push((s.clone(), at.clone()));
@@ -265,11 +265,11 @@ impl Engine {
         Some(PinnedSkill { content, files })
     }
 
-    /// The text of every usable skill the phases of a Blueprint name, as the Project has it now.
+    /// The text of every usable skill the steps of a Blueprint name, as the Project has it now.
     /// This is the skills half of a Blueprint version; a skill that cannot be used is left out.
     pub(crate) fn current_skill_texts(&self, repo: &str, blueprint: &crate::blueprint::Blueprint) -> SkillTexts {
         let mut out = SkillTexts::new();
-        for name in blueprint.phases.iter().flat_map(|p| p.skills.iter()) {
+        for name in blueprint.steps.iter().flat_map(|p| p.skills.iter()) {
             if !out.contains_key(name) {
                 if let Some(s) = valid_name(name).then(|| self.read_skill(repo, name)).flatten() {
                     out.insert(name.clone(), s);
@@ -294,7 +294,7 @@ impl Engine {
         let placement = self.state.placements.get(&card).filter(|p| p.pinned.is_some());
         let names = placement
             .and_then(|p| p.pinned.as_ref())
-            .and_then(|w| w.phase(phase))
+            .and_then(|w| w.step(phase))
             .map(|p| p.skills.clone())
             .unwrap_or_else(|| current_names.to_vec());
         let none = SkillTexts::new();

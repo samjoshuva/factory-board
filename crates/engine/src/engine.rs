@@ -5,7 +5,7 @@ use crate::approval::Hold;
 use crate::placement::Stage;
 use crate::connect;
 use crate::blueprint::{self, BlueprintFile};
-use crate::{ConfigFile, FailRoute, PhaseSummary, BlueprintOutline, BlueprintSummary};
+use crate::{ConfigFile, BlueprintOutline, BlueprintSummary};
 use crate::ports::{AgentRunner, Clock, GitHub, ProofFolder, RepoFiles, Store, Worktrees};
 use crate::gates::{DeniedAction, Gate, Grant};
 use crate::{
@@ -85,8 +85,7 @@ pub struct Engine {
 
 impl Engine {
     /// Build an engine, loading saved state from the store.
-    pub fn new(mut ports: Ports) -> Result<Self, EngineError> {
-        ports.repo = Arc::new(crate::old_names::OldNames(ports.repo.clone()));
+    pub fn new(ports: Ports) -> Result<Self, EngineError> {
         let state = ports.store.load()?;
         // Cards already waiting for the founder are old news; ones recovery fails now are new.
         let notified = crate::recovery::attention(&state);
@@ -178,17 +177,12 @@ impl Engine {
     }
 
     /// The repo's `blueprint.toml`, or the built-in default when it has none. An invalid file, or
-    /// one asking for what the board cannot do yet, is an error that says what to change.
+    /// in the format from before steps, is an error that says what to do.
     pub fn project_blueprints(&self, repo: &str) -> Result<BlueprintFile, EngineError> {
         let own = self.read_blueprint_text(repo)?;
         let text = own.as_deref().unwrap_or(blueprint::DEFAULT_BLUEPRINT);
         let file = blueprint::parse(text).map_err(|p| EngineError::Invalid(p.join("\n")))?;
-        let problems = blueprint::not_runnable(&file);
-        if problems.is_empty() {
-            Ok(file)
-        } else {
-            Err(EngineError::Invalid(problems.join("\n")))
-        }
+        Ok(file)
     }
 
     /// What is wrong with the repo's `blueprint.toml`, so it can be shown before a run needs it.
@@ -196,32 +190,38 @@ impl Engine {
         self.project_blueprints(repo).err().map(|e| e.to_string())
     }
 
-    /// The Project's Blueprints as a list of phases. Reads the file the board runs and writes
+    /// The Project's Blueprints as lists of steps. Reads the file the board runs and writes
     /// nothing. A file that cannot be read lists no Blueprints; one the board cannot run lists them
     /// and the problems.
     pub fn blueprint_outline(&self, repo: &str) -> BlueprintOutline {
-        let own = self.read_blueprint_text(repo).ok().flatten();
+        let own = match self.read_blueprint_text(repo) {
+            Ok(own) => own,
+            Err(e) => {
+                let why = vec![e.to_string()];
+                return BlueprintOutline { on_disk: true, blueprints: vec![], file_problems: why.clone(), problems: why };
+            }
+        };
         let on_disk = own.is_some();
         let mut out = self.blueprint_outline_in(repo, own.as_deref().unwrap_or(blueprint::DEFAULT_BLUEPRINT));
         out.on_disk = on_disk;
         out
     }
 
-    /// The list for text the editor holds, with a problem on each phase that names a skill the
+    /// The list for text the editor holds, with a problem on each step that names a skill the
     /// Project does not have or that cannot be used.
     pub fn blueprint_outline_in(&self, repo: &str, text: &str) -> BlueprintOutline {
         let mut out = self.blueprint_outline_of(text);
         for w in &mut out.blueprints {
-            for p in &mut w.phases {
-                let blockers = self.skill_blockers(repo, &p.skills);
+            for p in &mut w.steps {
+                let blockers = self.skill_blockers(repo, &p.step.skills);
                 p.problems.extend(blockers);
             }
         }
         out
     }
 
-    /// The same list for text the editor holds, saved or not. Problems sit on the phase they are
-    /// about (`PhaseSummary::problems`); the rest are `file_problems`.
+    /// The same list for text the editor holds, saved or not. Problems sit on the step they are
+    /// about (`StepSummary::problems`); the rest are `file_problems`.
     pub fn blueprint_outline_of(&self, text: &str) -> BlueprintOutline {
         let (file, problems) = match blueprint::read(text) {
             Err(problems) => {
@@ -233,59 +233,23 @@ impl Engine {
         let blueprints = file
             .blueprints
             .iter()
-            .map(|(name, w)| (name, w, blueprint::stuck_phases(w)))
-            .map(|(name, w, stuck)| BlueprintSummary {
+            .map(|(name, w)| BlueprintSummary {
                 name: name.clone(),
                 is_default: *name == file.default,
                 labels: w.labels.clone(),
-                base: w.base.clone(),
-                diagram: crate::diagram::of(w),
-                phases: w
-                    .phases
+                deliver: w.deliver.clone(),
+                steps: w
+                    .steps
                     .iter()
                     .enumerate()
-                    .map(|(at, p)| {
-                        let prefix = format!("blueprint \"{name}\", phase \"{}\": ", p.name);
-                        let mut mine: Vec<String> =
-                            problems.iter().filter_map(|x| x.strip_prefix(&prefix)).map(str::to_string).collect();
+                    .map(|(at, s)| {
+                        let prefix = format!("blueprint \"{name}\", step \"{}\": ", s.name);
+                        let mine = problems.iter().filter_map(|x| x.strip_prefix(&prefix)).map(str::to_string).collect();
                         rest.retain(|x| !x.starts_with(&prefix));
-                        // Said once for the whole Blueprint too; beside the phase it names the paths.
-                        if stuck.contains(&at) {
-                            let to: Vec<String> = w.paths_from(at).iter().filter_map(|path| match path.to {
-                                blueprint::PathTo::Phase(i) => Some(format!("\"{}\"", w.phases[i].name)),
-                                blueprint::PathTo::Done | blueprint::PathTo::Finished => None,
-                            }).collect();
-                            mine.push(format!("there is no way to Done: the paths from here to {} only lead round. Fix: give one of them a path that leads on.", to.join(" and ")));
-                        }
-                        PhaseSummary {
-                            name: p.name.clone(),
-                            step: p.step,
-                            waits: p.waits(),
-                            on_fail: p.on_fail.as_ref().map(|f| FailRoute { back_to: f.back_to.clone(), retries: f.retries }),
-                            skills: p.skills.clone(),
-                            tools: p.tools.clone(),
-                            prompt: p.prompt.clone(),
-                            goal: if p.step == crate::blueprint::StepType::Agent { p.goal.clone().or_else(|| p.prompt.clone()) } else { None },
-                            done_when: p.done_when.clone(),
-                            file: p.file.clone(),
-                            paths: p.paths.clone(),
-                            approved: p.approved.clone(),
-                            changes: p.changes.clone(),
-                            question: p.question.clone(),
-                            review: p.review,
-                            commands: p.commands.clone(),
-                            checklist: p.checklist.clone(),
-                            project_checks: p.project_checks,
-                            judge_criteria: p.judge_criteria,
-                            pull_request: p.pull_request,
-                            save_to_folder: p.save_to_folder,
-                            changed: w
-                                .base
-                                .as_ref()
-                                .and_then(|b| file.blueprints.get(b))
-                                .and_then(|b| b.phase(&p.name))
-                                .map(|b| p.differences(b))
-                                .unwrap_or_default(),
+                        crate::StepSummary {
+                            step: s.clone(),
+                            plan: w.is_plan(at),
+                            checks_follow: w.has_checks() && w.last_build() == Some(s),
                             problems: mine,
                         }
                     })
@@ -295,7 +259,7 @@ impl Engine {
         BlueprintOutline { on_disk: true, blueprints, problems, file_problems: rest }
     }
 
-    /// The built-in Templates with their phases, to show before anything is written.
+    /// The built-in Templates with their steps, to show before anything is written.
     pub fn blueprint_templates(&self) -> Vec<crate::TemplateSummary> {
         crate::templates::ALL
             .iter()
@@ -305,8 +269,8 @@ impl Engine {
                 name: t.name.into(),
                 summary: t.summary.into(),
                 skills: t.skills.iter().map(|s| s.name.to_string()).collect(),
-                diagram: flow.as_ref().map(|w| w.diagram.clone()).unwrap_or_default(),
-                phases: flow.map(|w| w.phases).unwrap_or_default(),
+                deliver: flow.as_ref().and_then(|w| w.deliver.clone()),
+                steps: flow.map(|w| w.steps).unwrap_or_default(),
             })
             .collect()
     }
@@ -346,7 +310,7 @@ impl Engine {
     /// Everything that would stop this text running as a blueprint file; empty when it can be saved.
     pub fn blueprint_text_problems(&self, text: &str) -> Vec<String> {
         match blueprint::parse(text) {
-            Ok(file) => blueprint::not_runnable(&file),
+            Ok(_) => vec![],
             Err(problems) => problems,
         }
     }
@@ -433,7 +397,7 @@ impl Engine {
                 let waiting: Vec<Card> = queue.iter().filter(|c| here(&c) && queued(c) && mine(c)).cloned().collect();
                 let waiting_ids = waiting.iter().map(|c| c.id).collect();
                 cards.extend(waiting);
-                KanbanColumn { name: def.name.clone(), step: def.step, plan: def.plan, waiting_for: def.waiting_for.clone(), phase: Phase::new(def.name.clone()), cards, waiting: waiting_ids }
+                KanbanColumn { name: def.name.clone(), step: def.step, plan: def.plan, phase: Phase::new(def.name.clone()), cards, waiting: waiting_ids }
             })
             .collect();
         let need_you = all().filter(|c| c.status == Status::NeedsYou || self.state.stage_of(c) == Stage::Task).count();
@@ -473,11 +437,6 @@ impl Engine {
             codebase: self.card_codebase(card),
             knowledge: self.card_knowledge(card),
             plan_codebase: self.plan_codebase_view(card),
-            diagram: self.state.flow_of(c).map(|flow| crate::CardDiagram {
-                blueprint: self.flow_name_of(card),
-                diagram: crate::diagram::of(flow),
-                route: crate::diagram::route(flow, c, self.timeline(card)),
-            }),
             moves: self.move_options(c),
             since: self.since_of(c),
             body: body.to_string(),
@@ -542,8 +501,6 @@ impl Engine {
             retro: self.state.retros.get(&card).cloned(),
             blueprint_update: self.blueprint_update(c),
             task: self.person_task(c),
-            approval_question: self.approval_question(c),
-            waiting_for: self.waiting_for(c),
             save_delivery: self.save_delivery_of(c),
             local_merge: self.state.merges_locally(c),
             conflicted: self.conflicted(card),
@@ -573,7 +530,6 @@ impl Engine {
 
     /// Save `next`, then make it the board. A failed save leaves the board as it was.
     pub(crate) fn commit(&mut self, mut next: BoardState) -> Result<(), EngineError> {
-        self.drop_stale_questions(&mut next);
         next.settle_origins();
         self.place_cards(&mut next);
         if !next.spec_runs.is_empty() {
@@ -695,7 +651,7 @@ impl Engine {
         Ok(vec![Event::CardCaptured { card }])
     }
 
-    /// A person's task or a wait with a choice of paths is left by moving the card.
+    /// A person's step with a choice after it is left by moving the card.
     fn pick_first(state: &BoardState, c: &Card) -> EngineError {
         EngineError::Invalid(format!(
             "{} can lead to {}. Fix: move card #{} to the one that fits.",
@@ -703,39 +659,6 @@ impl Engine {
             state.choice_words(c),
             c.id
         ))
-    }
-
-    /// End the wait `c` is in: it moves to the next phase. `file` is the file that appeared, none
-    /// when a person marked it done.
-    fn end_wait(&mut self, next: &mut BoardState, c: &Card, file: Option<String>) -> Result<Vec<Event>, EngineError> {
-        if next.stage_of(c) != Stage::Wait {
-            return Err(EngineError::Invalid(format!("card #{} is not in a wait. Fix: only a card waiting on something can be marked done.", c.id)));
-        }
-        let dest = next.next_dest(c).ok_or_else(|| Self::pick_first(next, c))?;
-        // A file appearing is not the founder moving the card: its count of returns stands.
-        let counts = next.return_counts.get(&c.id).cloned().filter(|_| file.is_some());
-        if file.is_some() {
-            // Said once: after that the card is already waiting for the founder.
-            if c.status == Status::NeedsYou || self.stop_at_return_limit(next, c, &dest).is_some() {
-                return Ok(vec![]);
-            }
-        }
-        let mut events = self.apply(next, Command::MoveCard { card: c.id, to: dest.phase.clone(), by: Mover::Founder })?;
-        if file.is_some() {
-            if let Some(counts) = counts {
-                next.return_counts.insert(c.id, counts);
-            }
-            next.count_return(c, &dest);
-        }
-        if events.iter().any(|e| matches!(e, Event::CardMoved { .. })) {
-            let text = match &file {
-                Some(f) => format!("{f} appeared; the wait in {} ended", c.phase),
-                None => format!("Wait in {} marked done", c.phase),
-            };
-            self.record(next, c.id, TimelineKind::WaitEnded { phase: c.phase.clone(), file: file.clone() }, text);
-            events.push(Event::WaitEnded { card: c.id, phase: c.phase.clone(), by_file: file.is_some() });
-        }
-        Ok(events)
     }
 
     /// Progress of every Spec: shipped (closed or in Shipped) of total child cards.
@@ -1010,7 +933,7 @@ impl Engine {
                 // Sent back: the finished run no longer stands for the work.
                 let back = next.cards.iter().find(|c| c.id == card).is_some_and(|now| {
                     next.stage_of(now) == Stage::Build && !dest.waiting && from != to
-                        && (from.is_done() || next.flow_of(now).is_some_and(|f| f.declares_paths()) || next.index_of(now).is_some_and(|at| at < was_at))
+                        && (from.is_done() || next.index_of(now).is_some_and(|at| at < was_at))
                 });
                 if back && !from.is_inbox() {
                     if let Some(r) = next.runs.get_mut(&card) {
@@ -1245,42 +1168,16 @@ impl Engine {
                 let mut events = self.apply(next, Command::MoveCard { card, to, by: Mover::Founder })?;
                 if events.iter().any(|e| matches!(e, Event::CardMoved { .. })) {
                     self.record(next, card, TimelineKind::TaskDone { phase: c.phase.clone() }, format!("Task done in {}", c.phase));
+                    events.push(Event::TaskDone { card, phase: c.phase });
                 }
-                events.push(Event::TaskDone { card, phase: c.phase });
                 Ok(events)
             }
-            Command::CompleteWait { card } => {
-                let Some(c) = next.cards.iter().find(|c| c.id == card).cloned() else {
-                    return Err(Self::no_card(card));
-                };
-                self.end_wait(next, &c, None)
-            }
             Command::EndUsagePause => Ok(self.end_usage_pause(next)),
-            Command::CheckWaits => {
-                let mut events = vec![];
+            Command::CheckBoard => {
                 self.check_project_file(next);
                 self.tell_unproved(next);
                 self.tell_idle(next);
-                let Some(project) = next.project.as_ref().map(|p| p.folder.clone()) else { return Ok(events) };
-                let cards: Vec<Card> = next.cards.clone();
-                for c in cards {
-                    if next.stage_of(&c) != Stage::Wait {
-                        continue;
-                    }
-                    let Some(file) = next.flow_of(&c).and_then(|f| f.phase(c.phase.as_str())).and_then(|p| p.file.clone()) else { continue };
-                    let folder = crate::ports::card_folder(&project, c.id);
-                    if self.ports.folders.has_file(&folder, &file).unwrap_or(false) {
-                        if next.has_choice(&c) {
-                            // Said once: after that the card is already waiting for the founder.
-                            if c.status != Status::NeedsYou {
-                                self.wait_for_pick(next, &c);
-                            }
-                            continue;
-                        }
-                        events.extend(self.end_wait(next, &c, Some(file))?);
-                    }
-                }
-                Ok(events)
+                Ok(vec![])
             }
             Command::ApprovePlan { card } => {
                 let events = self.approve_plan(next, card)?;

@@ -6,7 +6,7 @@ use factory_board_engine::ports::{AgentMessage, RunOutcome};
 use factory_board_engine::{Command, Engine, Status};
 
 const NOTES: &str = "/notes";
-const FLOW: &str = "version = 1\ndefault = \"letter\"\n\n[blueprints.letter]\n\n[[blueprints.letter.phases]]\nname = \"Reply\"\nstep = \"agent\"\ndone_when = \"reply.txt answers the letter\"\n\n[[blueprints.letter.phases]]\nname = \"Read\"\nstep = \"approval\"\n";
+const FLOW: &str = "version = 2\n\n[blueprints.letter]\n\n[[blueprints.letter.steps]]\nname = \"Reply\"\ncheck = [\"reply.txt answers the letter\"]\n";
 
 fn says(verdict: DoneState, reason: &str) -> ScriptedRun {
     ScriptedRun {
@@ -43,7 +43,7 @@ fn here(engine: &Engine) -> (String, Status) {
 fn work_that_is_not_done_is_carried_on_until_it_is() {
     let (fakes, engine, _) = started(vec![work(), says(DoneState::NotDone, "no sign-off"), work(), says(DoneState::Done, "all there")]);
 
-    assert_eq!(here(&engine), ("Read".into(), Status::Idle));
+    assert_eq!(here(&engine), ("Review".into(), Status::Idle));
     let requests = fakes.agent.requests.lock().unwrap();
     assert_eq!(requests.len(), 4);
     assert!(requests[2].prompt.contains("no sign-off"), "{}", requests[2].prompt);
@@ -60,7 +60,7 @@ fn what_only_a_person_has_is_asked_for_and_the_answer_starts_it_again() {
     engine.dispatch(Command::AnswerQuestion { question, text: "The tap leaks".into() }).unwrap();
     engine.dispatch(Command::RunChain { card, repo: NOTES.into(), prompt: None, resume: true }).unwrap();
 
-    assert_eq!(here(&engine), ("Read".into(), Status::Idle));
+    assert_eq!(here(&engine), ("Review".into(), Status::Idle));
     let requests = fakes.agent.requests.lock().unwrap();
     assert!(requests.last().unwrap().prompt.contains("The founder answered: The tap leaks"), "the check is told the answer too");
 }

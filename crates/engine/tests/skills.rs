@@ -142,7 +142,7 @@ fn deleting_a_skill_a_phase_uses_is_refused_naming_the_phase_unless_confirmed() 
     f.repo.put(".claude/skills/review/SKILL.md", REVIEW);
     f.repo.put(
         "blueprint.toml",
-        "version = 1\ndefault = \"w\"\n[blueprints.w]\n[[blueprints.w.phases]]\nname = \"Build\"\nstep = \"agent\"\nskills = [\"review\"]\n",
+        "version = 2\n\n[blueprints.w]\n\n[[blueprints.w.steps]]\nname = \"Build\"\nskills = [\"review\"]\n",
     );
     let skills = engine.skills(REPO).unwrap();
     assert_eq!(skills[0].used_by, vec!["w / Build"]);

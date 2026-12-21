@@ -1,10 +1,10 @@
 //! Templates: ready-made Blueprints a person starts from. Each is a complete `blueprint.toml`
-//! shipped with the engine, so it must parse and pass `blueprint::not_runnable` (a test holds
-//! every one to that). A setup drafts from one with no agent, and gives them to the agent as examples.
+//! shipped with the engine, so it must parse (a test holds every
+//! one to that). A setup drafts from one with no agent, and gives them to the agent as examples.
 
 use serde::{Deserialize, Serialize};
 
-use crate::PhaseSummary;
+use crate::StepSummary;
 
 /// One built-in Template. `text` is a whole blueprint file whose one Blueprint is keyed by `id`.
 pub struct Template {
@@ -35,7 +35,7 @@ pub const ALL: &[Template] = &[
     Template {
         id: "software",
         name: "Software",
-        summary: "Triage and plan a reported bug, build a small fix straight away or plan the rest first, prove it with checks, review it and merge the pull request.",
+        summary: "Plan the ticket, build it, check it and merge the pull request once you approve. A small, spelled-out change skips the plan.",
         text: include_str!("software.toml"),
         skills: &[skill!("software", "plan-ticket", "SKILL.md", "plan-outline.md"), skill!("software", "triage-bug", "SKILL.md"), skill!("software", "build-ticket", "SKILL.md")],
         rubrics: &crate::rubrics::RubricKind::ALL,
@@ -43,23 +43,23 @@ pub const ALL: &[Template] = &[
     Template {
         id: "seo-article",
         name: "SEO article",
-        summary: "Turn a typed brief into a draft, score it against a checklist, approve it and save it to a folder.",
+        summary: "Turn a brief into a draft, check it against a list, and save it to a folder once you approve.",
         text: include_str!("seo_article.toml"),
         skills: &[skill!("seo-article", "read-seo-brief", "SKILL.md"), skill!("seo-article", "write-seo-article", "SKILL.md", "article-structure.md")],
         rubrics: &[],
     },
 ];
 
-/// A Template as the app lists it: its phases, shown before anything is written.
+/// A Template as the app lists it: its steps, shown before anything is written.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TemplateSummary {
     pub id: String,
     pub name: String,
     pub summary: String,
-    pub phases: Vec<PhaseSummary>,
-    /// The phases and the paths between them, to draw.
+    pub steps: Vec<StepSummary>,
+    /// How approved work leaves the board.
     #[serde(default)]
-    pub diagram: crate::Diagram,
+    pub deliver: Option<crate::blueprint::Deliver>,
     /// The names of the skills adding it writes into the Project.
     #[serde(default)]
     pub skills: Vec<String>,

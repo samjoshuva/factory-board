@@ -1,48 +1,27 @@
-//! A written checklist in a checks phase: a second, read-only agent scores the work against it.
+//! A step's own `check` lines in Checks: a second, read-only agent scores the work against them.
 
 use factory_board_engine::fakes::{Attempt, Fakes, ScriptedRun};
 use factory_board_engine::ports::{AgentMessage, RunOutcome};
-use factory_board_engine::blueprint::{not_runnable, parse};
 use factory_board_engine::{
     Command, CriterionPlan, Engine, ItemScore, Mover, Phase, PlanDraft, ProofKind, ResultStatus, Status,
     TimelineKind,
 };
 
-const FACTORY_TOML: &str = "[repo]\nbase_branch = \"main\"\n";
+const FACTORY_TOML: &str = "[repo]\nbase_branch = \"main\"\n\n[limits]\nretries = 1\n";
 
 const BLUEPRINT: &str = r#"
-version = 1
-default = "writing"
+version = 2
 
 [blueprints.writing]
+deliver = "pull request"
 
-[[blueprints.writing.phases]]
+[[blueprints.writing.steps]]
 name = "Plan"
-step = "agent"
-wait = true
+approve = true
 
-[[blueprints.writing.phases]]
+[[blueprints.writing.steps]]
 name = "Draft"
-step = "agent"
-
-[[blueprints.writing.phases]]
-name = "Score"
-step = "checks"
-checklist = """
-- Has a title
-- Cites a source
-- No jargon
-"""
-on_fail = { back_to = "Draft", retries = 1 }
-
-[[blueprints.writing.phases]]
-name = "Sign off"
-step = "approval"
-
-[[blueprints.writing.phases]]
-name = "Publish"
-step = "deliver"
-pull_request = true
+check = ["Has a title", "Cites a source", "No jargon"]
 "#;
 
 const REPO: &str = "/repo";
@@ -61,6 +40,7 @@ fn scoring_card() -> (Fakes, Engine) {
     let fakes = Fakes::new();
     fakes.repo.put("factory.toml", FACTORY_TOML);
     fakes.repo.put("blueprint.toml", BLUEPRINT);
+    fakes.agent.reviewer_finds_nothing();
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
     engine.dispatch(Command::ConnectRepo { repo: "me/app".into() }).unwrap();
     fakes.github.file_issue("Essay", "Write it.\n\n## Acceptance criteria\n\n1. Reads well\n", &["inbox"]);
@@ -78,19 +58,12 @@ fn scoring_card() -> (Fakes, Engine) {
     engine.dispatch(Command::ApprovePlan { card: 1 }).unwrap();
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("build", &["Drafted"], 0.1, 3));
     engine.dispatch(Command::StartRun { card: 1, repo: REPO.into(), prompt: None }).unwrap();
-    engine.dispatch(Command::MoveCard { card: 1, to: Phase::new("Score"), by: Mover::Agent }).unwrap();
+    engine.dispatch(Command::MoveCard { card: 1, to: Phase::new("Checks"), by: Mover::Agent }).unwrap();
     (fakes, engine)
 }
 
 fn score(engine: &mut Engine) {
     engine.dispatch(Command::RunProving { card: 1, repo: REPO.into() }).unwrap();
-}
-
-#[test]
-fn a_checklist_and_commands_are_both_runnable() {
-    assert!(not_runnable(&parse(BLUEPRINT).unwrap()).is_empty());
-    let with_commands = BLUEPRINT.replace("on_fail =", "commands = [\"wc -w draft.md\"]\non_fail =");
-    assert!(not_runnable(&parse(&with_commands).unwrap()).is_empty());
 }
 
 #[test]
@@ -108,7 +81,8 @@ fn each_item_shows_a_pass_or_fail_with_a_reason() {
     let seen: Vec<_> = run.checklist.iter().map(|i| (i.item.as_str(), i.status, i.reason.as_str())).collect();
     assert_eq!(seen[1], ("Cites a source", ResultStatus::Passed, "Cites the 2024 report"));
     assert_eq!(seen.len(), 3);
-    let prompt = fakes.agent.requests.lock().unwrap().last().unwrap().prompt.clone();
+    // The reviewer reads the change after the lines are scored.
+    let prompt = fakes.agent.requests.lock().unwrap().iter().rev().nth(1).unwrap().prompt.clone();
     assert!(prompt.contains("1. Has a title") && prompt.contains("3. No jargon"), "{prompt}");
 }
 
@@ -156,7 +130,7 @@ fn a_person_overrides_a_failed_item_with_a_note_and_it_is_recorded() {
     for _ in 0..2 {
         fakes.agent.scripted.lock().unwrap().push(scores(&[(1, true, "ok"), (2, false, "No source"), (3, true, "ok")]));
         score(&mut engine);
-        engine.dispatch(Command::MoveCard { card: 1, to: Phase::new("Score"), by: Mover::Agent }).ok();
+        engine.dispatch(Command::MoveCard { card: 1, to: Phase::new("Checks"), by: Mover::Agent }).ok();
     }
     assert_eq!(engine.state().cards[0].status, Status::NeedsYou);
 
@@ -169,12 +143,16 @@ fn a_person_overrides_a_failed_item_with_a_note_and_it_is_recorded() {
     let item = &record.runs[1].checklist[1];
     assert_eq!(item.status, ResultStatus::Failed, "the score itself is kept");
     assert_eq!(item.overridden.as_ref().unwrap().note, note);
-    assert!(record.runs[1].passed && record.stopped.is_none());
-    assert_eq!(engine.state().cards[0].status, Status::Idle);
+    // The reviewer had not read that work yet, so the next run keeps the override and reaches it.
+    assert!(!record.runs[1].passed);
+    fakes.agent.scripted.lock().unwrap().push(scores(&[(1, true, "ok"), (2, false, "No source"), (3, true, "ok")]));
+    score(&mut engine);
+    let record = engine.card_page(1).unwrap().proving.unwrap();
+    assert!(record.runs[2].passed && record.stopped.is_none(), "{:?}", record.runs[2].explanation);
     assert!(engine.timeline(1).iter().any(|e| matches!(e.kind, TimelineKind::ProofRecorded) && e.text.contains(note)));
-    // The override passed the run, so the checks count as passed and the card may be sent on.
+    // The run passed with the override, so the checks count as passed and the card may be sent on.
     engine.dispatch(Command::SendToReview { card: 1, approve_unproved: true }).unwrap();
-    assert_eq!(engine.state().cards[0].phase, Phase::new("Sign off"));
+    assert_eq!(engine.state().cards[0].phase, Phase::new("Review"));
 }
 
 #[test]
@@ -188,5 +166,5 @@ fn the_scorers_cost_is_entered_in_the_ledger() {
 
     let card = engine.activity().cards.into_iter().find(|c| c.card == 1).unwrap();
     assert!((card.cost_usd - 0.6).abs() < 1e-9, "plan 0.1, build 0.1 and scorer 0.4, got {}", card.cost_usd);
-    assert_eq!(card.agent_runs, 3);
+    assert_eq!(card.agent_runs, 4, "the reviewer is the fourth");
 }

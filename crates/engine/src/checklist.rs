@@ -5,7 +5,7 @@
 //! card's worktree, so it can look at the work and cannot change it. It answers with a fenced
 //! `factory-scores` JSON block ([`parse_scores`]); an item it does not answer for fails. Scoring
 //! is part of a Proving run (see `proving.rs`): a failed item fails the run, so the phase's
-//! `on_fail` sends the card back with the reasons.
+//! a failure sends the card back with the reasons.
 
 use std::sync::Arc;
 

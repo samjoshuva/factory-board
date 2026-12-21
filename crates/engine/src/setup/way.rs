@@ -24,7 +24,7 @@ pub struct WayOfWorking {
     pub alone: Vec<String>,
     /// What agents and commands may use beyond the Card's own folder.
     pub reach: Vec<String>,
-    /// Commands the phases themselves run, with what a person has approved.
+    /// Commands the Blueprints deliver with, with what a person has approved.
     pub commands: Vec<PhaseCommands>,
 }
 
@@ -35,18 +35,18 @@ pub(super) fn read(engine: &Engine, files: &dyn RepoFiles, repo: &str) -> WayOfW
     let text = own.as_deref().unwrap_or(blueprint::DEFAULT_BLUEPRINT);
     let mut outline = engine.blueprint_outline_of(text);
     outline.on_disk = own.is_some();
-    for p in outline.blueprints.iter_mut().flat_map(|w| &mut w.phases) {
-        p.problems.extend(skills::blockers(files, repo, &p.skills));
+    for s in outline.blueprints.iter_mut().flat_map(|w| &mut w.steps) {
+        s.problems.extend(skills::blockers(files, repo, &s.step.skills));
     }
     let mut out = WayOfWorking { set_up: own.is_some() || settings.is_some(), outline, ..Default::default() };
     if let Ok((file, _)) = blueprint::read(text) {
         out.commands = engine.phase_commands_of(&file);
-        for phase in file.blueprints.values().flat_map(|w| &w.phases) {
-            if !phase.tools.is_empty() {
-                out.reach.push(format!("{} may use these connected tools: {}.", phase.name, phase.tools.join(", ")));
+        for w in file.blueprints.values() {
+            for step in w.steps.iter().filter(|s| !s.tools.is_empty()) {
+                out.reach.push(format!("{} may use these connected tools: {}.", step.name, step.tools.join(", ")));
             }
-            if !phase.secrets.is_empty() {
-                out.reach.push(format!("{} needs these secrets, which you enter: {}.", phase.name, phase.secrets.join(", ")));
+            if let Some(own) = w.delivery_commands().filter(|d| !d.secrets.is_empty()) {
+                out.reach.push(format!("The delivery needs these secrets, which you enter: {}.", own.secrets.join(", ")));
             }
         }
     }

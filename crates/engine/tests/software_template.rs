@@ -1,8 +1,8 @@
-//! The software Template uses paths: a typo fix and an unclear request take different routes to the
-//! same approval and delivery, through the engine interface.
+//! The software Template plans only what needs it: a typo fix and an unclear request take different
+//! routes to the same review and delivery, through the engine interface.
 
 use factory_board_engine::fakes::{Attempt, Fakes, ScriptedRun};
-use factory_board_engine::{Command, Engine, PlanDraft, ProofKind};
+use factory_board_engine::{Command, Engine, PlanDraft, ProofKind, TimelineKind};
 use serde_json::json;
 
 const REPO: &str = "/repo";
@@ -55,15 +55,19 @@ fn phase(engine: &Engine, id: u64) -> String {
     engine.state().cards.iter().find(|c| c.id == id).unwrap().phase.to_string()
 }
 
-/// Every phase the Card has been moved into, in order.
+/// Every place the Card has been in, in order.
 fn route(engine: &Engine, id: u64) -> Vec<String> {
-    engine.card_page(id).unwrap().diagram.unwrap().route
+    let moved = engine.timeline(id).iter().filter_map(|e| match &e.kind {
+        TimelineKind::Moved { to, .. } => Some(to.to_string()),
+        _ => None,
+    });
+    ["Inbox".to_string()].into_iter().chain(moved).collect()
 }
 
 fn build_and_prove(fakes: &Fakes, engine: &mut Engine, id: u64) {
     ok(fakes, engine, "start_worker", json!({"card": id, "brief": "Build it."}), worker("build"));
     ok(fakes, engine, "run_proving", json!({ "card": id }), None);
-    assert_eq!(phase(engine, id), "Proving");
+    assert_eq!(phase(engine, id), "Checks");
 }
 
 #[test]
@@ -75,46 +79,43 @@ fn a_typo_fix_and_an_unclear_request_take_different_routes() {
     assert_eq!((phase(&engine, typo).as_str(), phase(&engine, unclear).as_str()), ("Inbox", "Inbox"));
 
     // The typo goes straight to the build, the other is planned and asks first.
-    ok(&fakes, &mut engine, "take_path", json!({"card": typo, "to": "Building", "reason": "A wording fix."}), None);
-    ok(&fakes, &mut engine, "take_path", json!({"card": unclear, "to": "Planning", "reason": "Better is not defined."}), None);
+    ok(&fakes, &mut engine, "take_path", json!({"card": typo, "to": "Build", "reason": "A wording fix."}), None);
+    ok(&fakes, &mut engine, "take_path", json!({"card": unclear, "to": "Plan", "reason": "Better is not defined."}), None);
 
     build_and_prove(&fakes, &mut engine, typo);
 
     let draft = PlanDraft { summary: "Open question: CSV or PDF?".into(), proof_kinds: vec![ProofKind::None], ..Default::default() };
     ok(&fakes, &mut engine, "draft_plan", json!({ "card": unclear }), Some(ScriptedRun::planning("plan", draft)));
-    ok(&fakes, &mut engine, "question_applies", json!({"card": unclear, "holds": true, "reason": "The plan asks."}), None);
-    let question = engine.card_page(unclear).unwrap().questions_for_founder[0].id;
-    engine.dispatch(Command::AnswerQuestion { question, text: "CSV.".into() }).unwrap();
     engine.dispatch(Command::ApprovePlan { card: unclear }).unwrap();
-    assert_eq!(phase(&engine, unclear), "Building");
+    assert_eq!(phase(&engine, unclear), "Build");
     build_and_prove(&fakes, &mut engine, unclear);
 
     for id in [typo, unclear] {
         engine.dispatch(Command::SendToReview { card: id, approve_unproved: true }).unwrap();
         assert_eq!(phase(&engine, id), "Review");
     }
-    assert_eq!(route(&engine, typo), ["Inbox", "Building", "Proving", "Review"]);
-    assert_eq!(route(&engine, unclear), ["Inbox", "Planning", "Building", "Proving", "Review"]);
+    assert_eq!(route(&engine, typo), ["Inbox", "Build", "Checks", "Review"]);
+    assert_eq!(route(&engine, unclear), ["Inbox", "Plan", "Build", "Checks", "Review"]);
 }
 
 #[test]
 fn review_findings_go_back_to_the_build_and_are_proved_again() {
     let (fakes, mut engine) = board();
     let typo = ticket(&mut engine, "Fix the typo on the export button", "The button reads Export");
-    ok(&fakes, &mut engine, "take_path", json!({"card": typo, "to": "Building", "reason": "A wording fix."}), None);
+    ok(&fakes, &mut engine, "take_path", json!({"card": typo, "to": "Build", "reason": "A wording fix."}), None);
     build_and_prove(&fakes, &mut engine, typo);
     engine.dispatch(Command::SendToReview { card: typo, approve_unproved: true }).unwrap();
     engine.dispatch(Command::OpenPullRequest { card: typo, repo: REPO.into() }).unwrap();
 
     engine.dispatch(Command::RequestChanges { card: typo, note: "The menu says it too.".into() }).unwrap();
-    assert_eq!(phase(&engine, typo), "Building");
+    assert_eq!(phase(&engine, typo), "Build");
 
     // The earlier run does not count as the rework.
     let (text, is_error) = call(&fakes, &mut engine, "run_proving", json!({ "card": typo }), None);
     assert!(is_error && text.contains("not been reworked"), "{text}");
-    assert_eq!(phase(&engine, typo), "Building");
+    assert_eq!(phase(&engine, typo), "Build");
 
     ok(&fakes, &mut engine, "resume_worker", json!({"card": typo, "feedback": "Fix the menu too."}), worker("build"));
     ok(&fakes, &mut engine, "run_proving", json!({ "card": typo }), None);
-    assert_eq!(phase(&engine, typo), "Proving");
+    assert_eq!(phase(&engine, typo), "Checks");
 }

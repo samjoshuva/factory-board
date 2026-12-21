@@ -9,7 +9,6 @@
 use serde_json::Value;
 
 use crate::placement::Stage;
-use crate::blueprint::StepType;
 use crate::{
     BoardState, Card, CardId, CardKind, Command, Engine, EngineError, Event, Mover, Phase, PlanReport, PlanState,
     PreparedPlan, PreparedPr, PrReport, PreparedProving, PreparedRun, ProvingReport, RunReport, RunState, Status, TimelineKind,
@@ -239,7 +238,7 @@ impl Engine {
             }
             Work::Prove => WorkKind::Proving(self.prepare_orchestrated_proving(card, &repo)?),
             Work::Plan => {
-                self.move_to_plan_phase(card)?;
+                self.move_to_plan_step(card)?;
                 WorkKind::Plan(self.prepare_plan(card, &repo)?)
             }
             Work::OpenPr => self.prepare_send_pr(card, &repo, false)?,
@@ -510,7 +509,7 @@ If one should not start, say which and why in your closing words; the founder re
         next.orchestrator.nudged = true;
     }
 
-    /// Cards in Building whose Worker finished (it was started with a brief) and that nothing has
+    /// Cards in its build step whose Worker finished (it was started with a brief) and that nothing has
     /// proved or sent back. Read off the board, so they are found even when the wake that said so
     /// was dropped, for one, while the Orchestrator was off.
     pub(crate) fn awaiting_proving(&self, state: &BoardState) -> std::collections::BTreeSet<CardId> {
@@ -521,7 +520,7 @@ If one should not start, say which and why in your closing words; the founder re
             .filter(|c| {
                 state.runs.get(&c.id).is_some_and(|r| r.state == RunState::Completed && r.worktree.is_some() && r.brief.is_some())
             })
-            .filter(|c| not_reworked(state, c.id).is_none() && !state.question_pending(c))
+            .filter(|c| not_reworked(state, c.id).is_none())
             .map(|c| c.id)
             .collect()
     }
@@ -599,10 +598,10 @@ If one should not start, say which and why in your closing words; the founder re
             return Some(format!("card #{id} is not waiting to start. Call read_card to see where it is."));
         }
         if !next.is_building(c) {
-            return Some(format!("card #{id} is not in an agent phase, so no Worker works on it."));
+            return Some(format!("card #{id} is not in a step an agent does, so no Worker works on it."));
         }
         // Only where the Blueprint plans. One with no planning step has nothing to approve first.
-        let plans_first = next.flow_of(c).is_some_and(|f| f.plan_phase().is_some());
+        let plans_first = next.flow_of(c).is_some_and(|f| f.plan_step().is_some());
         if plans_first && !next.plans.get(&id).is_some_and(|p| p.state == PlanState::Approved) {
             return Some(format!("card #{id} has no approved plan. The founder approves plans."));
         }
@@ -673,10 +672,8 @@ If one should not start, say which and why in your closing words; the founder re
             .filter(|r| r.brief.is_some())
             .cloned()
             .ok_or_else(|| format!("card #{id} has no Worker to resume. Use start_worker for a Card that is waiting."))?;
-        // An answer to the phase's question that no run has had is something to act on too.
         let feedback_waiting = run.rework
-            || next.proving.get(&id).is_some_and(|p| p.feedback.is_some())
-            || !self.founder_answers(id, true).is_empty();
+            || next.proving.get(&id).is_some_and(|p| p.feedback.is_some());
         let falls_short = passed || (!feedback_waiting && !matches!(run.state, RunState::Failed | RunState::Stopped));
         let fresh = run.state == RunState::Failed || run.session_id.is_none() || run.worktree.is_none() || args["fresh"].as_bool().unwrap_or(false);
         let repo = next.orchestrator.repo.clone().ok_or("the Orchestrator has no checkout")?;
@@ -769,9 +766,7 @@ If one should not start, say which and why in your closing words; the founder re
                 if let Some(why) = not_reworked(next, id) {
                     return Err(why);
                 }
-                let checks_next = next.next_dest(&c).is_some_and(|to| {
-                    next.flow_of(&c).and_then(|f| f.phase(to.phase.as_str())).is_some_and(|p| p.step == StepType::Checks)
-                });
+                let checks_next = next.next_dest(&c).is_some_and(|to| to.phase == crate::blueprint::CHECKS);
                 if !checks_next {
                     return Err(format!("card #{id} can go to {} from {}, so Proving is not run from here. Call take_path first.", next.choice_words(&c), c.phase));
                 }
@@ -793,11 +788,11 @@ If one should not start, say which and why in your closing words; the founder re
                 if c.status == Status::NeedsYou {
                     return Err(format!("card #{id} is waiting for the founder. Call read_card to see why."));
                 }
-                if !next.unchecked.contains(&id) && !next.owes_review_here(&c) && next.proving.get(&id).and_then(|p| p.runs.last()).is_some_and(|r| r.passed && !r.superseded) {
+                if !next.unchecked.contains(&id) && next.proving.get(&id).and_then(|p| p.runs.last()).is_some_and(|r| r.passed && !r.superseded) {
                     return Err(format!("Proving already passed on card #{id}. Call take_path, open_pull_request or update_pull_request, or leave it for the founder."));
                 }
             }
-            _ => return Err(format!("card #{id} is not in a build or checks phase. Call read_card to see where it is.")),
+            _ => return Err(format!("card #{id} is not being built or checked. Call read_card to see where it is.")),
         }
         self.settle_own_question(next, id, "ran Proving")?;
         self.record(next, id, TimelineKind::Decision, "The Orchestrator ran Proving on this Card.");
@@ -823,12 +818,6 @@ If one should not start, say which and why in your closing words; the founder re
         if crate::plans::issue_closed(next, id) {
             return Err(format!("card #{id}'s issue is closed."));
         }
-        if next.question_pending(c) {
-            return Err(format!(
-                "{} has a question that is not settled on card #{id}. Judge it with question_applies, or wait for the founder's answer.",
-                c.phase
-            ));
-        }
         Ok(())
     }
 
@@ -847,7 +836,7 @@ If one should not start, say which and why in your closing words; the founder re
         }
         let queued: Vec<CardId> = self.workers.lock().unwrap().iter().map(|w| w.card).collect();
         self.card_hold(next, &c, &queued)?;
-        let plans_first = next.flow_of(&c).is_some_and(|f| f.plan_phase().is_some());
+        let plans_first = next.flow_of(&c).is_some_and(|f| f.plan_step().is_some());
         match next.stage_of(&c) {
             Stage::Plan => {}
             Stage::Inbox if plans_first && next.next_dest(&c).is_some_and(|to| to == next.first_dest(&c)) => {}
@@ -889,9 +878,8 @@ If one should not start, say which and why in your closing words; the founder re
         if !next.runs.get(&id).is_some_and(|r| r.worktree.is_some() && r.branch.is_some()) {
             return Err(format!("card #{id} has no worktree and branch to push."));
         }
-        let why = self.review_path_reason(next, &c, args)?;
         self.settle_own_question(next, id, "is sending this to review")?;
-        self.record(next, id, TimelineKind::Decision, format!("The Orchestrator is sending this to review and opening the draft pull request: Proving passed and the project file allows it.{why}"));
+        self.record(next, id, TimelineKind::Decision, format!("The Orchestrator is sending this to review and opening the draft pull request: Proving passed and the project file allows it."));
         self.workers.lock().unwrap().push(WorkerStart { card: id, brief: String::new(), phase: c.phase.clone(), work: Work::OpenPr });
         Ok(format!("The draft pull request will be opened for card #{id}. Merging stays the founder's."))
     }
@@ -916,26 +904,13 @@ If one should not start, say which and why in your closing words; the founder re
         if !next.runs.get(&pr.lead).is_some_and(|r| r.worktree.is_some()) {
             return Err(format!("card #{} has no worktree to push from.", pr.lead));
         }
-        let why = self.review_path_reason(next, &c, args)?;
-        self.record(next, pr.lead, TimelineKind::Decision, format!("The Orchestrator is updating the pull request for the rework: Proving passed on the new build and the project file allows it.{why}"));
+        self.record(next, pr.lead, TimelineKind::Decision, format!("The Orchestrator is updating the pull request for the rework: Proving passed on the new build and the project file allows it."));
         self.workers.lock().unwrap().push(WorkerStart { card: pr.lead, brief: String::new(), phase: c.phase.clone(), work: Work::UpdatePr });
         Ok(format!("Pull request #{} will be updated for card #{}. Merging stays the founder's.", pr.number, pr.lead))
     }
 
-    /// Where review is one of several paths, sending a Card there is taking a path: it needs the
-    /// reason, in the words that go on the timeline.
-    fn review_path_reason(&self, next: &BoardState, c: &Card, args: &Value) -> Result<String, String> {
-        if next.stage_of(c) != Stage::Prove || !next.has_choice(c) {
-            return Ok(String::new());
-        }
-        let reason = args["reason"].as_str().map(str::trim).filter(|r| !r.is_empty()).ok_or_else(|| {
-            format!("{} can lead to {}. Say why review fits: give a reason.", c.phase, next.choice_words(c))
-        })?;
-        Ok(format!(" Why this path: {}", super::tools::defang(reason)))
-    }
-
-    /// The Orchestrator takes one of the paths the Card's phase declares, for a reason. Only a
-    /// declared destination, only from a phase whose work is done, and only a move an agent may
+    /// The Orchestrator takes one of the ways on from the Card's step, or sends it back to an
+    /// earlier one, for a reason. Only from a step whose work is done, and only a move an agent may
     /// make: the founder's gates stay the founder's.
     pub(super) fn take_path(&self, next: &mut BoardState, card: Option<CardId>, args: &Value) -> Result<String, String> {
         let id = card.ok_or_else(|| no_card(args))?;
@@ -946,9 +921,9 @@ If one should not start, say which and why in your closing words; the founder re
         // Membership first: a destination that is not declared is never "not yet".
         let named = next.dest_named(&c, &Phase::new(to.clone()));
         let declared = next.next_paths(&c);
-        let Some((dest, _)) = named.and_then(|n| declared.iter().find(|(d, _)| d.phase == n.phase)) else {
+        let Some(dest) = named.and_then(|n| declared.iter().map(|(d, _)| d.clone()).find(|d| d.phase == n.phase)).or_else(|| next.earlier_dest(&c, &to)) else {
             return Err(format!(
-                "{to} is not a declared path from {}. From there a Card goes to {}. A failed Check follows the failure route, which is the board's.",
+                "{to} is not a place card #{id} can go from {}. From there a Card goes to {}, or back to an earlier step. A failed Check goes back by itself.",
                 c.phase,
                 next.choice_words(&c)
             ));
@@ -962,14 +937,14 @@ If one should not start, say which and why in your closing words; the founder re
             return Err(format!("card #{id} is waiting for the founder. Call read_card to see why."));
         }
         self.phase_done(next, &c)?;
-        if let Some(why) = self.move_refusal(next, &c, dest, Mover::Agent) {
+        if let Some(why) = self.move_refusal(next, &c, &dest, Mover::Agent) {
             return Err(format!("{why}. Moving it there is the founder's."));
         }
-        if let Some(why) = self.stop_at_return_limit(next, &c, dest) {
+        if let Some(why) = self.stop_at_return_limit(next, &c, &dest) {
             return Err(why);
         }
-        // A card from the Inbox lacks something the phase needs: the founder is asked instead.
-        if let Some(lacks) = next.entry_need(&c, dest) {
+        // A card from the Inbox lacks something the step needs: the founder is asked instead.
+        if let Some(lacks) = next.entry_need(&c, &dest) {
             let question = format!(
                 "Card #{id} fits {} ({reason}), but {lacks}. Add what is missing, or move it there yourself to go ahead anyway.",
                 dest.phase
@@ -994,13 +969,13 @@ If one should not start, say which and why in your closing words; the founder re
         Ok(format!("Card #{id} will move on to {}. Start a Worker on it once it is there, if it needs one.", dest.phase))
     }
 
-    /// Why the work of the Card's phase is not done, so it cannot leave yet.
+    /// Why the work of the Card's step is not done, so it cannot leave yet.
     fn phase_done(&self, next: &BoardState, c: &Card) -> Result<(), String> {
         let id = c.id;
         match next.stage_of(c) {
-            // Only a Blueprint that says where its Inbox leads has its Tickets routed. An Idea
+            // Only where the first step may be skipped is there anything to route. An Idea
             // never is, unless it may be built as written: otherwise the founder promotes it.
-            Stage::Inbox if next.flow_of(c).is_some_and(|f| !f.inbox.is_empty()) => {
+            Stage::Inbox if next.has_choice(c) => {
                 if c.kind != CardKind::Ticket && !self.as_written_allowed(next, c) {
                     return Err(format!("card #{id} is an {:?}. Whether it becomes a Ticket is the founder's choice, so it is not routed.", c.kind));
                 }
@@ -1051,8 +1026,8 @@ If one should not start, say which and why in your closing words; the founder re
         Ok(c)
     }
 
-    /// Proving passed on the current build, and the phase after it is the approval that ends in
-    /// the pull request.
+    /// Proving passed on the current build, and Review comes next and ends in the pull
+    /// request.
     fn proved_and_ends_in_pr(&self, next: &BoardState, c: &Card) -> Result<(), String> {
         let id = c.id;
         if !matches!(proving_need(next, c), ProvingNeed::Passed) {
@@ -1068,14 +1043,14 @@ If one should not start, say which and why in your closing words; the founder re
                 open.iter().map(u32::to_string).collect::<Vec<_>>().join(", ")
             ));
         }
-        if !next.review_dest(c).is_some_and(|to| self.review_ends_in_pull_request(c, &to, next)) {
-            return Err(format!("the phase after Proving on card #{id} does not end in a pull request. Moving it on is the founder's."));
+        if next.review_dest(c).is_none() || !next.flow_of(c).is_some_and(|f| f.pull_request()) {
+            return Err(format!("what comes after Proving on card #{id} does not end in a pull request. Moving it on is the founder's."));
         }
         Ok(())
     }
 
-    /// An Inbox Ticket goes to its plan phase first (an agent edge) so it can be planned.
-    fn move_to_plan_phase(&mut self, card: CardId) -> Result<(), EngineError> {
+    /// An Inbox Ticket goes to its plan step first (an agent edge) so it can be planned.
+    fn move_to_plan_step(&mut self, card: CardId) -> Result<(), EngineError> {
         let Some(c) = self.state.cards.iter().find(|c| c.id == card).cloned() else { return Ok(()) };
         if self.state.stage_of(&c) != Stage::Inbox {
             return Ok(());
@@ -1088,13 +1063,6 @@ If one should not start, say which and why in your closing words; the founder re
         }
         self.commit(next)?;
         Ok(())
-    }
-
-    /// Whether `to` is an approval phase whose delivery is a pull request.
-    fn review_ends_in_pull_request(&self, c: &Card, to: &crate::placement::Dest, state: &BoardState) -> bool {
-        let Some(flow) = state.flow_of(c) else { return false };
-        let Some(at) = flow.phases.iter().position(|p| p.name == to.phase.as_str()) else { return false };
-        flow.phases[at].step == StepType::Approval && flow.phases.get(at + 1).is_some_and(|p| p.pull_request)
     }
 
     /// Check a Card whose Proving passed can go to review and have its draft pull request opened
@@ -1204,6 +1172,7 @@ If one should not start, say which and why in your closing words; the founder re
     /// is refused here exactly as it is for any agent.
     fn follow_path(&mut self, card: CardId, to: &Phase, reason: &str) -> Result<Vec<Event>, EngineError> {
         let Some(found) = self.state.cards.iter().find(|c| c.id == card).cloned() else { return Ok(vec![]) };
+        let was_at = self.state.index_of(&found);
         let mut next = self.state.clone();
         let events = self.apply(&mut next, Command::MoveCard { card, to: to.clone(), by: Mover::Agent })?;
         if events.iter().any(|e| matches!(e, Event::CardMoved { .. })) {
@@ -1211,8 +1180,20 @@ If one should not start, say which and why in your closing words; the founder re
                 record.retries_used = 0;
                 record.stopped = None;
             }
-            // Back into a phase it has built in: that build no longer stands for the work.
-            let back = next.cards.iter().find(|c| c.id == card).is_some_and(|c| next.stage_of(c) == Stage::Build);
+            // Sent back to an earlier step: what was done there no longer stands for the work.
+            let now = next.cards.iter().find(|c| c.id == card).cloned();
+            let earlier = now.as_ref().is_some_and(|c| next.index_of(c) < was_at);
+            let planning = now.as_ref().is_some_and(|c| next.stage_of(c) == Stage::Plan);
+            let back = now.is_some_and(|c| next.stage_of(&c) == Stage::Build);
+            if earlier && planning {
+                if let Some(plan) = next.plans.get_mut(&card) {
+                    plan.state = PlanState::Denied;
+                    plan.approved_at = None;
+                    plan.notes.push(reason.to_string());
+                }
+            } else if earlier {
+                next.proving.entry(card).or_default().feedback = Some(format!("This card was sent back from {} to {to}: {reason}", found.phase));
+            }
             if let Some(run) = next.runs.get_mut(&card).filter(|_| back) {
                 run.rework = true;
             }
@@ -1220,7 +1201,7 @@ If one should not start, say which and why in your closing words; the founder re
                 &mut next,
                 card,
                 TimelineKind::Decision,
-                format!("The Orchestrator took the path from {} to {to}. Why: {reason}", found.phase),
+                format!("The Orchestrator {} {} to {to}. Why: {reason}", if earlier { "sent this back from" } else { "took the path from" }, found.phase),
             );
             self.wake_for(&mut next, format!("Card #{card} moved on to {to}."), false);
         }
@@ -1285,7 +1266,7 @@ pub(crate) fn proving_need(state: &BoardState, card: &Card) -> ProvingNeed {
         (_, None) => ProvingNeed::Run,
         (Some(i), Some(r)) if i > r => ProvingNeed::Run,
         // A pass the card is no longer held to have: a later review never finished.
-        (_, Some(r)) if timeline[r].kind == TimelineKind::ProvingPassed && (state.unchecked.contains(&card.id) || state.owes_review_here(card)) => ProvingNeed::Run,
+        (_, Some(r)) if timeline[r].kind == TimelineKind::ProvingPassed && state.unchecked.contains(&card.id) => ProvingNeed::Run,
         (_, Some(r)) if timeline[r].kind == TimelineKind::ProvingPassed => ProvingNeed::Passed,
         _ => ProvingNeed::Failed,
     }

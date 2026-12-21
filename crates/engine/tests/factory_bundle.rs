@@ -11,27 +11,16 @@ use factory_board_engine::{
 const HOME: &str = "/home/issues";
 const CODE: &str = "/code/app";
 
-const BLUEPRINT: &str = r#"
-version = 1
-default = "writing"
+const BLUEPRINT: &str = r#"version = 2
 
 [blueprints.writing]
 labels = ["essay"]
+deliver = { commands = ["./publish.sh draft.md"] }
 
-[[blueprints.writing.phases]]
+[[blueprints.writing.steps]]
 name = "Draft"
-step = "agent"
-goal = "Write the first draft"
+do = "Write the first draft"
 skills = ["tone"]
-
-[[blueprints.writing.phases]]
-name = "Sign off"
-step = "approval"
-
-[[blueprints.writing.phases]]
-name = "Publish"
-step = "deliver"
-commands = ["./publish.sh draft.md"]
 "#;
 const TONE: &str = "---\nname: tone\ndescription: How we sound\n---\nShort sentences. No hype.\n";
 const EXAMPLES: &str = "Good: We ship on Fridays.\n";
@@ -93,7 +82,7 @@ fn importing_a_factory_bundle_fills_the_draft() {
 }
 
 #[test]
-fn every_phase_command_skill_and_instruction_is_shown_before_anything_is_added() {
+fn every_step_command_skill_and_instruction_is_shown_before_anything_is_added() {
     let fakes = Fakes::new();
     let mut f = factories(&fakes);
 
@@ -102,9 +91,9 @@ fn every_phase_command_skill_and_instruction_is_shown_before_anything_is_added()
     assert!(seen.blueprint.problems.is_empty(), "{:?}", seen.blueprint.problems);
     assert_eq!(seen.factory.as_ref().unwrap().name, "Essay factory");
     assert_eq!(seen.factory.as_ref().unwrap().codebases[0].repo.as_deref(), Some("acme/site"));
-    let phases: Vec<&str> = seen.blueprint.phases.iter().map(|p| p.phase.as_str()).collect();
-    assert_eq!(phases, ["Draft", "Sign off", "Publish"]);
-    assert_eq!(seen.blueprint.phases[2].commands, ["./publish.sh draft.md"]);
+    let steps: Vec<&str> = seen.blueprint.steps.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(steps, ["Draft"]);
+    assert!(serde_json::to_string(&seen.blueprint.deliver).unwrap().contains("./publish.sh draft.md"));
     assert_eq!(seen.blueprint.skills[0].name, "tone");
     assert_eq!(seen.blueprint.skills[0].content, TONE);
     assert_eq!(seen.blueprint.skills[0].files[0].content, EXAMPLES);
@@ -115,7 +104,7 @@ fn every_phase_command_skill_and_instruction_is_shown_before_anything_is_added()
     import(&mut f, bundle_text(true));
     finish(&mut f);
     let v = view(&f);
-    assert_eq!(v.import.as_ref().unwrap().blueprint.phases.len(), 3);
+    assert_eq!(v.import.as_ref().unwrap().blueprint.steps.len(), 1);
     let way = v.way.expect("the commands are read from the drafted files");
     let commands: Vec<&str> = way.commands.iter().flat_map(|p| &p.commands).map(|c| c.command.as_str()).collect();
     assert_eq!(commands, ["./publish.sh draft.md"]);
@@ -268,7 +257,7 @@ fn a_factory_exports_as_one_bundle_that_imports_back_to_the_same_factory() {
     assert_eq!((v.draft.codebases[0].name.as_str(), v.draft.codebases[0].owns.as_str()), ("site", "The website and its posts"));
     let theirs = v.import.unwrap();
     assert_eq!(theirs.factory.unwrap().codebases[0].repo.as_deref(), Some("acme/site"));
-    assert_eq!(theirs.blueprint.phases.iter().map(|p| p.phase.as_str()).collect::<Vec<_>>(), ["Draft", "Sign off", "Publish"]);
+    assert_eq!(theirs.blueprint.steps.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Draft"]);
     assert_eq!(theirs.blueprint.skills[0].content, TONE);
     assert_eq!(theirs.blueprint.skills[0].files[0].content, EXAMPLES);
     assert_eq!(theirs.blueprint.instructions.unwrap().content, INSTRUCTIONS);

@@ -751,6 +751,7 @@ impl Factories {
             name: draft.name.clone(),
             description: draft.description.clone(),
             default_blueprint: None,
+            review_children: false,
             codebases: draft
                 .codebases
                 .iter()

@@ -1,33 +1,41 @@
 # The two files
 
-## blueprint.toml: the phases work passes through
+## blueprint.toml: the steps work passes through
 
 ```toml
-version = 1
-default = "main"            # the Blueprint a Card takes when no label picks another
+version = 2
 
 [blueprints.main]
-labels = ["docs"]           # optional: a Card with one of these labels takes this Blueprint
-# optional: where a Card enters; the first condition that fits is taken, the last has none
-inbox = [ { to = "Build", when = "the change is small and fully spelled out" }, { to = "Plan" } ]
+deliver = "pull request"    # how approved work leaves the board; leave it out to deliver nothing
 
-[[blueprints.main.phases]]
+[[blueprints.main.steps]]
 name = "Build"
-step = "agent"
+do = "Build what the card asks for in small tested steps and commit it on this branch."
+check = ["The change holds only what the card asked for"]
 ```
 
-Every phase has a `name` and a `step`. A Card waits in Inbox before the first phase and is Done after the last; never declare those two. The steps and the settings each may have:
+A Card waits in Inbox, goes through the steps in order, stops in Review for the person, and is Done. The board adds these itself, so never write a step for them:
 
-- `agent`: Claude does the work. `goal` (what this phase is for), `done_when` (how to tell it is done), `skills` (names of skills), `tools` (connected tools it may use), `wait = true` (the person reads the result and says yes before the Card goes on), `question = { ask = "...", when = "..." }` (ask the person only when this holds; leave `when` out to always ask), `paths`. A first phase that is an agent phase with `wait = true` is the plan phase: it only reads and writes a plan, and no phase may lead back to it.
-- `checks`: the board judges the work. At least one of `project_checks = true` (the checks in the Codebase file), `checklist = """- item"""` (a fresh agent scores the work against each line) or `commands = ["..."]`. Also `judge_criteria = true` (a fresh agent judges whether the evidence proves each acceptance criterion), `review = true` (a fresh agent reads the diff; Git projects only), `on_fail = { back_to = "Build", retries = 2 }`. A checks phase never has `wait`. `on_fail` may not name the plan phase.
-- `approval`: the person decides. `prompt` (what to look at), `changes = "Build"` (where it goes when they ask for changes).
-- `task`: the person does something themself and marks it done. `prompt` says what.
-- `wait`: waits for something from outside. `prompt` says what; `file = "name"` ends the wait when that file appears in the Card's folder.
-- `deliver`: the work leaves the board. Exactly one of `pull_request = true` (Git projects; it opens and merges a pull request, or merges locally when there is no GitHub), `save_to_folder = true` (copies the Card's files to a folder the person picks) or `commands = ["..."]` with `secrets = ["NAME"]` for names of secrets the person enters later. A deliver phase must be last and the phase right before it must be an `approval`.
+- Checks, after the last step that builds, when `deliver = "pull request"`: the project's own checks, a fresh agent that judges each acceptance criterion, and a fresh agent that reviews the change. Work that falls short goes back to be fixed, up to the retry limit.
+- Review, always: the person reads the result and approves it before anything is delivered.
 
-`paths = [ { to = "Phase or Done", when = "..." }, { to = "..." } ]` on an agent, checks, task or wait phase chooses where a Card goes next; only the last may have no `when`. Leave it out to go to the next phase. Every route to a deliver phase must pass an approval after the last agent phase.
+What a step may have:
 
-No other keys exist. There is no way to turn off the guard, let an agent deliver, or skip the person before a delivery; do not look for one.
+- `name` and `do`: what it is called and what the agent does there.
+- `skills`: names of skills the agent follows.
+- `check`: a list of what must be true of the result. A fresh agent judges it, and work that falls short is done again. Only what can be judged by reading the work.
+- `approve = true`: the person approves the result before the next step. When the first step has it and a later step builds, that first step writes a plan and builds nothing, so it takes no `check`.
+- `when`: do this step only when this holds, in words. Leave it out to always do it.
+- `end_when`: end the Card here, delivering nothing, when this holds, such as "the bug cannot be reproduced". Not together with `approve`.
+- `who = "you"`: the person does this step themself and marks it done. It takes only `name`, `do` and `when`.
+- `tools`: connected tools the agent may use.
+
+What a Blueprint may have:
+
+- `deliver`: `"pull request"` (Git projects; merged once the person approves, locally when there is no GitHub), `"folder"` (copies the Card's files to a folder the person picks) or `{ commands = ["..."], secrets = ["NAME"] }` (runs these once the person approves; `secrets` names what the person enters later).
+- `labels`: a Card with one of these labels takes this Blueprint. With several Blueprints, write `default = "main"` at the top for the Card no label picks.
+
+No other keys exist. There is no way to turn off the guard, let an agent deliver, or skip Review; do not look for one.
 
 ## project.toml: the Codebase file (a Git project must have it; a folder without Git rarely needs it)
 
@@ -94,12 +102,12 @@ The board runs the project to prove each Card, so work out from the repo how it 
 
 # Skills and instructions
 
-A skill is how one kind of work is done here, step by step, in a file an agent phase names. Write one when the person described *how* they do something, in `.claude/skills/<name>/SKILL.md` (lowercase letters, digits and dashes):
+A skill is how one kind of work is done here, step by step, in a file a step names. Write one when the person described *how* they do something, in `.claude/skills/<name>/SKILL.md` (lowercase letters, digits and dashes):
 
 ```markdown
 ---
 name: write-release-note
-description: Write the release note for a finished change. Use when a card is in Release note.
+description: Write the release note for a finished change. Use in the Release note step.
 ---
 
 # Write a release note
@@ -107,4 +115,4 @@ description: Write the release note for a finished change. Use when a card is in
 1. ...
 ```
 
-`.claude/orchestrator/<blueprint>.md` is optional: how the Orchestrator should run that Blueprint when the person said something no phase can hold, such as what to do first, when to send work back or when to ask them.
+`.claude/orchestrator/<blueprint>.md` is optional: how the Orchestrator should run that Blueprint when the person said something no step can hold, such as what to do first, when to send work back or when to ask them.

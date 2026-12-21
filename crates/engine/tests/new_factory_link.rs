@@ -132,7 +132,7 @@ fn create_opens_the_factory_without_writing_what_is_already_in_the_home() {
     let v = view(&f);
     assert!(!v.files.iter().any(|x| x.path.starts_with(".factory/")), "{:?}", v.files.iter().map(|x| &x.path).collect::<Vec<_>>());
     let way = v.way.expect("the home's Blueprint is still read and shown");
-    assert!(!way.outline.blueprints[0].phases.is_empty());
+    assert!(!way.outline.blueprints[0].steps.is_empty());
 
     say(&mut f, FactoryCommand::CreateFactory);
     assert_eq!(fakes.repo.get(".factory/factory.toml").as_deref(), Some(FACTORY));

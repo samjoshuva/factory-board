@@ -23,7 +23,7 @@ fn board(fakes: &Fakes, extra: &str) -> Engine {
         state.cards.push(Card {
             id: CARD,
             title: "Fix the greeting".into(),
-            phase: Phase::new("Building"),
+            phase: Phase::new("Build"),
             waiting: true,
             status: Status::Idle,
             kind: CardKind::Ticket,
@@ -65,7 +65,7 @@ fn a_run_stays_on_the_host_unless_the_project_asks_for_a_sandbox() {
 fn a_project_that_asks_gets_its_build_run_in_a_sandbox_and_reading_runs_do_not() {
     let fakes = Fakes::new();
     let mut engine = built(&fakes, DOCKER);
-    engine.dispatch(Command::MoveCard { card: CARD, to: Phase::new("Proving"), by: Mover::Agent }).unwrap();
+    engine.dispatch(Command::MoveCard { card: CARD, to: Phase::new("Checks"), by: Mover::Agent }).unwrap();
     engine.dispatch(Command::RunProving { card: CARD, repo: "/repo".into() }).unwrap();
 
     let requests = fakes.agent.requests.lock().unwrap();

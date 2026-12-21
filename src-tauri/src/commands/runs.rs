@@ -27,7 +27,7 @@ pub fn start_run(
     Ok(())
 }
 
-/// Run the planning agent on a card in Planning, in the background. Same shape as `start_run`.
+/// Run the planning agent on a card in its plan step, in the background. Same shape as `start_run`.
 #[tauri::command(async)]
 pub fn plan_card(app: AppHandle, engine: State<AppEngine>, card: u64, repo: String) -> Result<(), String> {
     let job = engine.lock().start_plan(card, &repo).map_err(|e| e.to_string())?;
@@ -66,7 +66,7 @@ pub fn run_proving(app: AppHandle, engine: State<AppEngine>, card: u64, repo: St
     Ok(())
 }
 
-/// The builder: start Building on the top Ready cards whose blockers are closed, up to the
+/// The builder: start the build of the top Ready cards whose blockers are closed, up to the
 /// concurrency limit, each in the background like `start_run`. Returns the cards it started.
 #[tauri::command(async)]
 pub fn run_builder(app: AppHandle, engine: State<AppEngine>, repo: String) -> Result<Vec<u64>, String> {

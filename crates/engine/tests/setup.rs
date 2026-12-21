@@ -9,11 +9,7 @@ const WORDS: &str = "I write a spec, you build it, I look at it on my phone, the
 const CONFIG: &str = "[repo]\nbase_branch = \"trunk\"\n\n[[checks]]\nname = \"test\"\ncommand = \"pnpm run test\"\n";
 
 fn flow(build: &str) -> String {
-    format!(
-        "version = 1\ndefault = \"app\"\n\n[blueprints.app]\n\n[[blueprints.app.phases]]\nname = \"Build\"\nstep = \"agent\"\n{build}\n\n\
-[[blueprints.app.phases]]\nname = \"Check\"\nstep = \"checks\"\nproject_checks = true\ncommands = [\"./smoke.sh\"]\non_fail = {{ back_to = \"Build\" }}\n\n\
-[[blueprints.app.phases]]\nname = \"Look\"\nstep = \"approval\"\n\n[[blueprints.app.phases]]\nname = \"Ship\"\nstep = \"deliver\"\npull_request = true\n"
-    )
+    format!("version = 2\n\n[blueprints.app]\ndeliver = {{ commands = [\"./smoke.sh\"] }}\n\n[[blueprints.app.steps]]\nname = \"Build\"\n{build}\n")
 }
 
 fn answer(files: &[(&str, &str)]) -> String {
@@ -28,7 +24,7 @@ const SKILL: &str = "---\nname: build-app\ndescription: Build one screen. Use in
 
 fn good() -> String {
     answer(&[
-        ("blueprint.toml", &flow("skills = [\"build-app\"]\ngoal = \"Build it\"")),
+        ("blueprint.toml", &flow("skills = [\"build-app\"]\ndo = \"Build it\"")),
         ("project.toml", CONFIG),
         (".claude/skills/build-app/SKILL.md", SKILL),
         (".claude/orchestrator/app.md", "Send it back when the phone layout breaks."),
@@ -82,13 +78,12 @@ fn saying_how_you_work_drafts_the_files_and_writes_none_of_them() {
 fn what_a_person_reads_comes_from_the_drafted_files() {
     let (_, engine) = drafted(&[&good()]);
     let way = view(&engine).way.unwrap();
-    let phases: Vec<_> = way.outline.blueprints[0].phases.iter().map(|p| p.name.as_str()).collect();
-    assert_eq!(phases, ["Build", "Check", "Look", "Ship"]);
-    assert_eq!(way.outline.blueprints[0].phases[0].problems, Vec::<String>::new(), "its skill is in the draft");
-    assert!(way.outline.blueprints[0].phases[3].pull_request);
+    let steps: Vec<_> = way.outline.blueprints[0].steps.iter().map(|s| s.step.name.as_str()).collect();
+    assert_eq!(steps, ["Build"]);
+    assert_eq!(way.outline.blueprints[0].steps[0].problems, Vec::<String>::new(), "its skill is in the draft");
     assert_eq!(way.checks[0].command, "pnpm run test");
     assert_eq!(way.base_branch.as_deref(), Some("trunk"));
-    assert_eq!((way.commands[0].phase.as_str(), way.commands[0].commands[0].command.as_str()), ("Check", "./smoke.sh"));
+    assert_eq!((way.commands[0].phase.as_str(), way.commands[0].commands[0].command.as_str()), ("Delivery", "./smoke.sh"));
     assert!(!way.commands[0].commands[0].approved);
 }
 
@@ -141,7 +136,7 @@ fn the_agent_only_reads_a_throwaway_checkout_of_the_repos_own_branch() {
 fn a_folder_without_git_is_read_in_place_and_needs_no_project_file() {
     let fakes = Fakes::new();
     fakes.folders.set_folder("/repo", false);
-    let seo = "version = 1\ndefault = \"post\"\n\n[blueprints.post]\n\n[[blueprints.post.phases]]\nname = \"Write\"\nstep = \"agent\"\n\n[[blueprints.post.phases]]\nname = \"Read\"\nstep = \"approval\"\n\n[[blueprints.post.phases]]\nname = \"Save\"\nstep = \"deliver\"\nsave_to_folder = true\n";
+    let seo = "version = 2\n\n[blueprints.post]\ndeliver = \"folder\"\n\n[[blueprints.post.steps]]\nname = \"Write\"\n";
     script(&fakes, &[&answer(&[("blueprint.toml", seo)])]);
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
     draft(&mut engine, "I write blog posts");
@@ -155,12 +150,12 @@ fn a_folder_without_git_is_read_in_place_and_needs_no_project_file() {
 fn a_pull_request_in_a_folder_without_git_is_a_problem() {
     let fakes = Fakes::new();
     fakes.folders.set_folder("/repo", false);
-    let text = answer(&[("blueprint.toml", &flow(""))]);
+    let text = answer(&[("blueprint.toml", "version = 2\n\n[blueprints.app]\ndeliver = \"pull request\"\n\n[[blueprints.app.steps]]\nname = \"Build\"\n")]);
     script(&fakes, &[&text, &text]);
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
     draft(&mut engine, WORDS);
     let problems = view(&engine).problems.join("\n");
-    assert!(problems.contains("no Git") && problems.contains("save_to_folder"), "{problems}");
+    assert!(problems.contains("no Git") && problems.contains("folder"), "{problems}");
     assert!(accept(&mut engine).unwrap_err().contains("Nothing was written"));
     assert!(fakes.repo.list_all().is_empty());
 }
@@ -179,12 +174,12 @@ fn a_draft_the_board_cannot_use_goes_back_to_the_agent_once() {
 
 #[test]
 fn a_draft_still_wrong_is_shown_with_its_problems_and_cannot_be_accepted() {
-    let no_approval = "version = 1\ndefault = \"app\"\n\n[blueprints.app]\n\n[[blueprints.app.phases]]\nname = \"Build\"\nstep = \"agent\"\n\n[[blueprints.app.phases]]\nname = \"Ship\"\nstep = \"deliver\"\npull_request = true\n";
-    let bad = answer(&[("blueprint.toml", no_approval)]);
+    let no_review = "version = 2\n\n[blueprints.app]\nreview = false\ndeliver = \"pull request\"\n\n[[blueprints.app.steps]]\nname = \"Build\"\n";
+    let bad = answer(&[("blueprint.toml", no_review)]);
     let (fakes, mut engine) = drafted(&[&bad, &bad]);
     let v = view(&engine);
     assert_eq!(v.state, SetupState::Ready);
-    assert!(v.problems.join(" ").contains("skip a person"), "{:?}", v.problems);
+    assert!(v.problems.join(" ").contains("review"), "{:?}", v.problems);
     assert!(accept(&mut engine).is_err());
     assert!(fakes.repo.list_all().is_empty());
 }
@@ -204,7 +199,7 @@ fn files_outside_a_setup_are_refused_and_a_credential_is_never_repeated() {
 
 #[test]
 fn saying_what_to_change_drafts_again_from_the_draft() {
-    let two = flow("skills = [\"build-app\"]\ngoal = \"Build it and test it\"");
+    let two = flow("skills = [\"build-app\"]\ndo = \"Build it and test it\"");
     let (fakes, mut engine) = drafted(&[&good(), &answer(&[("blueprint.toml", &two)])]);
     let first = view(&engine).number;
     draft(&mut engine, "Also test it");
@@ -224,9 +219,9 @@ fn saying_what_to_change_drafts_again_from_the_draft() {
 #[test]
 fn a_project_already_set_up_is_changed_in_words_from_its_files() {
     let fakes = Fakes::new();
-    fakes.repo.put("blueprint.toml", &flow("goal = \"Build it\""));
+    fakes.repo.put("blueprint.toml", &flow("do = \"Build it\""));
     fakes.repo.put("factory.toml", CONFIG);
-    script(&fakes, &[&answer(&[("blueprint.toml", &flow("goal = \"Build it well\"")), ("factory.toml", CONFIG)])]);
+    script(&fakes, &[&answer(&[("blueprint.toml", &flow("do = \"Build it well\"")), ("factory.toml", CONFIG)])]);
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
     draft(&mut engine, "Build it well");
     let v = view(&engine);

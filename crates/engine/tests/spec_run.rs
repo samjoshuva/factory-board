@@ -9,41 +9,20 @@ const DIR: &str = "/repo";
 const BODY: &str = "Do it.\n\n## Acceptance criteria\n\n1. It works\n";
 
 /// Children are ready to build as they stand: no plan phase, one check, one approval.
-const BLUEPRINT: &str = r#"
-version = 1
+const BLUEPRINT: &str = r#"version = 2
 default = "software"
 
 [blueprints.software]
+deliver = "pull request"
 
-[[blueprints.software.phases]]
-name = "Building"
-step = "agent"
-
-[[blueprints.software.phases]]
-name = "Proving"
-step = "checks"
-project_checks = true
-on_fail = { back_to = "Building", retries = 1 }
-
-[[blueprints.software.phases]]
-name = "Review"
-step = "approval"
-
-[[blueprints.software.phases]]
-name = "Merge"
-step = "deliver"
-pull_request = true
+[[blueprints.software.steps]]
+name = "Build"
 
 [blueprints.note]
 labels = ["note"]
 
-[[blueprints.note.phases]]
+[[blueprints.note.steps]]
 name = "Writing"
-step = "agent"
-
-[[blueprints.note.phases]]
-name = "Sign off"
-step = "approval"
 "#;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -441,9 +420,9 @@ fn a_child_waiting_on_a_persons_task_starts_once_it_is_done() {
 }
 
 #[test]
-fn a_blueprint_can_ask_for_a_review_of_each_child() {
+fn a_factory_can_ask_for_a_review_of_each_child() {
     let mut b = board(From::Issues, 2, &[], &[]);
-    b.fakes.repo.put("blueprint.toml", &BLUEPRINT.replace("[blueprints.software]\n", "[blueprints.software]\nreview_children = true\n"));
+    b.fakes.repo.put(".factory/factory.toml", "name = \"Shop\"\nreview_children = true\n");
     b.start();
     b.run();
 
@@ -685,23 +664,13 @@ fn without_git_a_version_is_kept_after_each_child_named_for_it_and_can_be_restor
     assert_eq!(b.fakes.folders.content(&folder), "first part");
 }
 
-const SAVES: &str = r#"version = 1
-default = "software"
+const SAVES: &str = r#"version = 2
 
 [blueprints.software]
+deliver = "folder"
 
-[[blueprints.software.phases]]
+[[blueprints.software.steps]]
 name = "Writing"
-step = "agent"
-
-[[blueprints.software.phases]]
-name = "Review"
-step = "approval"
-
-[[blueprints.software.phases]]
-name = "Save"
-step = "deliver"
-save_to_folder = true
 "#;
 
 #[test]

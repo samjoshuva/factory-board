@@ -8,7 +8,7 @@ use factory_board_engine::{
 fn card(id: u64, title: &str, phase: Phase, status: Status) -> Card {
     // `Ready` stands for a card waiting inside Building.
     let waiting = phase == "Ready";
-    let phase = if waiting { Phase::new("Building") } else { phase };
+    let phase = if waiting { Phase::new("Build") } else { phase };
     Card { id, title: title.into(), phase, waiting, status, created_at: 0, origin: Default::default(), kind: Default::default() }
 }
 
@@ -34,12 +34,13 @@ fn a_captured_idea_shows_under_inbox_ideas_in_the_morning_review() {
 fn the_morning_review_groups_cards_by_status_then_phase() {
     let fakes = Fakes::new();
     *fakes.store.saved.lock().unwrap() = BoardState {
+        version: factory_board_engine::BOARD_VERSION,
         cards: vec![
             card(1, "idea", Phase::inbox(), Status::Idle),
-            card(2, "plan to approve", Phase::new("Planning"), Status::NeedsYou),
-            card(3, "broken build", Phase::new("Building"), Status::Failed),
+            card(2, "plan to approve", Phase::new("Plan"), Status::NeedsYou),
+            card(3, "broken build", Phase::new("Build"), Status::Failed),
             card(4, "approved", Phase::new("Ready"), Status::Idle),
-            card(5, "building now", Phase::new("Building"), Status::Idle),
+            card(5, "building now", Phase::new("Build"), Status::Idle),
             card(6, "waiting on dependency", Phase::new("Ready"), Status::Blocked),
             card(7, "done", Phase::done(), Status::Idle),
             card(8, "idea needing a decision", Phase::inbox(), Status::NeedsYou),

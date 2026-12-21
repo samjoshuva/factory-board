@@ -18,7 +18,6 @@ mod factories;
 pub mod feedback;
 mod factory_file;
 mod merge;
-mod old_names;
 pub mod orchestrator;
 mod phase_commands;
 mod codebases;
@@ -30,7 +29,6 @@ mod save_delivery;
 mod blueprint_share;
 mod blueprint_bundle;
 mod phase_proof;
-mod phase_questions;
 mod secrets;
 pub mod setup;
 pub mod sign_in;
@@ -63,7 +61,6 @@ pub mod schema;
 pub mod fakes;
 pub mod gates;
 pub mod ports;
-mod diagram;
 pub mod done_check;
 mod templates;
 mod types;
@@ -99,7 +96,6 @@ pub use source::{
 };
 mod writeback;
 pub use usage::{says_usage_limit, HeldKind, HeldWork, UsagePause, UsageState, UsageView};
-pub use diagram::{CardDiagram, Diagram, DiagramNode, DiagramPath};
 pub use orchestrator::tools::{Actor, ReplySlot, Tool, ToolReply, BOARD_SERVER};
 pub use orchestrator::settings::{agent_choices, AgentChoice, OrchestratorSettings};
 pub use orchestrator::{Lesson, MessageFrom, MessageKind, OrchestratorMessage, StuckCard, Addressee, Asker, OrchestratorStatus, OrchestratorView, Question, StatusKind, Wake, Work, WorkerStart, OrchestratorState, Refusal, ORCHESTRATOR_RUN};
@@ -112,7 +108,6 @@ pub use activity::{
     Activity, CardActivity, DayActivity, LedgerEntry, LedgerKind, PhaseTime, RunningCard, Spend,
 };
 pub use placement::{Placement, BOARD_VERSION};
-pub use phase_questions::{AskState, PhaseAsk};
 pub use pr::{PrReport, PreparedPr, PullRequest};
 pub use repos::{repo_choices, RepoChoice};
 pub use proof_behaviour::BehaviourProof;
@@ -126,7 +121,7 @@ pub use orchestrator::instructions::BlueprintInstructions;
 pub use skills::{PinnedSkill, Skill, SkillTexts};
 pub use step_edit::{StepChange, StepEdit, StepMove};
 pub use skills_installed::{InstalledSkill};
-pub use blueprint_share::{ImportFile, ImportInstructions, ImportLabelConflict, ImportPhase, ImportSkill, BlueprintImportPreview};
+pub use blueprint_share::{ImportFile, ImportInstructions, ImportLabelConflict, ImportSkill, BlueprintImportPreview};
 pub use phase_commands::{CommandApproval, CommandToApprove, PhaseCommands};
 pub use readiness_hold::{ProjectReadiness, WaitingCard};
 pub use readiness::{PreparedReadiness, READINESS_RUN, Readiness, ReadinessItem, ReadinessReport, ReadinessView, ReadyState, TryingView};
@@ -134,9 +129,9 @@ pub use types::{
     CardOrigin, FolderVersion,
     BoardState, BodyChoice, Card, CardGates, CardId, CardKind, CardPage, Command, ConfigFile, Criterion,
     CriterionProgress, GateDecision, GatedPath, PendingApproval, CriterionState, EngineError, Event, GithubSync, IssueMirror, IssueState,
-    AsWrittenCandidate, Kanban, KanbanColumn, LabelConflict, MorningReview, MoveOption, Mover, Phase, PersonTask, WaitingFor, ProjectFolder, RunRecord, RunState, RunSummary, SpecChild, ChildStage, SpecProgress, Status,
+    AsWrittenCandidate, Kanban, KanbanColumn, LabelConflict, MorningReview, MoveOption, Mover, Phase, PersonTask, ProjectFolder, RunRecord, RunState, RunSummary, SpecChild, ChildStage, SpecProgress, Status,
     TimelineEntry, TimelineKind, Write, Direction, Plan, PlanDraft, PlanState, CapOverride, ChildDraft, CriterionPlan, ProofKind, CheckResult,
-    ProofItem, ProvingRecord, ProvingRun, Review, ReviewAnswer, ReviewFinding, ReviewResult, ReviewStatus, FailureClass, ResultStatus, FailRoute, PhaseSummary, BlueprintOutline, BlueprintSummary,
+    ProofItem, ProvingRecord, ProvingRun, Review, ReviewAnswer, ReviewFinding, ReviewResult, ReviewStatus, FailureClass, ResultStatus, StepSummary, BlueprintOutline, BlueprintSummary,
     ChecklistOverride, ChecklistResult, ItemScore, PhaseProofFile, CriterionJudgement, Verdict,
 };
 

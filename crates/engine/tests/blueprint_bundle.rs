@@ -1,5 +1,5 @@
 //! Sharing a Blueprint as one bundle with its skills and Orchestrator instructions. The receiving
-//! team reads every phase, command, skill and instruction first; nothing is written until they
+//! team reads every step, command, skill and instruction first; nothing is written until they
 //! accept, nothing is overwritten, commands stay unapproved, and a credential is refused.
 
 use factory_board_engine::fakes::Fakes;
@@ -7,27 +7,16 @@ use factory_board_engine::{Command, Engine};
 
 const REPO: &str = "/repo";
 
-const BLUEPRINT: &str = r#"
-version = 1
-default = "writing"
+const BLUEPRINT: &str = r#"version = 2
 
 [blueprints.writing]
 labels = ["essay"]
+deliver = { commands = ["./publish.sh draft.md"] }
 
-[[blueprints.writing.phases]]
+[[blueprints.writing.steps]]
 name = "Draft"
-step = "agent"
-goal = "Write the first draft"
+do = "Write the first draft"
 skills = ["tone"]
-
-[[blueprints.writing.phases]]
-name = "Sign off"
-step = "approval"
-
-[[blueprints.writing.phases]]
-name = "Publish"
-step = "deliver"
-commands = ["./publish.sh draft.md"]
 "#;
 
 const TONE: &str = "---\nname: tone\ndescription: How we sound\n---\nShort sentences. No hype.\n";
@@ -71,14 +60,14 @@ fn an_export_is_one_text_file_holding_the_blueprint_its_skills_and_its_instructi
 }
 
 #[test]
-fn the_preview_shows_every_phase_command_skill_and_instruction_and_writes_nothing() {
+fn the_preview_shows_every_step_command_skill_and_instruction_and_writes_nothing() {
     let (fakes, rx) = receiver();
     let before = fakes.repo.list_all();
     let preview = rx.preview_blueprint_import(REPO, &bundle());
     assert!(preview.problems.is_empty(), "{:?}", preview.problems);
-    assert_eq!(preview.phases[0].skills, vec!["tone"]);
-    assert_eq!(preview.phases[0].goal.as_deref(), Some("Write the first draft"));
-    assert_eq!(preview.phases[2].commands, vec!["./publish.sh draft.md"]);
+    assert_eq!(preview.steps[0].skills, vec!["tone"]);
+    assert_eq!(preview.steps[0].work, "Write the first draft");
+    assert!(serde_json::to_string(&preview.deliver).unwrap().contains("./publish.sh draft.md"));
     assert_eq!(preview.skills.len(), 1);
     let s = &preview.skills[0];
     assert_eq!((s.name.as_str(), s.description.as_str()), ("tone", "How we sound"));

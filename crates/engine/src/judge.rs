@@ -285,10 +285,9 @@ pub(crate) fn review_override_bar(state: &BoardState, card: CardId, run: u32) ->
     if record.runs.last().is_none_or(|r| r.number != run) {
         return no(format!("run {run} is not the latest Proving run. Fix: override the latest one, or run Proving again."));
     }
-    // A run saved before its phase was recorded counts in any checks phase.
+    // A run saved before its phase was recorded counts wherever the checks are.
     let (there, phase) = if entry.phase.is_empty() {
-        let first = state.flow_of(found).and_then(|f| f.checks_phase()).map(|p| p.name.clone()).unwrap_or_default();
-        (state.stage_of(found) == Stage::Prove, first)
+        (state.stage_of(found) == Stage::Prove, crate::blueprint::CHECKS.to_string())
     } else {
         (found.phase == entry.phase.as_str(), entry.phase.clone())
     };
@@ -330,12 +329,10 @@ pub(crate) fn settle_override(next: &mut BoardState, card: CardId, run: u32) -> 
     // An override that passes the latest run counts as the checks passing, while the card is
     // still in the phase that run was in (not sent back to an agent, or moved on, since).
     let in_checks = next.cards.iter().find(|c| c.id == card).is_some_and(|c| {
-        let checks = next.flow_of(c).and_then(|f| f.phase(c.phase.as_str())).is_some_and(|p| p.step == crate::blueprint::StepType::Checks);
-        checks && (ran_in.is_empty() || c.phase == ran_in.as_str())
+        next.stage_of(c) == Stage::Prove && (ran_in.is_empty() || c.phase == ran_in.as_str())
     });
     if latest && in_checks {
         next.unchecked.remove(&card);
-        next.clear_review(card, &ran_in);
     }
     let Some(record) = next.proving.get_mut(&card) else { return false };
     // The failure the person accepted is not handed to the next build.

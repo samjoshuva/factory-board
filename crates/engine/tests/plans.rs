@@ -17,7 +17,7 @@ concurrency = 2
 fn card(id: CardId, phase: Phase, status: Status) -> Card {
     // `Ready` stands for a card waiting inside Building.
     let waiting = phase == "Ready";
-    let phase = if waiting { Phase::new("Building") } else { phase };
+    let phase = if waiting { Phase::new("Build") } else { phase };
     Card { id, title: format!("Card {id}"), phase, waiting, status, kind: Default::default(), created_at: 0, origin: Default::default() }
 }
 
@@ -44,7 +44,7 @@ fn phase_of(e: &Engine, id: CardId) -> Phase {
 
 #[test]
 fn a_planning_run_stores_a_plan_with_proof_kinds_and_grouping_on_the_card() {
-    let (fakes, mut engine) = board(vec![card(1, Phase::new("Planning"), Status::Idle), card(2, Phase::inbox(), Status::Idle)]);
+    let (fakes, mut engine) = board(vec![card(1, Phase::new("Plan"), Status::Idle), card(2, Phase::inbox(), Status::Idle)]);
     fakes
         .agent
         .scripted
@@ -60,10 +60,10 @@ fn a_planning_run_stores_a_plan_with_proof_kinds_and_grouping_on_the_card() {
     assert_eq!(plan.proof_kinds, vec![ProofKind::Ui, ProofKind::BehaviourOrData]);
     assert_eq!(plan.pr_group, vec![1, 2]);
     assert_eq!(plan.summary, "Add the toggle, wire it to the theme");
-    // The plan is on the card page, and the card waits for the founder in Planning.
+    // The plan is on the card page, and the card waits for the founder in Plan.
     assert_eq!(engine.card_page(1).unwrap().plan.as_ref(), Some(plan));
     let c = &engine.state().cards[0];
-    assert_eq!((c.phase.clone(), c.status), (Phase::new("Planning"), Status::NeedsYou));
+    assert_eq!((c.phase.clone(), c.status), (Phase::new("Plan"), Status::NeedsYou));
     // A planning run needs no worktree: it reads a throwaway checkout of the base branch.
     let request = fakes.agent.requests.lock().unwrap()[0].clone();
     assert!(request.cwd.starts_with("/fake/checkouts/"), "{}", request.cwd);
@@ -74,7 +74,7 @@ fn a_planning_run_stores_a_plan_with_proof_kinds_and_grouping_on_the_card() {
 
 #[test]
 fn a_plan_with_no_proof_kinds_is_not_stored() {
-    let (fakes, mut engine) = board(vec![card(1, Phase::new("Planning"), Status::Idle)]);
+    let (fakes, mut engine) = board(vec![card(1, Phase::new("Plan"), Status::Idle)]);
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::planning("p", draft(&[], &[])));
 
     engine.dispatch(plan_cmd(1)).unwrap();
@@ -86,8 +86,8 @@ fn a_plan_with_no_proof_kinds_is_not_stored() {
 #[test]
 fn a_group_without_the_card_still_includes_it_and_an_empty_group_means_alone() {
     let (fakes, mut engine) = board(vec![
-        card(1, Phase::new("Planning"), Status::Idle),
-        card(2, Phase::new("Planning"), Status::Idle),
+        card(1, Phase::new("Plan"), Status::Idle),
+        card(2, Phase::new("Plan"), Status::Idle),
         card(3, Phase::inbox(), Status::Idle),
     ]);
     {
@@ -110,7 +110,7 @@ fn only_a_card_in_planning_can_be_planned() {
 }
 
 fn planned(kinds: &[ProofKind], group: &[CardId]) -> (Fakes, Engine) {
-    let (fakes, mut engine) = board(vec![card(1, Phase::new("Planning"), Status::Idle)]);
+    let (fakes, mut engine) = board(vec![card(1, Phase::new("Plan"), Status::Idle)]);
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::planning("p", draft(kinds, group)));
     engine.dispatch(plan_cmd(1)).unwrap();
     (fakes, engine)
@@ -137,9 +137,9 @@ fn a_plan_cannot_reach_ready_without_approval_not_even_by_a_manual_move() {
     let (_f, mut engine) = planned(&[ProofKind::None], &[1]);
 
     for by in [Mover::Founder, Mover::Agent] {
-        let events = engine.dispatch(Command::MoveCard { card: 1, to: Phase::new("Building"), by }).unwrap();
+        let events = engine.dispatch(Command::MoveCard { card: 1, to: Phase::new("Build"), by }).unwrap();
         assert!(matches!(events[0], Event::MoveRefused { .. }), "{by:?}: {events:?}");
-        assert_eq!(phase_of(&engine, 1), Phase::new("Planning"));
+        assert_eq!(phase_of(&engine, 1), Phase::new("Plan"));
     }
     let TimelineKind::MoveRefused { reason, .. } = &engine.timeline(1).last().unwrap().kind else {
         panic!("refusal not recorded")
@@ -154,7 +154,7 @@ fn denying_a_plan_keeps_the_card_in_planning_and_the_next_plan_gets_the_note() {
     let events = engine.dispatch(Command::DenyPlan { card: 1, note: "split the migration out".into() }).unwrap();
 
     assert!(events.contains(&Event::PlanDenied { card: 1, note: "split the migration out".into() }));
-    assert_eq!(phase_of(&engine, 1), Phase::new("Planning"));
+    assert_eq!(phase_of(&engine, 1), Phase::new("Plan"));
     assert_eq!(engine.state().cards[0].status, Status::Idle);
     assert_eq!(engine.state().plans[&1].state, PlanState::Denied);
     assert!(engine.timeline(1).iter().any(|e| e.kind == TimelineKind::PlanDenied && e.text.contains("split the migration")));
@@ -188,10 +188,10 @@ fn the_build_prompt_carries_the_approved_plan() {
 fn a_plan_the_founder_has_not_approved_is_not_given_to_the_builder() {
     let (fakes, mut engine) = planned(&[ProofKind::Ui], &[1]);
     engine.dispatch(Command::DenyPlan { card: 1, note: "no".into() }).unwrap();
-    // The founder skips ahead by hand, with the plan sent back (the way into Building is closed
+    // The founder skips ahead by hand, with the plan sent back (the way into Build is closed
     // while the plan waits, so they go round it).
-    engine.dispatch(Command::MoveCard { card: 1, to: Phase::new("Proving"), by: Mover::Founder }).unwrap();
-    engine.dispatch(Command::MoveCard { card: 1, to: Phase::new("Building"), by: Mover::Founder }).unwrap();
+    engine.dispatch(Command::MoveCard { card: 1, to: Phase::new("Checks"), by: Mover::Founder }).unwrap();
+    engine.dispatch(Command::MoveCard { card: 1, to: Phase::new("Build"), by: Mover::Founder }).unwrap();
 
     engine.dispatch(Command::StartRun { card: 1, repo: "/repo".into(), prompt: None }).unwrap();
 
@@ -200,7 +200,7 @@ fn a_plan_the_founder_has_not_approved_is_not_given_to_the_builder() {
 }
 
 fn ready_ids(e: &Engine) -> Vec<CardId> {
-    e.kanban().columns.iter().find(|c| c.name == "Building").unwrap().waiting.clone()
+    e.kanban().columns.iter().find(|c| c.name == "Build").unwrap().waiting.clone()
 }
 
 #[test]
@@ -230,7 +230,7 @@ fn ready_is_ordered_by_hand_and_approval_adds_to_the_bottom() {
 #[test]
 fn a_newly_approved_card_joins_the_bottom_of_ready() {
     let (fakes, mut engine) = board(vec![
-        card(1, Phase::new("Planning"), Status::Idle),
+        card(1, Phase::new("Plan"), Status::Idle),
         card(2, Phase::new("Ready"), Status::Idle),
     ]);
     engine.dispatch(Command::MoveInReady { card: 2, direction: Direction::Up }).unwrap();
@@ -271,8 +271,8 @@ fn the_builder_takes_the_top_ready_cards_up_to_the_concurrency_limit() {
     // concurrency = 2: the top two of [3, 1, 2].
     assert_eq!(started(&events), vec![3, 1]);
     assert!(events.contains(&Event::BuilderPicked { cards: vec![3, 1] }));
-    assert_eq!(phase_of(&engine, 3), Phase::new("Building"));
-    assert_eq!(phase_of(&engine, 1), Phase::new("Building"));
+    assert_eq!(phase_of(&engine, 3), Phase::new("Build"));
+    assert_eq!(phase_of(&engine, 1), Phase::new("Build"));
     assert_eq!(phase_of(&engine, 2), Phase::new("Ready"));
     assert_eq!(engine.state().runs[&3].state, RunState::Completed);
 }
@@ -280,7 +280,7 @@ fn the_builder_takes_the_top_ready_cards_up_to_the_concurrency_limit() {
 #[test]
 fn the_builder_counts_runs_already_going_against_the_limit() {
     let (_f, mut engine) = board(vec![
-        card(1, Phase::new("Building"), Status::Idle),
+        card(1, Phase::new("Build"), Status::Idle),
         card(2, Phase::new("Ready"), Status::Idle),
         card(3, Phase::new("Ready"), Status::Idle),
     ]);
@@ -294,8 +294,8 @@ fn the_builder_counts_runs_already_going_against_the_limit() {
 
     // At the limit, it starts nothing.
     let (_f, mut full) = board(vec![
-        card(1, Phase::new("Building"), Status::Idle),
-        card(2, Phase::new("Building"), Status::Idle),
+        card(1, Phase::new("Build"), Status::Idle),
+        card(2, Phase::new("Build"), Status::Idle),
         card(3, Phase::new("Ready"), Status::Idle),
     ]);
     let _going = (full.start_build(1, "/repo", None, false).unwrap(), full.start_build(2, "/repo", None, false).unwrap());
@@ -324,7 +324,7 @@ fn the_builder_skips_cards_with_open_blockers_and_takes_them_once_closed() {
 #[test]
 fn the_builder_leaves_cards_outside_ready_alone() {
     let (_f, mut engine) = board(vec![
-        card(1, Phase::new("Planning"), Status::Idle),
+        card(1, Phase::new("Plan"), Status::Idle),
         card(2, Phase::inbox(), Status::Idle),
         card(3, Phase::new("Ready"), Status::Failed),
     ]);
@@ -342,11 +342,11 @@ fn the_card_page_lists_only_the_moves_you_may_make_and_what_each_passes_over() {
     let (_f, engine) = planned(&[ProofKind::Performance], &[1]);
     let offered = moves(&engine, 1);
     // The plan approval gate is not offered as a move.
-    assert!(!offered.iter().any(|(to, _)| to == "Building"), "{offered:?}");
-    assert!(offered.iter().any(|(to, skips)| to == "Proving" && skips == &["Building"]), "{offered:?}");
+    assert!(!offered.iter().any(|(to, _)| to == "Build"), "{offered:?}");
+    assert!(offered.iter().any(|(to, skips)| to == "Checks" && skips == &["Build"]), "{offered:?}");
     assert!(offered.iter().any(|(to, skips)| to == "Inbox" && skips.is_empty()), "{offered:?}");
 
     for (to, _) in offered {
-        assert_ne!(to, "Planning", "the card is already there");
+        assert_ne!(to, "Plan", "the card is already there");
     }
 }

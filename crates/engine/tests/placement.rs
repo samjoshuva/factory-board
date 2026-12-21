@@ -78,7 +78,7 @@ fn the_phase_follows_the_card_through_every_move() {
     let (fakes, mut engine) = connected();
     let n = imported(&fakes, &mut engine, &["inbox"]);
     engine.dispatch(Command::PromoteToTicket { card: n, criteria: vec![] }).unwrap();
-    assert_eq!(now(&engine, n), ("Planning".into(), Some(StepType::Agent), false));
+    assert_eq!(now(&engine, n), ("Plan".into(), Some(StepType::Agent), false));
 
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::planning(
         "plan",
@@ -91,20 +91,20 @@ fn the_phase_follows_the_card_through_every_move() {
     engine.dispatch(Command::PlanCard { card: n, repo: REPO.into() }).unwrap();
     engine.dispatch(Command::ApprovePlan { card: n }).unwrap();
     // Ready is a card waiting to build.
-    assert_eq!(now(&engine, n), ("Building".into(), Some(StepType::Agent), true));
+    assert_eq!(now(&engine, n), ("Build".into(), Some(StepType::Agent), true));
 
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("build", &["Built"], 0.1, 3));
     engine.dispatch(Command::StartRun { card: n, repo: REPO.into(), prompt: None }).unwrap();
-    engine.dispatch(Command::MoveCard { card: n, to: Phase::new("Proving"), by: Mover::Agent }).unwrap();
-    assert_eq!(now(&engine, n), ("Proving".into(), Some(StepType::Checks), false));
+    engine.dispatch(Command::MoveCard { card: n, to: Phase::new("Checks"), by: Mover::Agent }).unwrap();
+    assert_eq!(now(&engine, n), ("Checks".into(), Some(StepType::Checks), false));
 
     // A failed proof sends it back to building.
     fakes.worktrees.script_check("cargo test", false, "FAILED");
     engine.dispatch(Command::RunProving { card: n, repo: REPO.into() }).unwrap();
-    assert_eq!(engine.state().cards[0].phase, Phase::new("Building"));
-    assert_eq!(now(&engine, n), ("Building".into(), Some(StepType::Agent), false));
+    assert_eq!(engine.state().cards[0].phase, Phase::new("Build"));
+    assert_eq!(now(&engine, n), ("Build".into(), Some(StepType::Agent), false));
 
-    engine.dispatch(Command::MoveCard { card: n, to: Phase::new("Proving"), by: Mover::Agent }).unwrap();
+    engine.dispatch(Command::MoveCard { card: n, to: Phase::new("Checks"), by: Mover::Agent }).unwrap();
     fakes.worktrees.script_check("cargo test", true, "ok");
     engine.dispatch(Command::RunProving { card: n, repo: REPO.into() }).unwrap();
     engine.dispatch(Command::SendToReview { card: n, approve_unproved: true }).unwrap();
@@ -134,7 +134,7 @@ fn old_board(phases: &[(u64, &str)]) -> BoardState {
 }
 
 #[test]
-fn a_board_saved_before_this_change_loads_with_every_card_in_the_matching_phase() {
+fn a_board_from_before_placements_loads_with_every_card_in_the_inbox_review_or_done() {
     let fakes = Fakes::new();
     *fakes.store.saved.lock().unwrap() = old_board(&[
         (1, "inbox"),
@@ -148,28 +148,12 @@ fn a_board_saved_before_this_change_loads_with_every_card_in_the_matching_phase(
     let engine = Engine::new(fakes.ports(100)).unwrap();
     assert_eq!(engine.state().cards.len(), 7, "nothing is lost");
     assert_eq!(now(&engine, 1), ("Inbox".into(), None, false));
-    assert_eq!(now(&engine, 2), ("Planning".into(), Some(StepType::Agent), false));
-    assert_eq!(now(&engine, 3), ("Building".into(), Some(StepType::Agent), true));
-    assert_eq!(now(&engine, 4), ("Building".into(), Some(StepType::Agent), false));
-    assert_eq!(now(&engine, 5), ("Proving".into(), Some(StepType::Checks), false));
+    for id in 2..=5 {
+        assert_eq!(now(&engine, id), ("Inbox".into(), None, false));
+    }
     assert_eq!(now(&engine, 6), ("Review".into(), Some(StepType::Approval), false));
     assert_eq!(now(&engine, 7), ("Done".into(), None, false));
     assert!((1..=7).all(|id| at(&engine, id).0 == "software"));
-    // The kanban shows what it showed before.
-    let counts: Vec<usize> = engine.kanban().columns.iter().map(|c| c.cards.len()).collect();
-    assert_eq!(counts, vec![1, 1, 2, 1, 1, 0, 1], "Ready cards wait inside Building: {counts:?}");
-}
-
-#[test]
-fn an_old_board_is_saved_in_the_new_format_on_the_next_change() {
-    let fakes = Fakes::new();
-    *fakes.store.saved.lock().unwrap() = old_board(&[(1, "ready")]);
-    let mut engine = Engine::new(fakes.ports(100)).unwrap();
-    engine.dispatch(Command::MoveCard { card: 1, to: Phase::new("Building"), by: Mover::Founder }).unwrap();
-    let saved = fakes.store.saved.lock().unwrap().clone();
-    assert!(saved.version >= 1);
-    assert_eq!(saved.placements[&1].phase, "Building");
-    assert!(!saved.placements[&1].waiting);
 }
 
 /// A board file as version 1 wrote it: the phase is one of seven fixed words, and the card's Blueprint
@@ -178,7 +162,7 @@ const BOARD_V1: &str = r#"{
   "version": 1,
   "cards": [
     {"id": 1, "title": "Queued", "phase": "ready", "created_at": 0},
-    {"id": 2, "title": "Building", "phase": "building", "created_at": 0},
+    {"id": 2, "title": "Build", "phase": "building", "created_at": 0},
     {"id": 3, "title": "Shipped", "phase": "shipped", "created_at": 0}
   ],
   "placements": {
@@ -187,13 +171,13 @@ const BOARD_V1: &str = r#"{
     "3": {"blueprint": "software", "phase": "Done", "step": null, "waiting": false}
   },
   "timelines": {
-    "1": [{"at": 5, "kind": {"type": "moved", "from": "planning", "to": "ready", "by": "founder"}, "text": "Moved from Planning to Ready", "delivered": false}]
+    "1": [{"at": 5, "kind": {"type": "moved", "from": "planning", "to": "ready", "by": "founder"}, "text": "Moved from Plan to Ready", "delivered": false}]
   },
   "ready_order": [1]
 }"#;
 
 #[test]
-fn a_board_saved_with_the_fixed_phases_and_placements_is_read_by_name() {
+fn a_board_saved_with_the_fixed_phases_and_placements_opens_with_its_cards_in_the_inbox() {
     let fakes = Fakes::new();
     *fakes.store.saved.lock().unwrap() = serde_json::from_str(BOARD_V1).unwrap();
     let engine = Engine::new(fakes.ports(100)).unwrap();
@@ -202,18 +186,11 @@ fn a_board_saved_with_the_fixed_phases_and_placements_is_read_by_name() {
         let c = engine.state().cards.iter().find(|c| c.id == id).unwrap();
         (c.phase.to_string(), c.waiting)
     };
-    assert_eq!(by(1), ("Make".into(), true));
-    assert_eq!(by(2), ("Make".into(), false));
+    assert_eq!(by(1), ("Inbox".into(), false));
+    assert_eq!(by(2), ("Inbox".into(), false));
     assert_eq!(by(3), ("Done".into(), false));
-    assert_eq!(engine.state().waiting_order, vec![1], "the hand order of Ready is kept");
-    // History is renamed too, so activity and retros read old moves by name (the built-in
-    // Blueprint's, as this board has no file of its own).
-    let moved = engine.timeline(1).iter().find_map(|e| match &e.kind {
-        factory_board_engine::TimelineKind::Moved { from, to, .. } => Some((from.to_string(), to.to_string())),
-        _ => None,
-    });
-    assert_eq!(moved, Some(("Planning".into(), "Building".into())));
-    assert_eq!(engine.state().version, 2);
+    assert!(engine.state().waiting_order.is_empty(), "nothing waits for an agent any more");
+    assert_eq!(engine.state().version, factory_board_engine::BOARD_VERSION);
 }
 
 #[test]
@@ -222,7 +199,8 @@ fn an_old_board_keeps_working_after_it_is_loaded() {
     fakes.repo.put("factory.toml", FACTORY_TOML);
     *fakes.store.saved.lock().unwrap() = old_board(&[(1, "ready")]);
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
+    engine.dispatch(Command::MoveCard { card: 1, to: Phase::new("Build"), by: Mover::Founder }).unwrap();
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("build", &["Built"], 0.1, 3));
     engine.dispatch(Command::StartRun { card: 1, repo: REPO.into(), prompt: None }).unwrap();
-    assert_eq!(now(&engine, 1), ("Building".into(), Some(StepType::Agent), false));
+    assert_eq!(now(&engine, 1), ("Build".into(), Some(StepType::Agent), false));
 }

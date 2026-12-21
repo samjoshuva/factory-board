@@ -1,4 +1,4 @@
-//! The Kanban's columns come from the Blueprint: Inbox, its phases, then Done. A card waiting to
+//! The Kanban's columns come from the Blueprint: Inbox, its steps and the places the board adds, then Done. A card waiting to
 //! build shows inside the build column, in order.
 
 use factory_board_engine::fakes::Fakes;
@@ -10,7 +10,7 @@ use factory_board_engine::{
 fn card(id: CardId, phase: Phase, status: Status) -> Card {
     // `Ready` stands for a card waiting inside Building.
     let waiting = phase == "Ready";
-    let phase = if waiting { Phase::new("Building") } else { phase };
+    let phase = if waiting { Phase::new("Build") } else { phase };
     Card { id, title: format!("Card {id}"), phase, waiting, status, kind: Default::default(), created_at: 0, origin: Default::default() }
 }
 
@@ -27,37 +27,24 @@ fn names(e: &Engine) -> Vec<String> {
     e.kanban().columns.into_iter().map(|c| c.name).collect()
 }
 
-const RENAMED: &str = r#"
-version = 1
-default = "software"
+const RENAMED: &str = r#"version = 2
 
 [blueprints.software]
-[[blueprints.software.phases]]
+deliver = "pull request"
+
+[[blueprints.software.steps]]
 name = "Scoping"
-step = "agent"
-wait = true
-[[blueprints.software.phases]]
+approve = true
+
+[[blueprints.software.steps]]
 name = "Making"
-step = "agent"
-[[blueprints.software.phases]]
-name = "Checking"
-step = "checks"
-project_checks = true
-on_fail = { back_to = "Making" }
-[[blueprints.software.phases]]
-name = "Sign-off"
-step = "approval"
-[[blueprints.software.phases]]
-name = "Release"
-step = "deliver"
-pull_request = true
 "#;
 
 #[test]
-fn the_columns_are_inbox_the_blueprints_phases_and_done_with_their_step_types() {
+fn the_columns_are_inbox_the_steps_checks_review_and_done() {
     let e = board(None, vec![]);
     let k = e.kanban();
-    assert_eq!(names(&e), ["Inbox", "Planning", "Building", "Proving", "Review", "Merge", "Done"]);
+    assert_eq!(names(&e), ["Inbox", "Plan", "Build", "Checks", "Review", "Done"]);
     let steps: Vec<_> = k.columns.iter().map(|c| c.step).collect();
     assert_eq!(
         steps,
@@ -67,19 +54,18 @@ fn the_columns_are_inbox_the_blueprints_phases_and_done_with_their_step_types() 
             Some(StepType::Agent),
             Some(StepType::Checks),
             Some(StepType::Approval),
-            Some(StepType::Deliver),
             None
         ]
     );
 }
 
 #[test]
-fn a_team_that_renames_its_phases_sees_its_own_column_names() {
-    let e = board(Some(RENAMED), vec![card(1, Phase::new("Sign-off"), Status::Idle), card(2, Phase::new("Making"), Status::Idle)]);
-    assert_eq!(names(&e), ["Inbox", "Scoping", "Making", "Checking", "Sign-off", "Release", "Done"]);
+fn a_team_that_renames_its_steps_sees_its_own_column_names() {
+    let e = board(Some(RENAMED), vec![card(1, Phase::new("Review"), Status::Idle), card(2, Phase::new("Making"), Status::Idle)]);
+    assert_eq!(names(&e), ["Inbox", "Scoping", "Making", "Checks", "Review", "Done"]);
     let k = e.kanban();
     let by = |n: &str| k.columns.iter().find(|c| c.name == n).unwrap().cards.iter().map(|c| c.id).collect::<Vec<_>>();
-    assert_eq!(by("Sign-off"), vec![1]);
+    assert_eq!(by("Review"), vec![1]);
     assert_eq!(by("Making"), vec![2]);
 }
 
@@ -87,14 +73,14 @@ fn a_team_that_renames_its_phases_sees_its_own_column_names() {
 fn a_card_approved_and_waiting_to_build_shows_as_waiting_inside_the_build_column() {
     let e = board(
         None,
-        vec![card(1, Phase::new("Building"), Status::Running), card(2, Phase::new("Ready"), Status::Idle), card(3, Phase::new("Ready"), Status::Idle)],
+        vec![card(1, Phase::new("Build"), Status::Running), card(2, Phase::new("Ready"), Status::Idle), card(3, Phase::new("Ready"), Status::Idle)],
     );
     let k = e.kanban();
-    assert_eq!(k.columns.len(), 7, "there is no separate Ready column");
-    let build = k.columns.iter().find(|c| c.name == "Building").unwrap();
+    assert_eq!(k.columns.len(), 6, "there is no separate Ready column");
+    let build = k.columns.iter().find(|c| c.name == "Build").unwrap();
     assert_eq!(build.cards.iter().map(|c| c.id).collect::<Vec<_>>(), vec![1, 2, 3]);
     assert_eq!(build.waiting, vec![2, 3]);
-    assert!(k.columns.iter().filter(|c| c.name != "Building").all(|c| c.waiting.is_empty()));
+    assert!(k.columns.iter().filter(|c| c.name != "Build").all(|c| c.waiting.is_empty()));
 }
 
 #[test]
@@ -102,24 +88,24 @@ fn waiting_cards_are_reordered_and_the_column_follows() {
     let mut e = board(None, vec![card(1, Phase::new("Ready"), Status::Idle), card(2, Phase::new("Ready"), Status::Idle), card(3, Phase::new("Ready"), Status::Idle)]);
     e.dispatch(Command::MoveInReady { card: 3, direction: Direction::Up }).unwrap();
     let k = e.kanban();
-    let build = k.columns.iter().find(|c| c.name == "Building").unwrap();
+    let build = k.columns.iter().find(|c| c.name == "Build").unwrap();
     assert_eq!(build.waiting, vec![1, 3, 2]);
     assert_eq!(build.cards.iter().map(|c| c.id).collect::<Vec<_>>(), vec![1, 3, 2]);
 }
 
 #[test]
 fn dropping_a_card_on_the_build_column_follows_the_rules_it_followed_before() {
-    let mut e = board(None, vec![card(1, Phase::new("Planning"), Status::NeedsYou), card(2, Phase::new("Review"), Status::Idle)]);
-    let build = e.kanban().columns.iter().position(|c| c.name == "Building").unwrap();
+    let mut e = board(None, vec![card(1, Phase::new("Plan"), Status::NeedsYou), card(2, Phase::new("Review"), Status::Idle)]);
+    let build = e.kanban().columns.iter().position(|c| c.name == "Build").unwrap();
     // From Planning the card waits to build, which needs the plan approved: refused in plain words.
     let events = e.dispatch(Command::MoveToColumn { card: 1, column: build, by: Mover::Founder }).unwrap();
     let Some(Event::MoveRefused { reason, .. }) = events.first() else { panic!("{events:?}") };
-    assert!(reason.contains("Planning") && reason.contains("Building") && reason.contains("approve"), "{reason}");
+    assert!(reason.contains("Plan") && reason.contains("Build") && reason.contains("approve"), "{reason}");
     assert!(!reason.contains("Ready"), "{reason}");
-    assert_eq!(e.state().cards[0].phase, Phase::new("Planning"));
-    // From elsewhere it is an ordinary move to Building.
+    assert_eq!(e.state().cards[0].phase, Phase::new("Plan"));
+    // From elsewhere it is an ordinary move to Build.
     e.dispatch(Command::MoveToColumn { card: 2, column: build, by: Mover::Founder }).unwrap();
-    assert_eq!(e.state().cards[1].phase, Phase::new("Building"));
+    assert_eq!(e.state().cards[1].phase, Phase::new("Build"));
 }
 
 #[test]
@@ -127,7 +113,7 @@ fn an_approved_plan_lets_the_card_wait_in_the_build_column() {
     let fakes = Fakes::new();
     {
         let mut s = fakes.store.saved.lock().unwrap();
-        s.cards = vec![card(1, Phase::new("Planning"), Status::NeedsYou)];
+        s.cards = vec![card(1, Phase::new("Plan"), Status::NeedsYou)];
         s.plans.insert(
             1,
             Plan {
@@ -143,20 +129,20 @@ fn an_approved_plan_lets_the_card_wait_in_the_build_column() {
         );
     }
     let mut e = Engine::new(fakes.ports(100)).unwrap();
-    let build = e.kanban().columns.iter().position(|c| c.name == "Building").unwrap();
+    let build = e.kanban().columns.iter().position(|c| c.name == "Build").unwrap();
     e.dispatch(Command::MoveToColumn { card: 1, column: build, by: Mover::Founder }).unwrap();
     let queued = &e.state().cards[0];
-    assert_eq!((queued.phase.as_str(), queued.waiting), ("Building", true));
+    assert_eq!((queued.phase.as_str(), queued.waiting), ("Build", true));
     let k = e.kanban();
     assert_eq!(k.columns[build].waiting, vec![1]);
 }
 
 #[test]
-fn an_agent_is_told_in_the_blueprints_own_words_which_move_it_may_not_make() {
-    let mut e = board(Some(RENAMED), vec![card(1, Phase::new("Sign-off"), Status::Idle)]);
+fn an_agent_is_told_which_move_it_may_not_make() {
+    let mut e = board(Some(RENAMED), vec![card(1, Phase::new("Review"), Status::Idle)]);
     let events = e.dispatch(Command::MoveCard { card: 1, to: Phase::done(), by: Mover::Agent }).unwrap();
     let Some(Event::MoveRefused { reason, .. }) = events.first() else { panic!("{events:?}") };
-    assert!(reason.contains("Sign-off") && reason.contains("Done"), "{reason}");
+    assert!(reason.contains("Review") && reason.contains("Done"), "{reason}");
 }
 
 #[test]

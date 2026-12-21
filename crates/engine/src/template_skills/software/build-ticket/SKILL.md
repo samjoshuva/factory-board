@@ -1,6 +1,6 @@
 ---
 name: build-ticket
-description: Build an approved ticket in small, tested steps and leave the branch ready for checks. Use when a card is in Building.
+description: Build an approved ticket in small, tested steps and leave the branch ready for checks. Use in the Build step.
 ---
 
 # Build a ticket

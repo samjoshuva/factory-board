@@ -179,30 +179,13 @@ fn nothing_a_person_has_not_read_is_run_and_no_secret_value_is_kept() {
     let (fakes, mut engine) = engine(&file);
     fakes.repo.put(
         "blueprint.toml",
-        r#"version = 1
-default = "software"
+        r#"version = 2
 
 [blueprints.software]
+deliver = { commands = ["./deploy.sh"], secrets = ["DEPLOY_TOKEN"] }
 
-[[blueprints.software.phases]]
-name = "Building"
-step = "agent"
-
-[[blueprints.software.phases]]
-name = "Proving"
-step = "checks"
-project_checks = true
-commands = ["./unread.sh"]
-
-[[blueprints.software.phases]]
-name = "Review"
-step = "approval"
-
-[[blueprints.software.phases]]
-name = "Ship"
-step = "deliver"
-commands = ["./deploy.sh"]
-secrets = ["DEPLOY_TOKEN"]
+[[blueprints.software.steps]]
+name = "Build"
 "#,
     );
     engine
@@ -211,11 +194,8 @@ secrets = ["DEPLOY_TOKEN"]
     let items = try_it(&mut engine);
 
     let ran = fakes.worktrees.commands().join("\n");
-    assert!(!ran.contains("unread.sh"), "an unapproved phase command is not run");
     assert!(!ran.contains("deploy.sh"), "a delivery command is never run");
     assert!(!ran.contains("agentic suite"), "the end-to-end suite is never run");
-    let phase = items.iter().find(|i| i.name.starts_with("Phase command")).expect("listed");
-    assert_eq!(phase.state, ReadyState::NotReady);
     assert_eq!(item(&items, "End-to-end suite").state, ReadyState::NotTried);
     assert_eq!(item(&items, "Agent sandbox").state, ReadyState::NotTried);
     assert_eq!(item(&items, "Delivery secret DEPLOY_TOKEN").state, ReadyState::Ready, "stored, and only its name is looked at");

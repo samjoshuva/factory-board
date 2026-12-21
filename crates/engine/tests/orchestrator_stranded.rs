@@ -17,7 +17,7 @@ fn board(limits: &str) -> (Fakes, Engine) {
         state.cards.push(Card {
             id: 7,
             title: "Export".into(),
-            phase: Phase::new("Building"),
+            phase: Phase::new("Build"),
             waiting: true,
             status: Status::Idle,
             kind: CardKind::Ticket,
@@ -74,13 +74,13 @@ fn a_finished_build_nobody_proved_wakes_the_orchestrator_once_even_after_its_wak
     turn(&fakes, &mut engine, vec![Attempt::board("read_board", json!({}))]);
     assert!(engine.state().orchestrator.wakes.is_empty(), "{:?}", engine.state().orchestrator.wakes);
 
-    engine.dispatch(Command::CheckWaits).unwrap();
+    engine.dispatch(Command::CheckBoard).unwrap();
     assert_eq!(unproved_wakes(&engine), 1);
     let text = engine.state().orchestrator.wakes.iter().find(|w| w.text.contains("nothing has proved")).unwrap().text.clone();
     assert!(text.contains("#7"), "{text}");
 
     // Told once: another pass adds nothing.
-    engine.dispatch(Command::CheckWaits).unwrap();
+    engine.dispatch(Command::CheckBoard).unwrap();
     assert_eq!(unproved_wakes(&engine), 1);
 }
 

@@ -13,7 +13,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::{ProjectConfig, ScreenshotRecipe};
 use crate::ports::{AgentRunner, Clock, Browser, BrowserShot, CardFolders, CommandEnv, LoginRequest, ScreenshotRequest, Worktrees};
-use crate::blueprint::StepType;
 use crate::{Engine, EngineError, Event};
 
 /// A result stays trusted this long after a merge moved the base branch.
@@ -67,7 +66,7 @@ pub struct Readiness {
     pub base_commit: Option<String>,
     /// Unix seconds, from the injected clock.
     pub made_at: u64,
-    /// What the result depends on: the project file and the checks phases of the Blueprints.
+    /// What the result depends on: the project file and which Blueprints have Checks.
     pub fingerprint: String,
 }
 
@@ -109,9 +108,7 @@ pub struct PreparedReadiness {
     worktrees: Arc<dyn Worktrees>,
     folders: Arc<dyn CardFolders>,
     browser: Arc<dyn Browser>,
-    /// The commands of checks phases: (blueprint, phase, command, approved).
-    phase_commands: Vec<(String, String, String, bool)>,
-    /// Each secret a deliver phase names and whether it is stored. Never a value.
+    /// Each secret a delivery names and whether it is stored. Never a value.
     secrets: Vec<(String, bool)>,
     made_at: u64,
     fingerprint: String,
@@ -417,20 +414,6 @@ impl PreparedReadiness {
             self.run_item(b, &name, dir.as_deref().unwrap_or(""), &expand(&check.command), &env, "This Check already fails on the base branch, so every Card would fail it. Fix it there, or remove it from the Codebase file.");
         }
 
-        // Commands of a checks phase: only the ones a person approved.
-        for (blueprint, phase, command, approved) in &self.phase_commands {
-            let name = format!("Phase command {blueprint} / {phase}: {command}");
-            b.stop = stop.load(Ordering::SeqCst);
-            if !approved {
-                b.failed(&name, command, "A person has not approved this exact command, so it is not run.", "Read it in the Blueprint view and approve it.");
-                continue;
-            }
-            if files_needed(b, &name) || b.held_back(&name, blocked.as_deref()) {
-                continue;
-            }
-            self.run_item(b, &name, dir.as_deref().unwrap_or(""), &expand(command), &env, "This command fails on the base branch. Fix it, or change the phase.");
-        }
-
         // Each screenshot recipe, once, in its first theme.
         if config.proof.screenshot.is_empty() {
             b.not_set_up("Screenshot recipes", "The project file has no [[proof.screenshot]]. A Card that needs UI proof will wait for one.");
@@ -585,17 +568,6 @@ impl Engine {
     pub fn prepare_readiness(&self, repo: &str) -> PreparedReadiness {
         let config = self.project_config(repo).map_err(|e| e.to_string());
         let git = !self.is_card_folder_project(repo);
-        let file = self.project_blueprints(repo).ok();
-        let phase_commands = file
-            .as_ref()
-            .map(|f| {
-                self.phase_commands_of(f)
-                    .into_iter()
-                    .filter(|p| p.step == StepType::Checks)
-                    .flat_map(|p| p.commands.into_iter().map(move |c| (p.blueprint.clone(), p.phase.clone(), c.command, c.approved)))
-                    .collect()
-            })
-            .unwrap_or_default();
         PreparedReadiness {
             repo: repo.to_string(),
             config,
@@ -604,7 +576,6 @@ impl Engine {
             worktrees: self.ports.worktrees.clone(),
             folders: self.ports.folders.clone(),
             browser: self.ports.browser.clone(),
-            phase_commands,
             secrets: self.secrets(repo).into_iter().map(|s| (s.name, s.stored)).collect(),
             made_at: self.ports.clock.now_unix(),
             fingerprint: self.readiness_fingerprint(repo),
@@ -643,15 +614,13 @@ impl Engine {
         Some(TryingView { started_at: *started_at, item: at.as_ref().map(|a| a.0.clone()), item_since: at.map(|a| a.1) })
     }
 
-    /// What a result depends on: the project file's text and the checks phases of the Blueprints.
+    /// What a result depends on: the project file's text and which Blueprints have Checks.
     fn readiness_fingerprint(&self, repo: &str) -> String {
         let file = crate::config::find(self.ports.repo.as_ref(), repo).ok().flatten().map(|f| f.text).unwrap_or_default();
         let mut checks = String::new();
         if let Ok(flows) = self.project_blueprints(repo) {
             for (name, flow) in &flows.blueprints {
-                for phase in flow.phases.iter().filter(|p| p.step == StepType::Checks) {
-                    checks.push_str(&format!("{name}/{phase:?};"));
-                }
+                checks.push_str(&format!("{name}/{};", flow.has_checks()));
             }
         }
         fnv(&format!("{file}\u{0}{checks}"))

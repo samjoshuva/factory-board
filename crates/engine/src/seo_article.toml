@@ -1,38 +1,20 @@
-# SEO article: a typed brief becomes a draft, is scored against a checklist, is approved by a
-# person and is saved to a folder. A folder Project is enough: no Git, GitHub or password.
+# SEO article: a brief becomes a draft, is checked against the list below, and is saved to a folder
+# once you approve it. A folder Project is enough: no Git, GitHub or password.
 
-version = 1
-default = "seo-article"
+version = 2
 
 [blueprints.seo-article]
-agent = "claude"
 labels = ["article", "seo"]
+deliver = "folder"
 
-[[blueprints.seo-article.phases]]
-name = "Drafting"
-step = "agent"
+[[blueprints.seo-article.steps]]
+name = "Draft"
+do = "Turn the brief on the card into a finished article in article.md. If a note from the writer is attached, change the draft to answer it."
 skills = ["read-seo-brief", "write-seo-article"]
-goal = "Turn the brief on the card into a finished article in article.md. If a note from the writer is attached, change the draft to answer it."
-done_when = "article.md has one H1 naming the target keyword, a short intro, H2 sections that answer the brief, a closing call to action, a source for every claim and a meta description of at most 155 characters on the last line."
-
-[[blueprints.seo-article.phases]]
-name = "Checking"
-step = "checks"
-project_checks = false
-checklist = """
-- The title names the target keyword
-- The meta description is at most 155 characters
-- Every section answers the brief for its audience
-- Every claim or figure names a source
-- The length is within what the brief asked for
-"""
-on_fail = { back_to = "Drafting", retries = 2 }
-
-[[blueprints.seo-article.phases]]
-name = "Approval"
-step = "approval"
-
-[[blueprints.seo-article.phases]]
-name = "Save"
-step = "deliver"
-save_to_folder = true
+check = [
+  "article.md has one H1, and it names the target keyword",
+  "It has a short intro, sections that answer the brief for its audience and a closing call to action",
+  "Every claim or figure names a source",
+  "The length is within what the brief asked for",
+  "The last line is a meta description of at most 155 characters",
+]

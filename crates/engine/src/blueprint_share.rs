@@ -1,7 +1,7 @@
 //! Sharing a Blueprint as a bundle and importing one (`blueprint_bundle.rs` has the layout). A
-//! bundle holds one Blueprint that stands alone (a base is folded in), the skills its phases name
+//! bundle holds one Blueprint, the skills its steps name
 //! with their supporting files, and its Orchestrator instructions. Importing reads it, shows every
-//! phase, command, skill and instruction, and only then writes them: the Blueprint into the
+//! step, command, skill and instruction, and only then writes them: the Blueprint into the
 //! Project's `blueprint.toml`, the skills into `.claude/skills`, the instructions into
 //! `.claude/orchestrator`. Nothing is overwritten: a name, label, skill or instructions file
 //! already here with other text is reported and the import is refused whole. Skills and
@@ -15,26 +15,9 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::blueprint::{self, StepType, Blueprint, BlueprintFile};
+use crate::blueprint::{self, Blueprint, BlueprintFile, Deliver, Step};
 use crate::blueprint_bundle::{self as bundle, Bundle, BundleSkill};
 use crate::{Engine, EngineError, Event};
-
-/// One phase of a file about to be imported, with the commands it would run once approved.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ImportPhase {
-    pub phase: String,
-    pub step: StepType,
-    pub commands: Vec<String>,
-    /// The skills it names, which the bundle brings or the Project has.
-    #[serde(default)]
-    pub skills: Vec<String>,
-    #[serde(default)]
-    pub goal: Option<String>,
-    #[serde(default)]
-    pub done_when: Option<String>,
-    #[serde(default)]
-    pub question: Option<crate::blueprint::PhaseQuestion>,
-}
 
 /// A supporting file of a skill about to be imported.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -72,7 +55,6 @@ pub struct ImportInstructions {
 pub struct ImportLabelConflict {
     pub label: String,
     /// The Blueprint already using it.
-    #[serde(alias = "workflow")]
     pub blueprint: String,
 }
 
@@ -80,13 +62,12 @@ pub struct ImportLabelConflict {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BlueprintImportPreview {
     /// The Blueprint's name in the file, when it has exactly one.
-    #[serde(alias = "workflow")]
     pub blueprint: Option<String>,
     pub labels: Vec<String>,
-    pub phases: Vec<ImportPhase>,
-    /// The phases and the paths between them, to draw.
+    pub steps: Vec<Step>,
+    /// How it delivers, with the commands it would run once approved.
     #[serde(default)]
-    pub diagram: crate::Diagram,
+    pub deliver: Option<Deliver>,
     /// A Blueprint of that name already exists here.
     pub name_taken: bool,
     pub label_conflicts: Vec<ImportLabelConflict>,
@@ -104,23 +85,16 @@ struct Fragment<'a> {
     blueprints: BTreeMap<&'a str, &'a Blueprint>,
 }
 
-fn standalone(file: &BlueprintFile, name: &str) -> Option<Blueprint> {
-    let mut w = file.blueprints.get(name)?.clone();
-    w.base = None;
-    w.overrides.clear();
-    Some(w)
-}
-
 impl Engine {
     /// One Blueprint of the Project as a bundle to give to another team: the Blueprint file, the
-    /// Project's skills its phases name (with supporting files) and its Orchestrator instructions.
+    /// Project's skills its steps name (with supporting files) and its Orchestrator instructions.
     pub fn export_blueprint(&self, repo: &str, name: &str) -> Result<String, EngineError> {
         let file = self.project_blueprints(repo)?;
-        let w = standalone(&file, name).ok_or_else(|| {
+        let w = file.blueprints.get(name).cloned().ok_or_else(|| {
             EngineError::Invalid(format!("this Project has no blueprint \"{name}\". Fix: pick one from the Blueprint view."))
         })?;
         let mut skills = BTreeMap::new();
-        for s in w.phases.iter().flat_map(|p| &p.skills) {
+        for s in w.steps.iter().flat_map(|s| &s.skills) {
             if skills.contains_key(s) || !crate::skills::valid_name(s) {
                 continue;
             }
@@ -196,7 +170,6 @@ impl Engine {
                 return out;
             }
         };
-        out.problems = blueprint::not_runnable(&file);
         if file.blueprints.len() != 1 {
             out.problems.push(format!(
                 "the file holds {} blueprints. Fix: a shared file holds one Blueprint; share them one at a time.",
@@ -207,20 +180,8 @@ impl Engine {
         let (name, w) = file.blueprints.iter().next().expect("one blueprint");
         out.blueprint = Some(name.clone());
         out.labels = w.labels.clone();
-        out.diagram = crate::diagram::of(w);
-        out.phases = w
-            .phases
-            .iter()
-            .map(|p| ImportPhase {
-                phase: p.name.clone(),
-                step: p.step,
-                commands: p.commands.clone(),
-                skills: p.skills.clone(),
-                goal: p.goal.clone().or_else(|| p.prompt.clone()),
-                done_when: p.done_when.clone(),
-                question: p.question.clone(),
-            })
-            .collect();
+        out.steps = w.steps.clone();
+        out.deliver = w.deliver.clone();
         for (sname, s) in &parsed.skills {
             let md = s.skill_md.clone().unwrap_or_default();
             let (_, description, _) = crate::skills::split(&md);
@@ -287,7 +248,7 @@ impl Engine {
                 "a blueprint named \"{name}\" already exists in this Project. Fix: import it under another name; nothing was changed."
             )));
         }
-        let mut w = standalone(&file, &original).expect("present");
+        let mut w = file.blueprints[&original].clone();
         if without_labels {
             w.labels.clear();
         }
@@ -330,7 +291,10 @@ impl Engine {
             Some(t) => t,
             None => blueprint::DEFAULT_BLUEPRINT.to_string(),
         };
-        let merged = format!("{}\n\n{}", current.trim_end(), fragment);
+        // With two Blueprints the file has to say which one a card without labels takes.
+        let says = current.parse::<toml::Table>().is_ok_and(|t| t.contains_key("default"));
+        let first = if says { String::new() } else { format!("default = {}\n", toml::Value::from(mine.default.as_str())) };
+        let merged = format!("{first}{}\n\n{}", current.trim_end(), fragment);
         let problems = self.blueprint_text_problems(&merged);
         if !problems.is_empty() {
             return Err(EngineError::Invalid(problems.join("\n")));

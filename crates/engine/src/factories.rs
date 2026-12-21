@@ -158,8 +158,7 @@ pub const FIRST_FACTORY_ID: &str = "factory-1";
 impl Factories {
     /// Load the index, or make it. With none saved, a board saved before Factories (read once,
     /// never changed) becomes one Factory with one Codebase; with no board either, one empty Factory.
-    pub fn new(mut ports: Ports, store: Arc<dyn FactoryStore>) -> Result<Self, EngineError> {
-        ports.repo = Arc::new(crate::old_names::OldNames(ports.repo.clone()));
+    pub fn new(ports: Ports, store: Arc<dyn FactoryStore>) -> Result<Self, EngineError> {
         let (index, fresh) = match store.load_index()? {
             Some(index) => (index, None),
             None => {

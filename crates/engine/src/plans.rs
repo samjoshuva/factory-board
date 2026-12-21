@@ -1,4 +1,4 @@
-//! Plan, approve and build. A card in Planning gets a planning run (the agent drafts a plan with
+//! Plan, approve and build. A card in its plan step gets a planning run (the agent drafts a plan with
 //! proposed Proof kinds and a PR grouping, stored on the card), the founder approves it (the
 //! card moves to Ready) or denies it with a note (it is re-planned with the note), Ready has a
 //! hand order, and the builder starts the top Ready cards whose blockers are closed, up to the
@@ -368,10 +368,6 @@ impl Engine {
         if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
             c.status = status;
         }
-        // The plan is the plan phase's work, so its question is due with it.
-        if status == Status::NeedsYou && next.plans.get(&card).is_some_and(|p| p.split.is_empty()) {
-            self.hold_for_question(&mut next, card);
-        }
         self.ledger_push(&mut next, card, crate::LedgerKind::Plan, report.cost_usd, 0);
         self.commit(next)?;
         events.extend(self.notices());
@@ -392,15 +388,12 @@ impl Engine {
     /// The planning prompt with the blueprint's skill and instructions for this step.
     fn with_planning_step(&self, card: CardId, repo: &str, prompt: String) -> Result<String, EngineError> {
         let blueprint = self.card_blueprint(card, repo)?;
-        let Some(phase) = blueprint.plan_phase() else { return Ok(prompt) };
+        let Some(step) = blueprint.plan_step() else { return Ok(prompt) };
         let mut out = prompt;
-        if let Some(goal) = phase.goal_text() {
-            out.push_str(&format!("\nThe goal of this phase:\n{goal}\n"));
+        if let Some(work) = step.work_text() {
+            out.push_str(&format!("\nWhat to do in this step:\n{work}\n"));
         }
-        if let Some(done) = phase.done_when_text() {
-            out.push_str(&format!("\nThis phase is done when:\n{done}\n"));
-        }
-        let (_, brief) = self.skills_brief_for_card(card, repo, &phase.name, &phase.skills)?;
+        let (_, brief) = self.skills_brief_for_card(card, repo, &step.name, &step.skills)?;
         if !brief.is_empty() {
             out.push_str(&format!("\n{brief}"));
         }
@@ -526,12 +519,6 @@ its acceptance criteria. Otherwise leave split empty.\n\nEnd with one fenced blo
         if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
             c.status = Status::Idle;
         }
-        // An unanswered question keeps the card here: approving the plan is not answering it.
-        if self.hold_for_question(next, card) {
-            self.keep_approved_in_place(next, card);
-            self.record(next, card, TimelineKind::PlanApproved, "You approved the plan");
-            return Ok(vec![Event::PlanApproved { card }]);
-        }
         let to = self.approved_dest(next, card);
         next.put_card(card, &to);
         self.record(next, card, TimelineKind::PlanApproved, "You approved the plan");
@@ -625,7 +612,7 @@ its acceptance criteria. Otherwise leave split empty.\n\nEnd with one fenced blo
             format!("Moved from {from} to {}", to.phase),
         );
         events.push(Event::CardMoved { card, from, to: to.phase, by });
-        // Into a plan phase with a choice of paths: it is planned already, so the choice is due.
+        // Into the plan step with a choice after it: it is planned already, so the choice is due.
         if next.cards.iter().any(|c| c.id == card && next.stage_of(c) == crate::placement::Stage::Plan) {
             events.extend(self.leave_finished_phase(next, card));
         }
@@ -696,10 +683,10 @@ its acceptance criteria. Otherwise leave split empty.\n\nEnd with one fenced blo
         Ok(vec![Event::PlanDenied { card, note }])
     }
 
-    /// Where an approved plan puts a card: the phase after the plan phase, queued if it starts
-    /// an agent.
+    /// Where an approved plan puts a card: the step after the plan, queued if an agent
+    /// does it.
     ///
-    /// With a choice of paths out of the plan phase the card stays in it, planned.
+    /// While the Orchestrator has a choice to make there the card stays where it is, planned.
     pub(crate) fn approved_dest(&self, next: &BoardState, card: CardId) -> crate::placement::Dest {
         let found = next.cards.iter().find(|c| c.id == card).expect("the card was found by the caller");
         if next.stage_of(found) == crate::placement::Stage::Inbox {
@@ -764,7 +751,7 @@ its acceptance criteria. Otherwise leave split empty.\n\nEnd with one fenced blo
             .collect())
     }
 
-    /// `Command::RunBuilder`: start Building on each candidate through the existing run
+    /// `Command::RunBuilder`: start the build of each candidate through the existing run
     /// machinery. A card whose run cannot start is skipped; the others still go.
     pub(crate) fn run_builder(&mut self, repo: &str, emit: &mut dyn FnMut(&Event)) -> Result<Vec<Event>, EngineError> {
         let picked = self.build_candidates(repo)?;

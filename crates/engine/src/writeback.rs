@@ -42,18 +42,10 @@ fn wanted(state: &BoardState, card: &Card) -> Option<WorkStatus> {
     if let Some(run) = state.spec_runs.get(&card.id).filter(|r| !r.ending) {
         return run.members.iter().any(|m| state.runs.contains_key(m)).then_some(WorkStatus::InProgress);
     }
-    let stage = state.stage_of(card);
-    if let Some(flow) = state.flow_of(card) {
-        let at = flow.index_of(card.phase.as_str());
-        let named = at.and_then(|i| flow.phases[i].task_status.as_deref()).or(flow.task_status.as_deref());
-        if let Some(named) = named {
-            return WorkStatus::parse(named);
-        }
-    }
-    match stage {
+    match state.stage_of(card) {
         Stage::Inbox | Stage::Lost => None,
         Stage::Queued => Some(WorkStatus::Todo),
-        Stage::Plan | Stage::Build | Stage::Prove | Stage::Task | Stage::Wait => Some(WorkStatus::InProgress),
+        Stage::Plan | Stage::Build | Stage::Prove | Stage::Task => Some(WorkStatus::InProgress),
         Stage::Review => Some(WorkStatus::Review),
         Stage::Done => Some(WorkStatus::Done),
     }
@@ -324,7 +316,6 @@ impl Engine {
             next.placements.remove(&id);
             next.since.remove(&id);
             next.waiting_order.retain(|c| *c != id);
-            next.phase_questions.remove(&id);
             next.carries.remove(&id);
             next.carries.values_mut().for_each(|t| t.retain(|c| *c != id));
             next.spec_runs.remove(&id);

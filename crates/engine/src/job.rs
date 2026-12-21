@@ -312,7 +312,7 @@ impl Engine {
         Ok(Job::new(self.prepare_run(card, repo, prompt, resume)?, repo))
     }
 
-    /// Start the planning agent on a card in Planning.
+    /// Start the planning agent on a card in its plan step.
     pub fn start_plan(&mut self, card: CardId, repo: &str) -> Result<Job, EngineError> {
         Ok(Job::new(self.prepare_plan(card, repo)?, repo))
     }

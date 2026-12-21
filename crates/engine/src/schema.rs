@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 
 /// The Blueprints file, `blueprint.toml`.
 pub fn blueprint_schema() -> Value {
-    finish(schemars::schema_for!(crate::blueprint::BlueprintFile), "blueprint.toml", "How a Project's work moves: its Blueprints and their phases.")
+    finish(schemars::schema_for!(crate::blueprint::BlueprintFile), "blueprint.toml", "How a Project's work moves: its Blueprints and their steps.")
 }
 
 /// The Codebase file, `project.toml` (`factory.toml` in older Codebases).

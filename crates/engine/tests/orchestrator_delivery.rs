@@ -23,7 +23,7 @@ fn toml(concurrency: u32, extra: &str) -> String {
 
 fn card(id: u64, phase: Phase, kind: CardKind, body: &str, fakes: &Fakes) {
     let waiting = phase == "Ready";
-    let phase = if waiting { Phase::new("Building") } else { phase };
+    let phase = if waiting { Phase::new("Build") } else { phase };
     let mut state = fakes.store.saved.lock().unwrap();
     state.cards.push(Card { id, title: format!("card {id}"), phase, waiting, status: Status::Idle, kind, created_at: 0, origin: Default::default() });
     state.github.issues.entry(id).or_default().body = body.into();
@@ -124,7 +124,7 @@ fn it_is_off_by_default_and_a_wake_then_does_nothing() {
 
     assert!(engine.dispatch(Command::WakeOrchestrator { repo: "/repo".into() }).is_err());
 
-    assert_eq!(at(&engine, 1), (Phase::new("Building"), Status::Idle));
+    assert_eq!(at(&engine, 1), (Phase::new("Build"), Status::Idle));
     assert!(fakes.agent.requests.lock().unwrap().is_empty());
     assert!(!engine.state().orchestrator.enabled);
 }
@@ -143,13 +143,13 @@ fn turning_it_off_stops_work_it_had_asked_for_at_once() {
 
     assert!(engine.take_workers().is_empty(), "the Worker it asked for never starts");
     assert_eq!(runs_of(&fakes, 1), 0);
-    assert_eq!(at(&engine, 1), (Phase::new("Building"), Status::Idle));
+    assert_eq!(at(&engine, 1), (Phase::new("Build"), Status::Idle));
 }
 
 #[test]
 fn it_drafts_plans_for_tickets_without_one_and_leaves_the_approval_to_the_founder() {
     let fakes = Fakes::new();
-    card(1, Phase::new("Planning"), CardKind::Ticket, BODY, &fakes);
+    card(1, Phase::new("Plan"), CardKind::Ticket, BODY, &fakes);
     card(2, Phase::inbox(), CardKind::Ticket, BODY, &fakes);
     let mut engine = engine_on(&fakes, &toml(2, ""));
     orch(&fakes, vec![read_board(), call("draft_plan", 1), call("draft_plan", 2)]);
@@ -159,11 +159,11 @@ fn it_drafts_plans_for_tickets_without_one_and_leaves_the_approval_to_the_founde
     wake(&mut engine);
 
     for id in [1, 2] {
-        assert_eq!(at(&engine, id), (Phase::new("Planning"), Status::NeedsYou), "card {id} waits for the founder");
+        assert_eq!(at(&engine, id), (Phase::new("Plan"), Status::NeedsYou), "card {id} waits for the founder");
         assert_eq!(engine.state().plans[&id].state, PlanState::Proposed, "never approved by the Orchestrator");
         assert_eq!(runs_of(&fakes, id), 1);
     }
-    assert!(engine.timeline(2).iter().any(|e| e.text.contains("Planning")), "the move out of Inbox is on its timeline");
+    assert!(engine.timeline(2).iter().any(|e| e.text.contains("Plan")), "the move out of Inbox is on its timeline");
     assert!(engine.morning_review().needs_you.iter().any(|c| c.id == 1));
 }
 
@@ -171,8 +171,8 @@ fn it_drafts_plans_for_tickets_without_one_and_leaves_the_approval_to_the_founde
 fn it_never_promotes_an_idea_nor_plans_what_is_planned_or_closed() {
     let fakes = Fakes::new();
     card(1, Phase::inbox(), CardKind::Idea, BODY, &fakes);
-    card(2, Phase::new("Planning"), CardKind::Ticket, BODY, &fakes);
-    card(3, Phase::new("Planning"), CardKind::Ticket, BODY, &fakes);
+    card(2, Phase::new("Plan"), CardKind::Ticket, BODY, &fakes);
+    card(3, Phase::new("Plan"), CardKind::Ticket, BODY, &fakes);
     fakes.store.saved.lock().unwrap().github.issue_states.insert(3, IssueState::Closed);
     let mut engine = engine_on(&fakes, &toml(2, ""));
     // Card 2 gets a plan; asking again, or for the Idea or the closed one, is refused.
@@ -207,7 +207,7 @@ fn without_the_projects_say_so_a_passed_proving_waits_ready_to_send_to_review() 
 
     delivered(&fakes, &mut engine, vec![read_board(), call("open_pull_request", 7)]);
 
-    assert_eq!(at(&engine, 7), (Phase::new("Proving"), Status::NeedsYou));
+    assert_eq!(at(&engine, 7), (Phase::new("Checks"), Status::NeedsYou));
     assert!(fakes.github.pull_requests().is_empty(), "no pull request without the project's setting");
     assert!(engine.timeline(7).iter().any(|e| e.text.contains("ready to send to review")));
     assert!(!refusals(&engine, 7, "open_pull_request").is_empty());
@@ -253,10 +253,10 @@ fn a_card_the_founder_moves_back_is_reworked_by_the_same_worker_before_it_moves_
     ready_card(&fakes, 7);
     let mut engine = engine_on(&fakes, &toml(1, ""));
     delivered(&fakes, &mut engine, vec![read_board()]);
-    assert_eq!(at(&engine, 7), (Phase::new("Proving"), Status::NeedsYou));
+    assert_eq!(at(&engine, 7), (Phase::new("Checks"), Status::NeedsYou));
 
     engine
-        .dispatch(Command::MoveCard { card: 7, to: Phase::new("Building"), by: factory_board_engine::Mover::Founder })
+        .dispatch(Command::MoveCard { card: 7, to: Phase::new("Build"), by: factory_board_engine::Mover::Founder })
         .unwrap();
     assert!(engine.orchestrator_wanted(), "the founder's move wakes it");
     orch(&fakes, vec![Attempt::board("resume_worker", json!({"card": 7, "feedback": "Handle the empty board too."}))]);
@@ -276,7 +276,7 @@ fn the_push_and_the_gh_call_happen_between_prepare_and_finish_without_the_engine
     ready_card(&fakes, 7);
     let mut engine = engine_on(&fakes, &toml(1, OPEN_PR));
     delivered(&fakes, &mut engine, vec![read_board()]);
-    assert_eq!(at(&engine, 7), (Phase::new("Proving"), Status::Idle));
+    assert_eq!(at(&engine, 7), (Phase::new("Checks"), Status::Idle));
 
     orch(&fakes, vec![call("open_pull_request", 7)]);
     let turn = engine.start_turn("/repo").unwrap();
@@ -288,13 +288,13 @@ fn the_push_and_the_gh_call_happen_between_prepare_and_finish_without_the_engine
     // Preparing checks and writes the body; nothing is pushed and the board is untouched.
     let prepared = engine.job_for_worker(&starts[0]).unwrap();
     assert!(fakes.github.pushes().is_empty() && fakes.github.pull_requests().is_empty());
-    assert_eq!(at(&engine, 7), (Phase::new("Proving"), Status::Idle));
+    assert_eq!(at(&engine, 7), (Phase::new("Checks"), Status::Idle));
 
     // Executing needs no engine: the push and the pull request are made, the board still is not.
     let report = prepared.execute(&mut |_| {}, &mut |_| vec![]);
     assert_eq!(fakes.github.pushes().len(), 1);
     assert_eq!(fakes.github.pull_requests().len(), 1);
-    assert_eq!(at(&engine, 7), (Phase::new("Proving"), Status::Idle));
+    assert_eq!(at(&engine, 7), (Phase::new("Checks"), Status::Idle));
     assert!(engine.state().pull_requests.is_empty());
 
     engine.finish_job_alone(&prepared, report).unwrap();
@@ -313,12 +313,12 @@ fn a_push_that_fails_leaves_the_card_in_proving_waiting_for_the_founder() {
     orch(&fakes, vec![call("open_pull_request", 7)]);
     wake(&mut engine);
 
-    assert_eq!(at(&engine, 7), (Phase::new("Proving"), Status::NeedsYou));
+    assert_eq!(at(&engine, 7), (Phase::new("Checks"), Status::NeedsYou));
     assert!(engine.timeline(7).iter().any(|e| e.text.contains("could not send the pull request")));
 }
 
 /// Open the pull request, then the founder asks for changes and the Worker reworks the Card; the
-/// Orchestrator proves it again. Leaves the Card in Proving with Proving passed on the new build.
+/// Orchestrator proves it again. Leaves the Card in Checks with Proving passed on the new build.
 fn reworked(fakes: &Fakes, engine: &mut Engine) -> u64 {
     delivered(fakes, engine, vec![call("open_pull_request", 7)]);
     let review = engine.state().cards.iter().find(|c| c.kind == CardKind::Review).unwrap().id;
@@ -360,7 +360,7 @@ fn it_does_not_update_a_pull_request_the_project_file_keeps_for_the_founder() {
     wake(&mut engine);
 
     assert_eq!(fakes.github.pull_request(review).edits, 0);
-    assert_eq!(at(&engine, 7).0, Phase::new("Proving"));
+    assert_eq!(at(&engine, 7).0, Phase::new("Checks"));
     assert!(!refusals(&engine, 7, "update_pull_request").is_empty());
 }
 
@@ -379,52 +379,6 @@ fn it_does_not_update_before_proving_passed_on_the_new_build() {
     assert!(!refusals(&engine, 7, "update_pull_request").is_empty());
 }
 
-const POLISH_FLOW: &str = r#"
-version = 1
-default = "software"
-
-[blueprints.software]
-agent = "claude"
-
-[[blueprints.software.phases]]
-name = "Building"
-step = "agent"
-
-[[blueprints.software.phases]]
-name = "Proving"
-step = "checks"
-project_checks = true
-on_fail = { back_to = "Building" }
-
-[[blueprints.software.phases]]
-name = "Polish"
-step = "agent"
-
-[[blueprints.software.phases]]
-name = "Review"
-step = "approval"
-
-[[blueprints.software.phases]]
-name = "Merge"
-step = "deliver"
-pull_request = true
-"#;
-
-#[test]
-fn after_proving_it_moves_a_card_along_an_agent_edge_when_the_next_phase_is_not_a_gate() {
-    let fakes = Fakes::new();
-    ready_card(&fakes, 7);
-    fakes.repo.put("blueprint.toml", POLISH_FLOW);
-    let mut engine = engine_on(&fakes, &toml(1, ""));
-
-    delivered(&fakes, &mut engine, vec![take("Polish")]);
-
-    assert_eq!(at(&engine, 7).0, Phase::new("Polish"));
-    assert!(refusals(&engine, 7, "take_path").is_empty());
-    assert!(engine.timeline(7).iter().any(|e| matches!(&e.kind, TimelineKind::Moved { by: factory_board_engine::Mover::Agent, .. })));
-    assert!(fakes.github.pull_requests().is_empty());
-}
-
 #[test]
 fn it_never_moves_a_card_across_a_gate() {
     let fakes = Fakes::new();
@@ -433,7 +387,7 @@ fn it_never_moves_a_card_across_a_gate() {
 
     delivered(&fakes, &mut engine, vec![take("Review")]);
 
-    assert_eq!(at(&engine, 7).0, Phase::new("Proving"));
+    assert_eq!(at(&engine, 7).0, Phase::new("Checks"));
     assert!(!refusals(&engine, 7, "take_path").is_empty());
 }
 
@@ -441,14 +395,13 @@ fn it_never_moves_a_card_across_a_gate() {
 fn it_does_not_move_a_card_whose_proving_has_not_passed() {
     let fakes = Fakes::new();
     ready_card(&fakes, 7);
-    fakes.repo.put("blueprint.toml", POLISH_FLOW);
     let mut engine = engine_on(&fakes, &toml(1, ""));
     orch(&fakes, vec![start(7)]);
     worker(&fakes, "s1");
-    orch(&fakes, vec![take("Polish")]);
+    orch(&fakes, vec![take("Review")]);
     wake(&mut engine);
 
-    assert_ne!(at(&engine, 7).0, Phase::new("Polish"));
+    assert_ne!(at(&engine, 7).0, Phase::new("Review"));
     assert!(!refusals(&engine, 7, "take_path").is_empty());
 }
 
@@ -572,7 +525,7 @@ fn a_run_with_nothing_to_check_waits_for_the_founder_without_a_retry() {
 
     wake(&mut engine);
 
-    assert_eq!(at(&engine, 1), (Phase::new("Proving"), Status::NeedsYou));
+    assert_eq!(at(&engine, 1), (Phase::new("Checks"), Status::NeedsYou));
     assert!(engine.state().proving[&1].stopped.clone().unwrap().contains("add a [[checks]] entry"));
     assert_eq!(runs_of(&fakes, 1), 1, "no retry");
 }
@@ -589,7 +542,7 @@ fn an_environment_problem_is_not_retried_and_neither_tool_sends_the_card_round_a
     orch(&fakes, vec![call("run_proving", 1), Attempt::board("resume_worker", json!({"card": 1, "feedback": "Try again."}))]);
     wake(&mut engine);
 
-    assert_eq!(at(&engine, 1), (Phase::new("Proving"), Status::NeedsYou));
+    assert_eq!(at(&engine, 1), (Phase::new("Checks"), Status::NeedsYou));
     assert_eq!(engine.state().proving[&1].runs.len(), 1, "no second run");
     assert_eq!(engine.state().proving[&1].retries_used, 0);
     assert_eq!(runs_of(&fakes, 1), 1, "no retry");
@@ -650,7 +603,7 @@ fn a_run_resumed_after_the_pull_request_was_asked_for_stops_it_being_sent() {
     engine.finish_job_alone(&prepared, report).unwrap();
 
     assert!(fakes.github.pull_requests().is_empty());
-    assert_eq!(at(&engine, 7).0, Phase::new("Proving"));
+    assert_eq!(at(&engine, 7).0, Phase::new("Checks"));
 }
 
 #[test]
@@ -729,17 +682,17 @@ fn a_card_left_standing_beside_a_free_slot_wakes_it_once_and_its_reason_reaches_
     wake(&mut engine);
     assert_eq!(runs_of(&fakes, 7), 0);
 
-    engine.dispatch(Command::CheckWaits).unwrap();
+    engine.dispatch(Command::CheckBoard).unwrap();
     assert!(engine.orchestrator_wanted());
     assert!(engine.state().orchestrator.wakes[0].text.contains("#7"));
     said(&fakes, "I left #7: it overlaps the pull request in review.", vec![read_board()]);
     wake(&mut engine);
     assert!(engine.state().orchestrator.messages.iter().any(|m| m.text.contains("I left #7")));
 
-    engine.dispatch(Command::CheckWaits).unwrap();
+    engine.dispatch(Command::CheckBoard).unwrap();
     assert!(!engine.orchestrator_wanted(), "the same Cards are not brought up again");
     ready_card_now(&fakes, &mut engine, 8);
-    engine.dispatch(Command::CheckWaits).unwrap();
+    engine.dispatch(Command::CheckBoard).unwrap();
     assert!(engine.orchestrator_wanted(), "a new one is");
 }
 
@@ -761,10 +714,10 @@ fn nothing_is_said_about_free_slots_when_the_limit_is_full_or_it_is_off() {
     engine.finish_job_alone(&turn, report).unwrap();
     let asked = engine.take_workers();
     let _running = engine.job_for_worker(&asked[0]).unwrap();
-    engine.dispatch(Command::CheckWaits).unwrap();
+    engine.dispatch(Command::CheckBoard).unwrap();
     assert!(!engine.orchestrator_wanted());
     engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: false }).unwrap();
-    engine.dispatch(Command::CheckWaits).unwrap();
+    engine.dispatch(Command::CheckBoard).unwrap();
     assert!(!engine.orchestrator_wanted());
 }
 
@@ -838,7 +791,7 @@ fn after_a_failed_turn_it_tries_again_by_itself_a_few_times() {
     let mut engine = engine_on(&fakes, &toml(1, ""));
     // A turn that never reads the board is a failed one.
     orch(&fakes, vec![]);
-    engine.dispatch(Command::CheckWaits).unwrap();
+    engine.dispatch(Command::CheckBoard).unwrap();
     engine.dispatch(Command::WakeOrchestrator { repo: "/repo".into() }).unwrap();
     assert!(!engine.orchestrator_wanted(), "not straight away");
     assert!(engine.orchestrator_status().reason.unwrap().contains("tries again by itself, in about 5 minute(s)"));
@@ -858,20 +811,13 @@ fn after_a_failed_turn_it_tries_again_by_itself_a_few_times() {
 fn after_a_restart_a_card_it_starts_follows_the_blueprint_file_as_it_is_now() {
     let fakes = Fakes::new();
     let flow = |extra: &str| {
-        format!(
-            "version = 1\ndefault = \"software\"\n[blueprints.software]\nagent = \"claude\"\n\
-[[blueprints.software.phases]]\nname = \"Planning\"\nstep = \"agent\"\nwait = true\n\
-[[blueprints.software.phases]]\nname = \"Building\"\nstep = \"agent\"\n\
-[[blueprints.software.phases]]\nname = \"Proving\"\nstep = \"checks\"\nproject_checks = true\n{extra}on_fail = {{ back_to = \"Building\" }}\n\
-[[blueprints.software.phases]]\nname = \"Review\"\nstep = \"approval\"\n\
-[[blueprints.software.phases]]\nname = \"Merge\"\nstep = \"deliver\"\npull_request = true\n"
-        )
+        format!("version = 2\n[blueprints.software]\ndeliver = \"pull request\"\n[[blueprints.software.steps]]\nname = \"Plan\"\napprove = true\n[[blueprints.software.steps]]\nname = \"Build\"\n{extra}")
     };
     fakes.repo.put("blueprint.toml", &flow(""));
     ready_issue(&fakes, 3, BODY);
     engine_on(&fakes, &toml(1, BUILD_READY));
 
-    fakes.repo.put("blueprint.toml", &flow("review = true\n"));
+    fakes.repo.put("blueprint.toml", &flow("check = [\"It is short\"]\n"));
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
     orch(&fakes, vec![start(3)]);
     let turn = engine.start_turn("/repo").unwrap();
@@ -879,7 +825,7 @@ fn after_a_restart_a_card_it_starts_follows_the_blueprint_file_as_it_is_now() {
     engine.finish_job_alone(&turn, report).unwrap();
 
     let pinned = engine.placement(3).unwrap().pinned.unwrap();
-    assert!(pinned.phases.iter().any(|p| p.name == "Proving" && p.review));
+    assert!(pinned.steps[1].check == ["It is short"]);
 }
 
 #[test]

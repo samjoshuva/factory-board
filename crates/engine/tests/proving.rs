@@ -37,7 +37,7 @@ retries = 2
 
 const BODY: &str = "Export the board.\n\n## Acceptance criteria\n\n1. Export writes a file\n2. Export is listed on the page\n";
 
-/// A card that has been built (worktree exists) and moved to Proving by the agent.
+/// A card that has been built (worktree exists) and moved to Checks by the agent.
 fn proving_card(fakes: &Fakes, kinds: &[ProofKind]) -> Engine {
     proving_card_with(fakes, kinds, FACTORY_TOML)
 }
@@ -49,7 +49,7 @@ fn proving_card_with(fakes: &Fakes, kinds: &[ProofKind], toml: &str) -> Engine {
         state.cards.push(Card {
             id: 7,
             title: "Export".into(),
-            phase: Phase::new("Building"), waiting: true,
+            phase: Phase::new("Build"), waiting: true,
             status: Status::Idle,
             kind: Default::default(),
             created_at: 0, origin: Default::default(),
@@ -74,7 +74,7 @@ fn proving_card_with(fakes: &Fakes, kinds: &[ProofKind], toml: &str) -> Engine {
     fakes.agent.reviewer_finds_nothing();
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
     engine.dispatch(Command::StartRun { card: 7, repo: "/repo".into(), prompt: None }).unwrap();
-    engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Proving"), by: Mover::Agent }).unwrap();
+    engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Checks"), by: Mover::Agent }).unwrap();
     engine
 }
 
@@ -95,12 +95,12 @@ fn phase(engine: &Engine) -> (Phase, Status) {
 fn a_clean_build_moves_to_proving_and_is_ready_to_check() {
     let fakes = Fakes::new();
     let mut engine = proving_card(&fakes, &[]);
-    // Not in Building any more: there is nothing to follow up.
+    // Not in Build any more: there is nothing to follow up.
     assert!(engine.start_follow_up(7, "/repo").unwrap().is_none());
 
-    engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Building"), by: Mover::Founder }).unwrap();
+    engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Build"), by: Mover::Founder }).unwrap();
     assert!(engine.start_follow_up(7, "/repo").unwrap().is_some());
-    assert_eq!(phase(&engine), (Phase::new("Proving"), Status::Running));
+    assert_eq!(phase(&engine), (Phase::new("Checks"), Status::Running));
 }
 
 #[test]
@@ -143,8 +143,8 @@ fn proving_runs_the_checks_in_order_and_stores_each_result_with_its_log() {
     let stored = fakes.proof.text(7, 1, "checks/02-engine-tests.log").unwrap();
     assert!(stored.contains("cargo test") && stored.contains("12 passed"), "{stored}");
     assert_eq!(tests.log, "proof/card-7/run-1/checks/02-engine-tests.log");
-    // The card stays in Proving, idle: the founder decides on review.
-    assert_eq!(phase(&engine), (Phase::new("Proving"), Status::Idle));
+    // The card stays in Checks, idle: the founder decides on review.
+    assert_eq!(phase(&engine), (Phase::new("Checks"), Status::Idle));
     assert!(events.iter().any(|e| matches!(e, Event::ProvingEnded { card: 7, run: 1, passed: true, .. })));
 }
 
@@ -176,10 +176,10 @@ fn a_failed_run_sends_the_card_back_to_building_and_the_next_run_is_told_why() {
 
     let events = prove(&mut engine);
 
-    assert_eq!(phase(&engine), (Phase::new("Building"), Status::Idle));
+    assert_eq!(phase(&engine), (Phase::new("Build"), Status::Idle));
     assert!(events.iter().any(|e| matches!(
         e,
-        Event::CardMoved { card: 7, from, to, by: Mover::Agent } if *from == "Proving" && *to == "Building"
+        Event::CardMoved { card: 7, from, to, by: Mover::Agent } if *from == "Checks" && *to == "Build"
     )));
     assert!(engine.timeline(7).iter().any(|t| t.kind == TimelineKind::SentBack && t.text.contains("1 of 2")));
 
@@ -201,15 +201,15 @@ fn the_retry_limit_is_honoured_then_the_card_stops_as_needs_you_with_a_plain_exp
     for attempt in 1..=3u32 {
         prove(&mut engine);
         if attempt < 3 {
-            assert_eq!(phase(&engine), (Phase::new("Building"), Status::Idle), "attempt {attempt}");
+            assert_eq!(phase(&engine), (Phase::new("Build"), Status::Idle), "attempt {attempt}");
             fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("sess-1", &["Tried again"], 0.1, 1));
             engine.dispatch(Command::ResumeRun { card: 7, repo: "/repo".into() }).unwrap();
-            engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Proving"), by: Mover::Agent }).unwrap();
+            engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Checks"), by: Mover::Agent }).unwrap();
         }
     }
 
     // Two retries were allowed, so the third failure stops the card.
-    assert_eq!(phase(&engine), (Phase::new("Proving"), Status::NeedsYou));
+    assert_eq!(phase(&engine), (Phase::new("Checks"), Status::NeedsYou));
     let record = page(&engine).proving.unwrap();
     assert_eq!(record.runs.len(), 3);
     let stopped = record.stopped.unwrap();
@@ -231,7 +231,7 @@ fn a_retry_limit_of_zero_stops_at_the_first_failure() {
 
     prove(&mut engine);
 
-    assert_eq!(phase(&engine), (Phase::new("Proving"), Status::NeedsYou));
+    assert_eq!(phase(&engine), (Phase::new("Checks"), Status::NeedsYou));
     assert!(page(&engine).proving.unwrap().stopped.unwrap().contains("unresolved import"));
 }
 
@@ -243,17 +243,17 @@ fn a_pass_clears_the_retry_count() {
     prove(&mut engine);
     assert_eq!(page(&engine).proving.unwrap().retries_used, 1);
 
-    // Fixed: resume the build, back to Proving, and the same check now passes.
+    // Fixed: resume the build, back to Checks, and the same check now passes.
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("sess-1", &["Fixed"], 0.1, 1));
     engine.dispatch(Command::ResumeRun { card: 7, repo: "/repo".into() }).unwrap();
-    engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Proving"), by: Mover::Agent }).unwrap();
+    engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Checks"), by: Mover::Agent }).unwrap();
     fakes.worktrees.script_check("cargo test", true, "ok");
     prove(&mut engine);
 
     let record = page(&engine).proving.unwrap();
     assert!(record.runs[1].passed);
     assert_eq!(record.retries_used, 0);
-    assert_eq!(phase(&engine), (Phase::new("Proving"), Status::Idle));
+    assert_eq!(phase(&engine), (Phase::new("Checks"), Status::Idle));
 }
 
 #[test]
@@ -308,7 +308,7 @@ fn sending_to_review_with_an_unproved_criterion_needs_explicit_approval_recorded
 
     let events = send(&mut engine, false);
     assert!(matches!(events.as_slice(), [Event::MoveRefused { card: 7, .. }]), "{events:?}");
-    assert_eq!(phase(&engine), (Phase::new("Proving"), Status::Idle));
+    assert_eq!(phase(&engine), (Phase::new("Checks"), Status::Idle));
     let refused = engine
         .timeline(7)
         .iter()
@@ -353,7 +353,7 @@ fn an_agent_cannot_send_a_ticket_to_review() {
     let mut engine = proving_card(&fakes, &[ProofKind::None]);
     let events = engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Review"), by: Mover::Agent }).unwrap();
     assert!(matches!(events.as_slice(), [Event::MoveRefused { .. }]));
-    assert_eq!(phase(&engine).0, Phase::new("Proving"));
+    assert_eq!(phase(&engine).0, Phase::new("Checks"));
 }
 
 #[test]
@@ -425,7 +425,7 @@ fn proof_is_kept_per_card_and_per_run_and_nothing_goes_into_the_project_repo() {
     prove(&mut engine);
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("sess-1", &["x"], 0.1, 1));
     engine.dispatch(Command::ResumeRun { card: 7, repo: "/repo".into() }).unwrap();
-    engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Proving"), by: Mover::Agent }).unwrap();
+    engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Checks"), by: Mover::Agent }).unwrap();
     prove(&mut engine);
 
     // Both runs have their own folder; the first run's proof is untouched by the second.
@@ -449,7 +449,7 @@ fn proving_needs_the_card_to_be_in_proving_with_a_worktree() {
     engine.dispatch(Command::SendToReview { card: 7, approve_unproved: true }).unwrap();
     let before = engine.state().clone();
     let err = engine.dispatch(Command::RunProving { card: 7, repo: "/repo".into() }).unwrap_err();
-    assert!(err.to_string().contains("checks phase"), "{err}");
+    assert!(err.to_string().contains("must be in Checks"), "{err}");
     assert_eq!(engine.state(), &before);
 }
 
@@ -461,7 +461,7 @@ fn a_check_that_cannot_start_stops_without_spending_a_retry() {
 
     prove(&mut engine);
 
-    assert_eq!(phase(&engine), (Phase::new("Proving"), Status::NeedsYou));
+    assert_eq!(phase(&engine), (Phase::new("Checks"), Status::NeedsYou));
     let record = page(&engine).proving.unwrap();
     assert_eq!(record.retries_used, 0);
     assert!(record.stopped.unwrap().contains("could not start"));
@@ -475,7 +475,7 @@ fn a_check_that_times_out_stops_without_spending_a_retry_or_trying_the_base_bran
 
     prove(&mut engine);
 
-    assert_eq!(phase(&engine), (Phase::new("Proving"), Status::NeedsYou));
+    assert_eq!(phase(&engine), (Phase::new("Checks"), Status::NeedsYou));
     let record = page(&engine).proving.unwrap();
     assert_eq!(record.retries_used, 0);
     let stopped = record.stopped.unwrap();
@@ -517,7 +517,7 @@ fn a_check_that_also_fails_on_the_base_branch_stops_without_spending_a_retry() {
 
     prove(&mut engine);
 
-    assert_eq!(phase(&engine), (Phase::new("Proving"), Status::NeedsYou));
+    assert_eq!(phase(&engine), (Phase::new("Checks"), Status::NeedsYou));
     let record = page(&engine).proving.unwrap();
     assert_eq!(record.retries_used, 0);
     assert!(record.stopped.unwrap().contains("fails on main too"));
@@ -532,7 +532,7 @@ fn a_base_checkout_that_cannot_be_set_up_is_retried_as_usual() {
 
     prove(&mut engine);
 
-    assert_eq!(phase(&engine), (Phase::new("Building"), Status::Idle));
+    assert_eq!(phase(&engine), (Phase::new("Build"), Status::Idle));
 }
 
 #[test]
@@ -544,7 +544,7 @@ fn a_check_that_passes_on_the_base_branch_is_retried() {
 
     prove(&mut engine);
 
-    assert_eq!(phase(&engine), (Phase::new("Building"), Status::Idle));
+    assert_eq!(phase(&engine), (Phase::new("Build"), Status::Idle));
 }
 
 #[test]
@@ -555,9 +555,9 @@ fn a_failed_proving_can_resume_the_build_with_the_failure_text() {
     // Fails in the worktree, passes on a clean base checkout: the card's own fault.
     fakes.worktrees.script_check("cargo build", false, "boom");
     prove(&mut engine);
-    assert_eq!(phase(&engine), (Phase::new("Building"), Status::Idle));
+    assert_eq!(phase(&engine), (Phase::new("Build"), Status::Idle));
     assert!(engine.start_rebuild(7, "/repo").unwrap().is_some());
-    assert_eq!(phase(&engine), (Phase::new("Building"), Status::Running));
+    assert_eq!(phase(&engine), (Phase::new("Build"), Status::Running));
 }
 
 fn env_toml(drop_behaviour: bool) -> String {
@@ -594,7 +594,7 @@ fn a_missing_behaviour_recipe_is_an_environment_problem_that_spends_no_retry() {
 
     prove(&mut engine);
 
-    assert_eq!(phase(&engine), (Phase::new("Proving"), Status::NeedsYou));
+    assert_eq!(phase(&engine), (Phase::new("Checks"), Status::NeedsYou));
     let record = page(&engine).proving.unwrap();
     assert_eq!(record.retries_used, 0);
     let run = &record.runs[0];
@@ -616,7 +616,7 @@ fn a_test_command_that_cannot_start_is_an_environment_problem_on_the_base_or_in_
 
         prove(&mut engine);
 
-        assert_eq!(phase(&engine), (Phase::new("Proving"), Status::NeedsYou), "on_base {on_base}");
+        assert_eq!(phase(&engine), (Phase::new("Checks"), Status::NeedsYou), "on_base {on_base}");
         let record = page(&engine).proving.unwrap();
         assert_eq!(record.retries_used, 0);
         assert_eq!(record.runs[0].failure, Some(FailureClass::Environment));
@@ -633,7 +633,7 @@ fn a_wrong_result_is_told_apart_and_still_spends_a_retry() {
 
     prove(&mut engine);
 
-    assert_eq!(phase(&engine), (Phase::new("Building"), Status::Idle));
+    assert_eq!(phase(&engine), (Phase::new("Build"), Status::Idle));
     let record = page(&engine).proving.unwrap();
     assert_eq!(record.retries_used, 1);
     assert_eq!(record.runs[0].failure, Some(FailureClass::Wrong));
@@ -653,7 +653,7 @@ fn a_ui_proof_without_a_recipe_or_whose_capture_cannot_start_is_an_environment_p
 
         prove(&mut engine);
 
-        assert_eq!(phase(&engine), (Phase::new("Proving"), Status::NeedsYou), "no_recipe {no_recipe}");
+        assert_eq!(phase(&engine), (Phase::new("Checks"), Status::NeedsYou), "no_recipe {no_recipe}");
         let record = page(&engine).proving.unwrap();
         assert_eq!(record.retries_used, 0);
         assert_eq!(record.runs[0].failure, Some(FailureClass::Environment));
@@ -696,7 +696,7 @@ fn a_branch_with_nothing_to_deliver_waits_for_a_person_and_spends_no_retry() {
 
     prove(&mut engine);
 
-    assert_eq!(phase(&engine), (Phase::new("Proving"), Status::NeedsYou));
+    assert_eq!(phase(&engine), (Phase::new("Checks"), Status::NeedsYou));
     let record = page(&engine).proving.unwrap();
     assert_eq!(record.retries_used, 0);
     assert!(record.stopped.unwrap().contains("no commits beyond main"), "stopped says why");
@@ -778,15 +778,15 @@ fn a_card_whose_last_review_failed_waits_for_a_person_once_the_reviews_are_used_
     fakes.agent.scripted.lock().unwrap().pop();
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::reviewing(factory_board_engine::ReviewResult::Fail, &[("src/a.rs:1", "tried it", "it broke")], 0.0));
     prove(&mut engine);
-    assert_eq!(phase(&engine).0, Phase::new("Building"));
+    assert_eq!(phase(&engine).0, Phase::new("Build"));
     let spent = page(&engine).proving.unwrap().retries_used;
-    engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Proving"), by: Mover::Agent }).unwrap();
+    engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Checks"), by: Mover::Agent }).unwrap();
 
     prove(&mut engine);
 
     let record = page(&engine).proving.unwrap();
     assert!(!record.runs[1].passed, "nothing has cleared this work");
-    assert_eq!(phase(&engine), (Phase::new("Proving"), Status::NeedsYou));
+    assert_eq!(phase(&engine), (Phase::new("Checks"), Status::NeedsYou));
     assert_eq!(record.retries_used, spent, "no retry spent");
     assert!(record.stopped.unwrap().contains("max_reviews"));
 
@@ -811,5 +811,5 @@ fn a_capped_card_whose_suite_fails_cannot_be_sent_on() {
     let sent = engine.dispatch(Command::SendToReview { card: 7, approve_unproved: true });
 
     assert!(sent.map_or(true, |events| events.iter().any(|e| matches!(e, Event::MoveRefused { .. }))));
-    assert_eq!(phase(&engine).0, Phase::new("Building"));
+    assert_eq!(phase(&engine).0, Phase::new("Build"));
 }

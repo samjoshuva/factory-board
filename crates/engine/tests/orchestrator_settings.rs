@@ -334,12 +334,12 @@ fn a_project_file_it_cannot_read_is_said_on_the_board_until_it_can() {
     engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: true }).unwrap();
 
     fakes.repo.put("factory.toml", "not a project file");
-    engine.dispatch(Command::CheckWaits).unwrap();
+    engine.dispatch(Command::CheckBoard).unwrap();
     let status = engine.orchestrator_status();
     assert_eq!(status.state, factory_board_engine::StatusKind::Stopped);
     assert!(status.reason.unwrap().contains("cannot read the project file"));
 
     fakes.repo.put("factory.toml", good);
-    engine.dispatch(Command::CheckWaits).unwrap();
+    engine.dispatch(Command::CheckBoard).unwrap();
     assert_eq!(engine.orchestrator_status().reason, None);
 }

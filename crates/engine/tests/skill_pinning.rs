@@ -15,7 +15,7 @@ const WRITE_V2: &str = "---\nname: write\ndescription: Write well\n---\nKeep sen
 fn board() -> (Fakes, Engine) {
     let fakes = Fakes::new();
     fakes.repo.put("factory.toml", FACTORY_TOML);
-    let text = DEFAULT_BLUEPRINT.replacen("name = \"Building\"\n", "name = \"Building\"\nskills = [\"write\"]\n", 1);
+    let text = DEFAULT_BLUEPRINT.replacen("name = \"Build\"\n", "name = \"Build\"\nskills = [\"write\"]\n", 1);
     fakes.repo.put("blueprint.toml", &text);
     fakes.repo.put(".claude/skills/write/SKILL.md", WRITE);
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
@@ -101,7 +101,7 @@ fn moving_to_the_newer_skills_is_refused_while_the_card_runs() {
 fn a_card_in_the_inbox_takes_the_current_skills() {
     let fakes = Fakes::new();
     fakes.repo.put("factory.toml", FACTORY_TOML);
-    let text = DEFAULT_BLUEPRINT.replacen("name = \"Building\"\n", "name = \"Building\"\nskills = [\"write\"]\n", 1);
+    let text = DEFAULT_BLUEPRINT.replacen("name = \"Build\"\n", "name = \"Build\"\nskills = [\"write\"]\n", 1);
     fakes.repo.put("blueprint.toml", &text);
     fakes.repo.put(".claude/skills/write/SKILL.md", WRITE);
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
@@ -121,7 +121,7 @@ fn a_skill_missing_when_the_card_started_is_never_picked_up_later() {
     let (fakes, mut engine) = {
         let fakes = Fakes::new();
         fakes.repo.put("factory.toml", FACTORY_TOML);
-        let text = DEFAULT_BLUEPRINT.replacen("name = \"Building\"\n", "name = \"Building\"\nskills = [\"write\"]\n", 1);
+        let text = DEFAULT_BLUEPRINT.replacen("name = \"Build\"\n", "name = \"Build\"\nskills = [\"write\"]\n", 1);
         fakes.repo.put("blueprint.toml", &text);
         let mut engine = Engine::new(fakes.ports(100)).unwrap();
         engine.dispatch(Command::ConnectRepo { repo: "me/app".into() }).unwrap();

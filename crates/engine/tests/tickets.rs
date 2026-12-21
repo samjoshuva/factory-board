@@ -43,7 +43,7 @@ fn promoting_with_no_criteria_uses_the_ones_already_in_the_issue() {
 
     engine.dispatch(Command::PromoteToTicket { card: n, criteria: vec![] }).unwrap();
     assert_eq!(card(&engine, n).kind, CardKind::Ticket);
-    assert_eq!(card(&engine, n).phase, Phase::new("Planning"));
+    assert_eq!(card(&engine, n).phase, Phase::new("Plan"));
     let page = engine.card_page(n).unwrap();
     assert_eq!(page.criteria.len(), 2);
     // The issue is left exactly as written: nothing to send back.
@@ -79,7 +79,7 @@ fn a_promoted_idea_is_a_ticket_with_numbered_criteria_in_its_issue() {
         })
         .unwrap();
     assert_eq!(card(&engine, n).kind, CardKind::Ticket);
-    assert_eq!(card(&engine, n).phase, Phase::new("Planning"));
+    assert_eq!(card(&engine, n).phase, Phase::new("Plan"));
 
     engine.dispatch(Command::Sync).unwrap();
     let body = fakes.github.issue(n).body;

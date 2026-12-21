@@ -69,7 +69,7 @@ fn the_engine_keeps_reading_a_file_with_x_keys_and_still_refuses_other_unknown_k
     let refused = config::parse("[repo]\nbase_branch = \"main\"\ncolour = \"red\"\n").unwrap_err();
     assert!(refused[0].to_string().contains("Fix:"), "{refused:?}");
 
-    let flow = "version = 1\ndefault = \"w\"\nx-future = 1\n[blueprints.w]\nx-more = \"a\"\nphases = [{ name = \"Building\", step = \"agent\", x-note = 2 }]\n";
+    let flow = "version = 2\nx-future = 1\n[blueprints.w]\nx-more = \"a\"\nsteps = [{ name = \"Build\", x-note = 2 }]\n";
     assert!(blueprint::parse(flow).is_ok(), "{:?}", blueprint::parse(flow).err());
     let refused = blueprint::parse(&flow.replace("x-future", "future")).unwrap_err();
     assert!(refused[0].contains("Fix:"), "{refused:?}");

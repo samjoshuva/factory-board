@@ -486,6 +486,10 @@ impl FakeWorktrees {
     pub fn command_inherits(&self) -> Vec<(String, Vec<String>)> {
         self.inner.lock().unwrap().envs.iter().map(|(c, e)| (c.clone(), e.inherit.clone())).collect()
     }
+    /// A folder this fake did not make itself, so that commands can run in it.
+    pub fn add_worktree(&self, path: &str) {
+        self.inner.lock().unwrap().worktrees.push(path.into());
+    }
     pub fn commands(&self) -> Vec<String> {
         self.inner.lock().unwrap().commands.clone()
     }
@@ -1501,9 +1505,14 @@ impl FakeGitHub {
     }
 }
 
-#[derive(Default)]
 pub struct InMemoryStore {
     pub saved: Mutex<BoardState>,
+}
+/// An empty board of this version: what a test puts in it is not an old board to bring up to date.
+impl Default for InMemoryStore {
+    fn default() -> Self {
+        Self { saved: Mutex::new(BoardState { version: crate::BOARD_VERSION, ..Default::default() }) }
+    }
 }
 impl Store for InMemoryStore {
     fn load(&self) -> Result<BoardState, EngineError> {
@@ -1552,7 +1561,7 @@ impl crate::ports::FactoryStore for InMemoryFactoryStore {
     }
     fn load_legacy(&self) -> Result<Option<BoardState>, EngineError> {
         let saved = self.legacy.saved.lock().unwrap().clone();
-        Ok((saved != BoardState::default()).then_some(saved))
+        Ok((saved != BoardState { version: crate::BOARD_VERSION, ..Default::default() }).then_some(saved))
     }
     fn proof(&self, id: &str) -> Option<Arc<dyn crate::ports::ProofFolder>> {
         (id != crate::FIRST_FACTORY_ID).then(|| self.proof_of(id) as Arc<dyn crate::ports::ProofFolder>)

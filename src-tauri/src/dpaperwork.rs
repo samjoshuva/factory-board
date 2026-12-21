@@ -461,7 +461,7 @@ mod tests {
         let card = CardReport {
             key: "t1".into(),
             state: ReportState::NeedsYou,
-            stage: "Planning".into(),
+            stage: "Plan".into(),
             summary: String::new(),
             ask: Some(CardAsk {
                 key: "plan-1".into(),

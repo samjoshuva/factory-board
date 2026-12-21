@@ -4,7 +4,6 @@
 
 use std::sync::Arc;
 
-use factory_board_engine::blueprint::DEFAULT_BLUEPRINT;
 use factory_board_engine::fakes::{Attempt, Fakes, ScriptedRun};
 use factory_board_engine::ports::RunOutcome;
 use factory_board_engine::{
@@ -67,7 +66,7 @@ fn put_card(fakes: &Fakes) {
     state.cards.push(Card {
         id: 7,
         title: "Export".into(),
-        phase: Phase::new("Building"),
+        phase: Phase::new("Build"),
         waiting: true,
         status: Status::Idle,
         kind: CardKind::Ticket,
@@ -85,15 +84,18 @@ fn judging(list: &[(u32, Verdict, &str)]) -> ScriptedRun {
     ScriptedRun::judging(list, 0.2)
 }
 
-/// The shipped software Blueprint without its reviewer, which `tests/reviewer.rs` covers: these
-/// scenarios are about the judge alone.
+/// The reviewer, which `tests/reviewer.rs` covers, finds nothing: these scenarios are about the
+/// judge alone.
 fn judge_only(fakes: &Fakes) {
-    if fakes.repo.get("blueprint.toml").is_none() {
-        fakes.repo.put("blueprint.toml", &DEFAULT_BLUEPRINT.replace("review = true\n", ""));
-    }
+    fakes.agent.reviewer_finds_nothing();
 }
 
-/// Card 7 built, in Proving, on the shipped software Blueprint's judge, judge not yet run.
+/// What the judge was given: the run after the build.
+fn judge_request(fakes: &Fakes) -> factory_board_engine::ports::RunRequest {
+    fakes.agent.requests.lock().unwrap()[1].clone()
+}
+
+/// Card 7 built, in Checks, on the shipped software Blueprint's judge, judge not yet run.
 fn built(fakes: &Fakes, extra: &str) -> Engine {
     judge_only(fakes);
     fakes.repo.put("factory.toml", &toml(extra));
@@ -102,7 +104,7 @@ fn built(fakes: &Fakes, extra: &str) -> Engine {
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
     engine.register_proof_runner(Arc::new(Shots));
     engine.dispatch(Command::StartRun { card: 7, repo: "/repo".into(), prompt: None }).unwrap();
-    engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Proving"), by: Mover::Agent }).unwrap();
+    engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Checks"), by: Mover::Agent }).unwrap();
     engine
 }
 
@@ -139,7 +141,7 @@ fn shows_proves_the_criterion_and_the_run_passes() {
     assert_eq!(state_of(&engine, 1), CriterionState::Proved);
     assert_eq!(state_of(&engine, 2), CriterionState::Proved);
     assert_eq!(page(&engine).criteria[0].evidence.as_deref(), Some("proof/card-7/run-1/ui/a.txt"));
-    assert_eq!(card_at(&engine), (Phase::new("Proving"), Status::Idle));
+    assert_eq!(card_at(&engine), (Phase::new("Checks"), Status::Idle));
 }
 
 #[test]
@@ -153,7 +155,7 @@ fn does_not_show_fails_the_run_with_the_reason_and_sends_the_card_back_as_a_retr
     let run = run_of(&engine, 0);
     assert!(!run.passed);
     assert!(run.explanation.as_deref().unwrap().contains("The page lists nothing"), "{:?}", run.explanation);
-    assert_eq!(card_at(&engine).0, Phase::new("Building"));
+    assert_eq!(card_at(&engine).0, Phase::new("Build"));
     let record = page(&engine).proving.unwrap();
     assert_eq!(record.retries_used, 1);
     assert!(record.feedback.unwrap().contains("The page lists nothing"));
@@ -174,7 +176,7 @@ fn cannot_tell_and_a_missing_entry_leave_the_criterion_unproved_without_failing_
     assert_eq!(state_of(&engine, 1), CriterionState::Pending);
     assert_eq!(state_of(&engine, 2), CriterionState::Pending);
     assert_eq!(page(&engine).proving.unwrap().retries_used, 0);
-    assert_eq!(card_at(&engine).0, Phase::new("Proving"));
+    assert_eq!(card_at(&engine).0, Phase::new("Checks"));
     let verdicts: Vec<_> = run.verdicts.iter().map(|v| (v.number, v.verdict)).collect();
     assert_eq!(verdicts, vec![(1, Verdict::CannotTell), (2, Verdict::CannotTell)]);
     assert!(run.verdicts[1].reason.contains("no verdict"), "{}", run.verdicts[1].reason);
@@ -197,7 +199,7 @@ fn a_judge_that_cannot_run_stops_the_card_as_needs_you_with_no_retry() {
     let record = page(&engine).proving.unwrap();
     assert_eq!(record.retries_used, 0, "rebuilding cannot fix it");
     assert!(record.stopped.is_some());
-    assert_eq!(card_at(&engine), (Phase::new("Proving"), Status::NeedsYou));
+    assert_eq!(card_at(&engine), (Phase::new("Checks"), Status::NeedsYou));
     assert_eq!(state_of(&engine, 1), CriterionState::Pending);
 }
 
@@ -210,7 +212,7 @@ fn only_criteria_with_claimed_evidence_are_judged_and_the_judge_cannot_add_one()
 
     prove(&mut engine);
 
-    let prompt = fakes.agent.requests.lock().unwrap().last().unwrap().prompt.clone();
+    let prompt = judge_request(&fakes).prompt;
     assert!(prompt.contains("Export writes a file") && prompt.contains("Export is listed on the page"), "{prompt}");
     assert!(prompt.contains("Criterion 1:") && prompt.contains("Criterion 2:"), "{prompt}");
     assert!(!prompt.contains("Criterion 3:"), "criterion 3 has no evidence from this run: {prompt}");
@@ -231,7 +233,7 @@ fn the_judge_is_read_only_resumes_nothing_and_never_sees_the_builders_report() {
 
     prove(&mut engine);
 
-    let request = fakes.agent.requests.lock().unwrap().last().unwrap().clone();
+    let request = judge_request(&fakes);
     assert!(request.gate.read_only);
     assert_eq!(request.resume_session, None);
     assert!(request.tools.is_empty());
@@ -280,25 +282,6 @@ fn a_run_saved_before_judging_existed_loads_with_no_verdicts() {
 }
 
 #[test]
-fn a_phase_without_judge_criteria_behaves_as_before() {
-    let fakes = Fakes::new();
-    fakes.repo.put(
-        "blueprint.toml",
-        "version = 1\ndefault = \"w\"\n[blueprints.w]\n[[blueprints.w.phases]]\nname = \"Building\"\nstep = \"agent\"\n\
-[[blueprints.w.phases]]\nname = \"Proving\"\nstep = \"checks\"\nproject_checks = true\n\
-[[blueprints.w.phases]]\nname = \"Review\"\nstep = \"approval\"\n[[blueprints.w.phases]]\nname = \"Merge\"\nstep = \"deliver\"\npull_request = true\n",
-    );
-    let mut engine = built(&fakes, "");
-
-    prove(&mut engine);
-
-    assert_eq!(fakes.agent.requests.lock().unwrap().len(), 1, "only the build ran");
-    assert!(run_of(&engine, 0).passed && run_of(&engine, 0).verdicts.is_empty());
-    assert_eq!(state_of(&engine, 1), CriterionState::Proved);
-    assert_eq!(state_of(&engine, 2), CriterionState::Proved);
-}
-
-#[test]
 fn the_judge_is_skipped_when_a_check_failed_or_no_criterion_has_evidence() {
     let fakes = Fakes::new();
     let mut engine = built(&fakes, "");
@@ -317,9 +300,9 @@ fn the_judge_is_skipped_when_a_check_failed_or_no_criterion_has_evidence() {
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
     engine.register_proof_runner(Arc::new(Shots));
     engine.dispatch(Command::StartRun { card: 7, repo: "/repo".into(), prompt: None }).unwrap();
-    engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Proving"), by: Mover::Agent }).unwrap();
+    engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Checks"), by: Mover::Agent }).unwrap();
     prove(&mut engine);
-    assert_eq!(fakes.agent.requests.lock().unwrap().len(), 1);
+    assert_eq!(fakes.agent.requests.lock().unwrap().len(), 2, "the build and the reviewer, no judge");
     assert!(engine.timeline(7).iter().any(|e| e.text.contains("no criterion has evidence")));
 }
 
@@ -331,13 +314,13 @@ fn rejections_use_the_retry_limit_then_the_card_stops_for_you() {
         script(&fakes, judging(&[(1, Verdict::DoesNotShow, "Wrong file"), (2, Verdict::Shows, "ok")]));
         prove(&mut engine);
         if card_at(&engine).1 != Status::NeedsYou {
-            engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Proving"), by: Mover::Agent }).unwrap();
+            engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Checks"), by: Mover::Agent }).unwrap();
         }
     }
 
     let record = page(&engine).proving.unwrap();
     assert_eq!(record.runs.len(), 3);
-    assert_eq!(card_at(&engine), (Phase::new("Proving"), Status::NeedsYou));
+    assert_eq!(card_at(&engine), (Phase::new("Checks"), Status::NeedsYou));
     assert!(record.stopped.unwrap().contains("retry limit is 2"));
 }
 
@@ -358,14 +341,21 @@ fn a_person_overrides_a_rejection_with_a_note_and_the_run_passes() {
     engine.dispatch(Command::OverrideCriterion { card: 7, run: 1, criterion: 2, note: note.into() }).unwrap();
 
     let run = run_of(&engine, 0);
-    assert!(run.passed && run.explanation.is_none());
+    assert!(!run.passed, "the reviewer has not read this work yet");
     assert_eq!(run.verdicts[1].verdict, Verdict::DoesNotShow, "the verdict is kept");
     assert_eq!(run.verdicts[1].overridden.as_ref().unwrap().note, note);
-    assert_eq!(state_of(&engine, 1), CriterionState::Proved, "what the judge showed is proved");
-    assert_eq!(state_of(&engine, 2), CriterionState::Pending, "the overridden criterion is not marked proved");
     assert!(engine.timeline(7).iter().any(|e| e.kind == TimelineKind::ProofRecorded && e.text.contains(note)));
     let again = Command::OverrideCriterion { card: 7, run: 1, criterion: 2, note: "again".into() };
     assert!(engine.dispatch(again).is_err());
+
+    // The next run keeps the override and reaches the reviewer.
+    engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Checks"), by: Mover::Founder }).unwrap();
+    script(&fakes, judging(&[(1, Verdict::Shows, "ok"), (2, Verdict::DoesNotShow, "Lists nothing")]));
+    prove(&mut engine);
+    let run = run_of(&engine, 1);
+    assert!(run.passed, "{:?}", run.explanation);
+    assert_eq!(state_of(&engine, 1), CriterionState::Proved, "what the judge showed is proved");
+    assert_eq!(state_of(&engine, 2), CriterionState::Pending, "the overridden criterion is not marked proved");
 }
 
 #[test]
@@ -380,6 +370,7 @@ fn overriding_only_a_failed_checklist_item_does_not_pass_a_run_with_an_unoverrid
         let run = &mut saved.proving.get_mut(&7).unwrap().runs[0];
         run.checklist.push(ChecklistResult { number: 1, item: "Cites".into(), status: ResultStatus::Failed, reason: "no".into(), overridden: None });
         run.failure = Some(FailureClass::Wrong);
+        run.review.as_mut().unwrap().status = factory_board_engine::ReviewStatus::Passed;
     }
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
 
@@ -495,32 +486,9 @@ fn the_orchestrator_does_not_open_the_pull_request_while_a_criterion_is_unproved
     let (fakes, engine) = delivered_with(&[(1, Verdict::CannotTell, "Too thin")]);
 
     assert!(fakes.github.pull_requests().is_empty());
-    assert_eq!(card_at(&engine).0, Phase::new("Proving"));
+    assert_eq!(card_at(&engine).0, Phase::new("Checks"));
     let refused = engine.timeline(7).iter().any(|e| matches!(&e.kind, TimelineKind::ToolRefused { tool, .. } if tool == "open_pull_request"));
     assert!(refused, "the refusal is on the timeline");
-}
-
-#[test]
-fn the_shipped_blueprint_and_its_template_judge_criteria_and_review() {
-    for text in [include_str!("../src/software.toml"), DEFAULT_BLUEPRINT] {
-        assert!(text.contains("judge_criteria = true\nreview = true"), "Proving turns the judge and the reviewer on");
-    }
-}
-
-#[test]
-fn a_card_pinned_to_an_older_version_keeps_judging_after_the_file_drops_it() {
-    let fakes = Fakes::new();
-    let mut engine = built(&fakes, "");
-    // The file is edited so its Proving phase no longer judges; the card keeps the version it started with.
-    let shipped = include_str!("../src/software.toml");
-    let without = shipped.replace("judge_criteria = true\n", "");
-    let previous = fakes.repo.get("blueprint.toml");
-    engine.dispatch(Command::SaveBlueprint { repo: "/repo".into(), text: without, previous }).unwrap();
-    script(&fakes, judging(&[(1, Verdict::Shows, "ok"), (2, Verdict::Shows, "ok")]));
-
-    prove(&mut engine);
-
-    assert_eq!(run_of(&engine, 0).verdicts.len(), 2, "the pinned version still judges");
 }
 
 /// A Proof runner whose evidence for criterion 1 is an image (bytes that are not text).
@@ -600,10 +568,6 @@ fn a_test_log_that_is_silent_about_a_criterion_cannot_fail_the_run() {
 
 const OWN_JUDGE: &str = "---\nlabels: shows, does_not_show, cannot_tell\nmodel: judge-model\n---\nCHECK THE FILE NAME LITERALLY.\n";
 
-fn last_request(fakes: &Fakes) -> factory_board_engine::ports::RunRequest {
-    fakes.agent.requests.lock().unwrap().last().unwrap().clone()
-}
-
 #[test]
 fn the_judge_reads_what_it_looks_for_and_its_model_from_the_project() {
     let fakes = Fakes::new();
@@ -613,7 +577,7 @@ fn the_judge_reads_what_it_looks_for_and_its_model_from_the_project() {
 
     prove(&mut engine);
 
-    let request = last_request(&fakes);
+    let request = judge_request(&fakes);
     assert!(request.prompt.contains("CHECK THE FILE NAME LITERALLY."), "{}", request.prompt);
     assert!(!request.prompt.contains("too thin to say"), "the shipped text is not used: {}", request.prompt);
     assert_eq!(request.model.as_deref(), Some("judge-model"));
@@ -627,7 +591,7 @@ fn with_no_file_the_judge_uses_the_shipped_default() {
 
     prove(&mut engine);
 
-    let request = last_request(&fakes);
+    let request = judge_request(&fakes);
     assert!(request.prompt.contains("\"cannot_tell\" when the evidence is too thin to say"), "{}", request.prompt);
     assert_ne!(request.model.as_deref(), Some("judge-model"));
 }

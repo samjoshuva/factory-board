@@ -14,7 +14,7 @@ fn codebase(name: &str, folder: &str, owns: &str) -> Codebase {
     Codebase { name: name.into(), folder: folder.into(), git: true, owns: owns.into() }
 }
 
-/// A Factory of `codebases`, with Card 7 waiting in Planning.
+/// A Factory of `codebases`, with Card 7 waiting in Plan.
 fn factory(codebases: Vec<Codebase>) -> (Fakes, Engine) {
     let fakes = Fakes::new();
     for c in &codebases {
@@ -26,7 +26,7 @@ fn factory(codebases: Vec<Codebase>) -> (Fakes, Engine) {
         state.cards.push(Card {
             id: 7,
             title: "Show the export button".into(),
-            phase: Phase::new("Planning"),
+            phase: Phase::new("Plan"),
             waiting: false,
             status: Status::Idle,
             kind: Default::default(),
@@ -120,7 +120,7 @@ fn an_undecidable_card_gets_a_question_and_its_plan_cannot_be_approved() {
     assert_eq!(page.card.status, Status::NeedsYou);
     let err = engine.dispatch(Command::ApprovePlan { card: 7 }).unwrap_err().to_string();
     assert!(err.contains("Codebase"), "{err}");
-    assert_eq!(engine.card_page(7).unwrap().card.phase, Phase::new("Planning"), "the Card did not start");
+    assert_eq!(engine.card_page(7).unwrap().card.phase, Phase::new("Plan"), "the Card did not start");
 }
 
 #[test]

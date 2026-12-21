@@ -151,7 +151,6 @@ fn the_run_is_read_only_in_a_throwaway_checkout_of_the_base_branch_with_the_boar
             "open_pull_request",
             "update_pull_request",
             "take_path",
-            "question_applies",
             "ask_founder",
             "answer_worker",
             "read_stuck",

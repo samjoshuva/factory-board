@@ -1,29 +1,30 @@
-//! A phase's own commands (`commands = [...]` on a checks or deliver phase). The board runs them
+//! The commands a Blueprint delivers with (`deliver = { commands = [...] }`). The board runs them
 //! in the card's worktree, and only once a person has approved the exact text: a new or changed
-//! command is not approved, whatever the file says. Approval is by Blueprint name, phase name and
-//! the command (an imported or renamed Blueprint starts unapproved), never by anything an agent can write, and an agent never delivers.
+//! command is not approved, whatever the file says. Approval is by Blueprint name and the command
+//! (an imported or renamed Blueprint starts unapproved), never by anything an agent can write, and
+//! an agent never delivers.
 //!
-//! A checks phase's commands run with the project's checks (see `proving.rs`) and a failure stops
-//! the card like any failed check. A deliver phase's commands run when the person delivers (the
-//! move to Done); a failure keeps the card where it was and the reason is on its timeline.
+//! They run when the person delivers (the move to Done); a failure keeps the card where it was and
+//! the reason is on its timeline.
 
 use serde::{Deserialize, Serialize};
 
 use crate::placement::Stage;
 use crate::secrets::redact;
 use crate::runs::{database_name, delivery_env, expand};
-use crate::blueprint::{StepType, BlueprintPhase};
+use crate::blueprint::{Blueprint, DELIVERY};
 use crate::{BoardState, CardId, Engine, EngineError, Event, TimelineKind};
 
-/// A person's approval of one command in one phase.
+/// A person's approval of one command.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CommandApproval {
-    /// The Blueprint the phase belongs to. A board saved before approvals named their Blueprint
+    /// The Blueprint it belongs to. A board saved before approvals named their Blueprint
     /// loads these as empty, which matches no Blueprint: they apply to none until a person approves
     /// again (the safer of the two ways to read an old approval).
     #[serde(default)]
     #[serde(alias = "workflow")]
     pub blueprint: String,
+    /// Always "Delivery"; a board saved before steps names a phase here, which matches nothing.
     pub phase: String,
     pub command: String,
     pub at: u64,
@@ -36,13 +37,12 @@ pub struct CommandToApprove {
     pub approved: bool,
 }
 
-/// The commands one phase asks to run, and which a person has approved.
+/// The commands one Blueprint asks to run, and which a person has approved.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PhaseCommands {
     #[serde(alias = "workflow")]
     pub blueprint: String,
     pub phase: String,
-    pub step: StepType,
     pub commands: Vec<CommandToApprove>,
 }
 
@@ -51,15 +51,16 @@ impl BoardState {
         !blueprint.is_empty() && self.command_approvals.iter().any(|a| a.blueprint == blueprint && a.phase == phase && a.command == command)
     }
 
-    pub(crate) fn unapproved_commands(&self, blueprint: &str, phase: &BlueprintPhase) -> Vec<String> {
-        phase.commands.iter().filter(|c| !self.command_approved(blueprint, &phase.name, c)).cloned().collect()
+    pub(crate) fn unapproved_commands(&self, name: &str, blueprint: &Blueprint) -> Vec<String> {
+        let all = blueprint.delivery_commands().map(|d| d.commands.as_slice()).unwrap_or_default();
+        all.iter().filter(|c| !self.command_approved(name, DELIVERY, c)).cloned().collect()
     }
 }
 
-fn not_approved(phase: &str, unapproved: &[String]) -> String {
+fn not_approved(unapproved: &[String]) -> String {
     let list: Vec<String> = unapproved.iter().map(|c| format!("`{c}`")).collect();
     format!(
-        "phase \"{phase}\" has commands a person has not approved: {}. Fix: read them in the project's Blueprint view and approve them. A changed command needs approving again.",
+        "the delivery has commands a person has not approved: {}. Fix: read them in the project's Blueprint view and approve them. A changed command needs approving again.",
         list.join(", ")
     )
 }
@@ -75,18 +76,13 @@ impl Engine {
     pub(crate) fn phase_commands_of(&self, file: &crate::blueprint::BlueprintFile) -> Vec<PhaseCommands> {
         let mut out = vec![];
         for (name, blueprint) in &file.blueprints {
-            for phase in blueprint.phases.iter().filter(|p| !p.commands.is_empty()) {
-                out.push(PhaseCommands {
-                    blueprint: name.clone(),
-                    phase: phase.name.clone(),
-                    step: phase.step,
-                    commands: phase
-                        .commands
-                        .iter()
-                        .map(|c| CommandToApprove { command: c.clone(), approved: self.state().command_approved(name, &phase.name, c) })
-                        .collect(),
-                });
-            }
+            let Some(own) = blueprint.delivery_commands() else { continue };
+            let approved = |c: &str| self.state().command_approved(name, DELIVERY, c);
+            out.push(PhaseCommands {
+                blueprint: name.clone(),
+                phase: DELIVERY.into(),
+                commands: own.commands.iter().map(|c| CommandToApprove { command: c.clone(), approved: approved(c) }).collect(),
+            });
         }
         out
     }
@@ -100,10 +96,11 @@ impl Engine {
         commands: &[String],
     ) -> Result<Vec<Event>, EngineError> {
         let file = self.project_blueprints(repo)?;
-        let current = file.blueprints.get(blueprint).is_some_and(|w| w.phases.iter().any(|p| p.name == phase && p.commands == commands));
+        let current = phase == DELIVERY
+            && file.blueprints.get(blueprint).and_then(|w| w.delivery_commands()).is_some_and(|d| d.commands == commands);
         if commands.is_empty() || !current {
             return Err(EngineError::Invalid(format!(
-                "the commands of phase \"{phase}\" in Blueprint \"{blueprint}\" are not what you were shown: blueprint.toml changed. Fix: reload and read them again."
+                "the delivery commands of Blueprint \"{blueprint}\" are not what you were shown: blueprint.toml changed. Fix: reload and read them again."
             )));
         }
         let at = self.ports.clock.now_unix();
@@ -120,19 +117,6 @@ impl Engine {
         Ok(vec![Event::CommandsApproved { blueprint: blueprint.to_string(), phase: phase.to_string(), commands: commands.to_vec() }])
     }
 
-    /// The commands of the card's checks phase, refused unless every one is approved.
-    pub(crate) fn approved_phase_commands(&self, card: CardId, repo: &str) -> Result<Vec<String>, EngineError> {
-        let (name, blueprint) = self.card_blueprint_named(card, repo)?;
-        let here = self.state.cards.iter().find(|c| c.id == card).and_then(|c| blueprint.phase(c.phase.as_str()));
-        let Some(phase) = here.filter(|p| p.step == StepType::Checks) else { return Ok(vec![]) };
-        let unapproved = self.state.unapproved_commands(&name, phase);
-        if unapproved.is_empty() {
-            Ok(phase.commands.clone())
-        } else {
-            Err(EngineError::Invalid(not_approved(&phase.name, &unapproved)))
-        }
-    }
-
     /// Run the delivery commands of the card's Blueprint because a person is delivering it. Returns
     /// why the delivery cannot go ahead, or None when every command passed (or there are none).
     pub(crate) fn run_delivery_commands(&self, next: &mut BoardState, card: CardId) -> Option<String> {
@@ -140,20 +124,21 @@ impl Engine {
         if next.stage_of(c) != Stage::Review {
             return None;
         }
-        let phase = next.flow_of(c)?.phases.iter().rev().find(|p| p.step == StepType::Deliver && !p.commands.is_empty())?.clone();
+        let flow = next.flow_of(c)?.clone();
+        let own = flow.delivery_commands()?;
         let unapproved_gates = crate::merge::unapproved_gated_paths(next, card);
         if !unapproved_gates.is_empty() {
             return Some(crate::merge::gated_delivery_refusal(&unapproved_gates));
         }
         let flow_name = next.placements.get(&card).map(|p| p.blueprint.clone()).unwrap_or_default();
-        let unapproved = next.unapproved_commands(&flow_name, &phase);
+        let unapproved = next.unapproved_commands(&flow_name, &flow);
         if !unapproved.is_empty() {
-            return Some(not_approved(&phase.name, &unapproved));
+            return Some(not_approved(&unapproved));
         }
         let Some(worktree) = next.runs.get(&card).and_then(|r| r.worktree.clone()) else {
-            return Some(format!("phase \"{}\" has no worktree to run its commands in.", phase.name));
+            return Some("this card has no worktree to run the delivery commands in.".into());
         };
-        let secrets = match self.delivery_secrets(&phase.name, &phase.secrets) {
+        let secrets = match self.delivery_secrets(&own.secrets) {
             Ok(s) => s,
             Err(why) => return Some(why),
         };
@@ -164,7 +149,7 @@ impl Engine {
         let mut env = delivery_env(&allowed, card, &database_name(card));
         env.vars.extend(secrets.iter().cloned());
         env.time_limit = Some(limits.command_time());
-        for raw in &phase.commands {
+        for raw in &own.commands {
             let command = expand(raw, card, &database_name(card));
             let (ok, output) = match self.ports.worktrees.run_check(&worktree, &command, &env) {
                 Ok(o) => (o.success, redact(&o.output, &secrets)),

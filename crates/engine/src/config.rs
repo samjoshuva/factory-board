@@ -281,10 +281,6 @@ pub struct AgentSection {
     pub model: Option<String>,
     /// No entry: the agent's own default for the model.
     pub effort: Option<Effort>,
-    /// Gone: a phase names the Project's skills instead (`skills` in `blueprint.toml`).
-    #[serde(default, skip_serializing)]
-    #[schemars(skip)]
-    pub build_skill: Option<crate::blueprint::Retired>,
     /// Fall back to an API key instead of the local login. The key itself is never in the file.
     #[serde(default)]
     pub api_key_switch: bool,
@@ -464,7 +460,7 @@ pub struct GatesSection {
 pub struct LimitsSection {
     #[serde(default = "default_concurrency")]
     pub concurrency: u32,
-    /// How often a failing check sends the card back to Building before it stops as needs you.
+    /// How often a failing check sends the card back to its build step before it stops as needs you.
     #[serde(default = "default_retries")]
     pub retries: u32,
     /// Minutes one project command (setup, a Check, a Proof command) may run before it is stopped
@@ -643,12 +639,6 @@ fn check_values(c: &ProjectConfig, text: &str) -> Vec<ConfigProblem> {
         out.push(problem(
             locate(text, &["base_branch"]),
             "base_branch is empty. Fix: set it to the branch pull requests merge into, for example \"main\".",
-        ));
-    }
-    if c.agent.build_skill.is_some() {
-        out.push(problem(
-            locate(text, &["build_skill"]),
-            "build_skill is no longer a setting. Fix: remove the line, write or copy the skill in on the Skills page, then name it in `skills` on the phase in blueprint.toml.",
         ));
     }
     if c.limits.command_minutes == 0 {
