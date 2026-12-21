@@ -107,7 +107,7 @@ fn the_card_page_says_where_the_card_will_land_and_moving_takes_it_there() {
     edit_file(&fakes, &mut engine, &file("Making", ""));
     let update = engine.card_page(1).unwrap().blueprint_update.expect("a newer version exists");
     assert_eq!(update.blueprint, "software");
-    assert_eq!(update.lands_in, Phase::new("Making"), "its renamed phase has the same step type and place");
+    assert_eq!(update.lands_in, Phase::new("Making"), "its renamed step has the same step type and place");
 
     engine.dispatch(Command::UseCurrentBlueprint { card: 1 }).unwrap();
     assert_eq!(phase(&engine), "Making");

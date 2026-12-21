@@ -941,7 +941,7 @@ fn only_a_failed_review_can_be_overridden_once_and_with_a_note() {
     assert!(blank.contains("note"), "{blank}");
     override_review(&mut engine, 1).unwrap();
     assert!(refusal(&mut engine, 1).contains("already overridden"));
-    assert!(refusal(&mut engine, 9).contains("no Proving run 9"));
+    assert!(refusal(&mut engine, 9).contains("no Checks run 9"));
 
     shows(&fakes);
     nothing_found(&fakes);

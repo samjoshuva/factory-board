@@ -71,7 +71,7 @@ fn a_manual_move_is_recorded_on_the_timeline() {
         entry.kind,
         TimelineKind::Moved { from: Phase::new("Build"), to: Phase::new("Checks"), by: Mover::Founder }
     );
-    assert_eq!(e.state().cards[0].status, Status::Idle, "a moved card starts idle in its new phase");
+    assert_eq!(e.state().cards[0].status, Status::Idle, "a moved card starts idle in its new step");
 }
 
 #[test]

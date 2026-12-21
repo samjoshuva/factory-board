@@ -921,7 +921,7 @@ impl Engine {
                 };
                 let Some(dest) = next.dest_named(&c, &to) else {
                     return Err(EngineError::Invalid(format!(
-                        "there is no phase called {to} in this card's blueprint. Fix: choose one of its columns."
+                        "there is no step called {to} in this card's blueprint. Fix: choose one of its columns."
                     )));
                 };
                 let from = c.phase.clone();

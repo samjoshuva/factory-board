@@ -12,13 +12,13 @@ dpaperwork Factory is a Mac app for handing work to AI agents without losing tra
 
 Each piece of work is a **card**. A card moves through the steps you chose. For software, the ready-made steps are:
 
-1. **Planning.** An agent reads your project and writes a short plan. You approve it or send it back.
-2. **Building.** An agent makes the change in a separate copy of your project.
-3. **Proving.** Factory runs your tests, takes before and after screenshots or measurements, and has a second agent read the change.
+1. **Plan.** An agent reads your project and writes a short plan. You approve it or send it back.
+2. **Build.** An agent makes the change in a separate copy of your project.
+3. **Checks.** Factory runs your tests, takes before and after screenshots or measurements, and has a second agent read the change.
 4. **Review.** You look at the evidence and decide.
-5. **Merge.** The change goes in. You do this, unless you let Factory merge what is fully proved.
+5. **Done.** The change goes in once you merge it, unless you let Factory merge what is fully proved.
 
-You can rename, add or remove steps. Writing an article, for example, can be Drafting, Checking, Approval and Save.
+You write the first two, and can rename, add or remove them. Factory adds the rest. Writing an article, for example, is Draft, then your review, then saving the file.
 
 ## What it does not do
 

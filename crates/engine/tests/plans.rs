@@ -106,7 +106,7 @@ fn a_group_without_the_card_still_includes_it_and_an_empty_group_means_alone() {
 fn only_a_card_in_planning_can_be_planned() {
     let (_f, mut engine) = board(vec![card(1, Phase::new("Ready"), Status::Idle)]);
     let err = engine.dispatch(plan_cmd(1)).unwrap_err().to_string();
-    assert!(err.contains("plan phase"), "{err}");
+    assert!(err.contains("plan step"), "{err}");
 }
 
 fn planned(kinds: &[ProofKind], group: &[CardId]) -> (Fakes, Engine) {

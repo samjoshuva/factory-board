@@ -569,9 +569,9 @@ export function createMock() {
     if (r.card.status === "running") return { why: `Card #${r.card.id} is running. Fix: wait for the run to end.` };
     if (!found || !review || review.status !== "failed") return { why: `The review of run ${run} did not fail, so there is nothing to override.` };
     if (review.overridden) return { why: `The review of run ${run} is already overridden.` };
-    if (review.no_answer) return { why: `The reviewer gave no verdict on run ${run}, so nobody has read this work. Fix: run Proving again.` };
-    if (found.superseded) return { why: `The card's work has changed since run ${run}. Fix: run Proving again.` };
-    if (r.proving?.runs[r.proving.runs.length - 1] !== found) return { why: `Run ${run} is not the latest Proving run.` };
+    if (review.no_answer) return { why: `The reviewer gave no verdict on run ${run}, so nobody has read this work. Fix: run the Checks again.` };
+    if (found.superseded) return { why: `The card's work has changed since run ${run}. Fix: run the Checks again.` };
+    if (r.proving?.runs[r.proving.runs.length - 1] !== found) return { why: `Run ${run} is not the latest Checks run.` };
     return r.card.phase === nm("proving") ? null : { moveTo: nm("proving") };
   };
 
@@ -611,7 +611,7 @@ export function createMock() {
     record.stopped = null;
     if (found) {
       record.retries_used += 1;
-      log(r, { type: "proving_failed" }, `Proving run ${number} failed: the reviewer found problems. Sent back to ${nm("building")} with the findings.`);
+      log(r, { type: "proving_failed" }, `Checks run ${number} failed: the reviewer found problems. Sent back to ${nm("building")} with the findings.`);
       log(r, { type: "moved", from: nm("proving"), to: nm("building"), by: "agent" }, `Moved from ${nm("proving")} to ${nm("building")} by the agent.`);
       place(r, "building", "idle");
     } else {
@@ -620,7 +620,7 @@ export function createMock() {
         if (c) Object.assign(c, { state: "proved", evidence: link });
       }
       r.card.status = "needs_you";
-      log(r, { type: "proving_passed" }, `Proving run ${number} passed.`);
+      log(r, { type: "proving_passed" }, `Checks run ${number} passed.`);
     }
     return !found;
   };
@@ -637,7 +637,7 @@ export function createMock() {
     for (const r of all.filter((x) => ph(x.card) === "proving" && x.card.status === "running")) {
       touched.add(r.card.id);
       if (!proveNow(r)) continue;
-      did(r, "Proving passed and the project file does not let the Orchestrator open the pull request: ready to send to review. Sending it is yours.");
+      did(r, "Checks passed and the project file does not let the Orchestrator open the pull request: ready to send to review. Sending it is yours.");
       notice(r, "Ready to send to review.");
     }
 
@@ -655,7 +655,7 @@ export function createMock() {
       log(r, { type: "run_ended" }, "The build finished cleanly.");
       place(r, "proving", "idle");
       log(r, { type: "moved", from: nm("building"), to: nm("proving"), by: "agent" }, `Moved from ${nm("building")} to ${nm("proving")} by the agent.`);
-      did(r, "The Orchestrator moved this to Proving because the build finished cleanly.");
+      did(r, "The Orchestrator moved this to Checks because the build finished cleanly.");
       touched.add(r.card.id);
     }
 
@@ -663,8 +663,8 @@ export function createMock() {
     for (const r of all.filter((x) => ph(x.card) === "proving" && x.card.status === "idle" && !touched.has(x.card.id))) {
       if (activeSlots() >= CONCURRENCY) break;
       r.card.status = "running";
-      log(r, { type: "proving_started" }, "Proving started: running the Checks.");
-      did(r, "The Orchestrator ran Proving on the finished build.");
+      log(r, { type: "proving_started" }, "Checks started: running the Checks.");
+      did(r, "The Orchestrator ran the Checks on the finished build.");
       touched.add(r.card.id);
     }
 
@@ -1166,14 +1166,14 @@ export function createMock() {
     runProving: async (card) => {
       const r = get(card);
       r.card.status = "running";
-      log(r, { type: "proving_started" }, "Proving started: running the Checks.");
+      log(r, { type: "proving_started" }, "Checks started: running the Checks.");
       setTimeout(() => proveNow(r), 1500);
       return delay(undefined);
     },
     sendToReview: async (card, approveUnproved) => {
       const r = get(card);
       const reviewed = r.proving?.runs[r.proving.runs.length - 1]?.review;
-      if (reviewed?.status === "failed" && !reviewed.overridden) throw new Error("The review failed. Fix: override it, or run Proving again.");
+      if (reviewed?.status === "failed" && !reviewed.overridden) throw new Error("The review failed. Fix: override it, or run the Checks again.");
       const unproved = unprovedOf(r);
       if (unproved.length > 0 && !approveUnproved) {
         throw new Error(`Criteria ${unproved.map((c) => c.number).join(", ")} are not proved. Approve sending them anyway.`);
@@ -1267,7 +1267,7 @@ export function createMock() {
     saveToFolder: async (card, _repo, folder, overwrite) => {
       const r = get(card);
       if (!r.savesToFolder || r.card.phase !== nm("review")) {
-        throw new Error(`Card #${card} is not waiting to be saved to a folder. Fix: move it to the approval phase of a Blueprint that saves to a folder.`);
+        throw new Error(`Card #${card} is not waiting to be saved to a folder. Fix: move it to the approval step of a Blueprint that saves to a folder.`);
       }
       const where = (folder ?? r.saveFolder ?? "").trim();
       if (!where) throw new Error("No folder is chosen to save to. Fix: choose the folder you want the work saved in.");
@@ -1423,7 +1423,7 @@ export function createMock() {
       if (!note.trim()) throw new Error("An override needs a note saying why.");
       const bar = reviewOverrideBar(r, run);
       if (bar) throw new Error("why" in bar ? bar.why : `Card #${card} is not in ${bar.moveTo}. Fix: move it there, then override.`);
-      if (!r.proving || !found || !review) throw new Error(`Card #${card} has no Proving run ${run}.`);
+      if (!r.proving || !found || !review) throw new Error(`Card #${card} has no Checks run ${run}.`);
       review.overridden = { note: note.trim(), at: nowSec() };
       log(r, { type: "proof_recorded" }, `You overrode the failed review of run ${run}: ${note.trim()}`);
       const otherFailure =
@@ -1447,7 +1447,7 @@ export function createMock() {
           r.proving.retries_used = 0;
           if (r.card.status === "needs_you") r.card.status = "idle";
         }
-        log(r, { type: "proving_passed" }, `Proving run ${run} passed with your override`);
+        log(r, { type: "proving_passed" }, `Checks run ${run} passed with your override`);
       }
       return delay(undefined);
     },
@@ -1486,7 +1486,7 @@ export function createMock() {
     approveCommands: async (_repo, blueprint, phase, commands) => {
       const shown = commandsOf(blueprintFile ?? defaultBlueprintFull()).find((p) => p.blueprint === blueprint && p.phase === phase);
       if (!shown || shown.commands.map((c) => c.command).join("\n") !== commands.join("\n")) {
-        throw new Error(`the commands of phase "${phase}" are not what you were shown: blueprint.toml changed. Fix: reload and read them again.`);
+        throw new Error(`the commands of step "${phase}" are not what you were shown: blueprint.toml changed. Fix: reload and read them again.`);
       }
       for (const c of commands) approvedCommands.add(`${blueprint}\n${phase}\n${c}`);
       return delay([{ type: "commands_approved", blueprint, phase, commands }], 60);
@@ -1673,7 +1673,7 @@ export function createMock() {
       if (!skillFiles.has(name)) throw new Error(`this Project has no skill "${name}". Fix: reload the Skills page.`);
       const users = skillUsers(name);
       if (users.length && !evenIfUsed)
-        throw new Error(`the skill "${name}" is used by ${users.join(", ")}. Fix: change those phases first, or delete it anyway; nothing was changed.`);
+        throw new Error(`the skill "${name}" is used by ${users.join(", ")}. Fix: change those steps first, or delete it anyway; nothing was changed.`);
       skillFiles.delete(name);
       return delay([{ type: "skill_deleted", repo: _repo, name }], 60);
     },
@@ -1837,13 +1837,13 @@ export function createMock() {
       if (conflictCards.has(card)) throw new Error(CONFLICT_REASON.charAt(0).toUpperCase() + CONFLICT_REASON.slice(1));
       if (docsCards.has(card)) {
         const from = r.card.phase;
-        if (!DOCS_COLUMNS.some((d) => d.name === to)) throw new Error(`There is no phase called ${to}. Fix: choose one from the board.`);
+        if (!DOCS_COLUMNS.some((d) => d.name === to)) throw new Error(`There is no step called ${to}. Fix: choose one from the board.`);
         r.card.phase = to;
         log(r, { type: "moved", from, to, by: "founder" }, `Moved from ${from} to ${to} by you.`);
         return delay(undefined, 60);
       }
       const target = columnDefs().find((d) => d.name === to);
-      if (!target) throw new Error(`There is no phase called ${to}. Fix: choose one from the board.`);
+      if (!target) throw new Error(`There is no step called ${to}. Fix: choose one from the board.`);
       const from = r.card.phase;
       const here = ph(r.card);
       const refuse = (text: string) => {
@@ -2326,7 +2326,7 @@ export function createMock() {
   // does too and keeps the install waiting for work to finish, `?demo=updatefailed` makes every check
   // fail; otherwise the app is up to date (a check finds nothing).
   const updateFlag = new URLSearchParams(location.search).get("demo");
-  const newer = { version: "0.1.0-beta.3", notes: "- Updates itself and says when a new version is out\n- Fixes a card stuck in Proving after a retry", declined: false };
+  const newer = { version: "0.1.0-beta.3", notes: "- Updates itself and says when a new version is out\n- Fixes a card stuck in Checks after a retry", declined: false };
   let updateView: UpdateView = {
     current: "0.1.0-beta.2",
     last_checked: nowSec() - 3600,

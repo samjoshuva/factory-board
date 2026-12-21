@@ -427,7 +427,7 @@ function Fields({ outline, apply, openText }: { outline: ConfigOutline & { value
         <ListSetting id="worktree.teardown" label="Teardown" help="Commands run when the copy is removed." value={v.worktree.teardown} placeholder="For example: dropdb --if-exists {db}" onCommit={list("worktree", "teardown")} />
       </Section>
 
-      <Section {...section("review", "What a checks phase with review turned on gets besides the diff.")}>
+      <Section {...section("review", "What the reviewer gets besides the diff.")}>
         <TextSetting id="review.e2e" label="End-to-end suite" help="The command that runs your end-to-end suite. The board runs it before the reviewer starts; leave empty to skip it." value={v.review.e2e ?? ""} placeholder="pnpm e2e" onCommit={optional("review", "e2e")} />
       </Section>
 
@@ -441,7 +441,7 @@ function Fields({ outline, apply, openText }: { outline: ConfigOutline & { value
       <Section {...section("autopilot", "How far this project goes without you, when the Orchestrator is switched on. Merging stays yours unless you turn on the last setting.")}>
         <SwitchSetting id="autopilot.build_ready_issues" label="Build ready issues as written" help="An issue or Task with the ready label and acceptance criteria is built without you promoting it or approving a plan." checked={v.autopilot.build_ready_issues} onChange={(on) => apply("autopilot", "build_ready_issues", on)} />
         <TextSetting id="autopilot.ready_label" label="Ready label" help="The label that marks an issue or Task ready to build as written. Empty means ready-for-agent." value={v.autopilot.ready_label ?? ""} placeholder="ready-for-agent" onCommit={optional("autopilot", "ready_label")} />
-        <SwitchSetting id="autopilot.open_pull_request" label="Open pull requests" help="When Proving passes, the Orchestrator may send the card to review and open a draft pull request." checked={v.autopilot.open_pull_request} onChange={(on) => apply("autopilot", "open_pull_request", on)} />
+        <SwitchSetting id="autopilot.open_pull_request" label="Open pull requests" help="When the Checks pass, the Orchestrator may send the card to review and open a draft pull request." checked={v.autopilot.open_pull_request} onChange={(on) => apply("autopilot", "open_pull_request", on)} />
         <SwitchSetting id="autopilot.merge_when_proved" label="Merge when proved" help="Factory merges by itself when every check, proof and acceptance criterion passed and a reviewer cleared it. Gated paths, the board's rules, CI files, failed checks, comments and requested changes still wait for you. No agent can merge." checked={v.autopilot.merge_when_proved} onChange={(on) => apply("autopilot", "merge_when_proved", on)} />
       </Section>
 

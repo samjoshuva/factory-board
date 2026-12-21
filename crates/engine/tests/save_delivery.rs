@@ -99,7 +99,7 @@ fn an_existing_file_is_not_overwritten_without_a_clear_yes() {
 fn saving_waits_for_approval_and_a_plain_move_cannot_deliver() {
     let (_f, mut engine) = board();
     engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Writing"), by: Mover::Founder }).unwrap();
-    assert!(engine.dispatch(save(Some("/out/posts"), false)).is_err(), "not at the approval phase");
+    assert!(engine.dispatch(save(Some("/out/posts"), false)).is_err(), "not at the approval step");
     engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Review"), by: Mover::Founder }).unwrap();
     let events = engine.dispatch(Command::MoveCard { card: 7, to: Phase::done(), by: Mover::Agent }).unwrap();
     assert!(matches!(events[0], Event::MoveRefused { .. }));

@@ -262,7 +262,7 @@ impl Engine {
             .ok_or_else(|| invalid(format!("there is no card #{card}")))?;
         if !self.state.is_planning(found) {
             return Err(invalid(format!(
-                "card #{card} must be in its plan phase to be planned. Fix: move it there first."
+                "card #{card} must be in its plan step to be planned. Fix: move it there first."
             )));
         }
         if found.status == Status::Running {
@@ -703,7 +703,7 @@ its acceptance criteria. Otherwise leave split empty.\n\nEnd with one fenced blo
             .find(|c| c.id == card)
             .ok_or_else(|| EngineError::Invalid(format!("card #{card} is not on the board")))?;
         if !next.is_planning(found) {
-            return Err(EngineError::Invalid(format!("card #{card} is not in its plan phase")));
+            return Err(EngineError::Invalid(format!("card #{card} is not in its plan step")));
         }
         Ok(found.phase.clone())
     }

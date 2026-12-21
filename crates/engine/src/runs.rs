@@ -515,7 +515,7 @@ impl Engine {
         } else {
             if !self.state.is_building(found) {
                 return Err(invalid(format!(
-                    "card #{card} must be in an agent phase to run. Fix: move it to one first."
+                    "card #{card} must be in an agent step to run. Fix: move it to one first."
                 )));
             }
             match existing {

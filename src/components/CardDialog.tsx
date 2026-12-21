@@ -178,10 +178,10 @@ function RecoveryBanner({ page }: { page: Page }) {
     body = "The app closed while the agent was building. Nothing was lost: the work is saved. Resume continues where it stopped; Restart starts the build again from the plan.";
     buttons = <BuildRecovery page={page} />;
   } else if (stage === "proving") {
-    body = "The app closed while the Checks ran. Nothing was lost. Proving has no session to resume, so run it again; the earlier results stay on the card.";
+    body = "The app closed while the Checks ran. Nothing was lost. The Checks have no session to resume, so run them again; the earlier results stay on the card.";
     buttons = (
       <Button size="sm" disabled={busy} onClick={() => void run(() => actions.runProving(card.id))}>
-        <RotateCcw /> Run Proving again
+        <RotateCcw /> Run the Checks again
       </Button>
     );
   } else if (stage === "planning") {
@@ -192,7 +192,7 @@ function RecoveryBanner({ page }: { page: Page }) {
       </Button>
     );
   } else {
-    body = "The app closed while this ran. Nothing was lost. The board has no command to restart a run in this phase; move the card back to an earlier phase with the Phase field, then start it from there.";
+    body = "The app closed while this ran. Nothing was lost. The board has no command to restart a run in this step; move the card back to an earlier step with the Step field, then start it from there.";
   }
   return (
     <section aria-label="Recovered after the app closed" className="flex flex-col gap-3 rounded-lg border bg-muted px-4 py-3">
@@ -269,7 +269,7 @@ function RunBanner({ page }: { page: Page }) {
               setBusy(false);
             }}
           >
-            <RotateCcw aria-hidden /> Run Proving again
+            <RotateCcw aria-hidden /> Run the Checks again
           </Button>
         )}
       </div>
@@ -501,7 +501,7 @@ function PhaseField({ page }: { page: Page }) {
   return (
     <span title={stuck}>
       <Select value={card.phase} onValueChange={pick} disabled={page.moves.length === 0}>
-        <SelectTrigger aria-label={stuck ? `Phase. ${stuck}` : "Phase"} className="h-8 w-36">
+        <SelectTrigger aria-label={stuck ? `Step. ${stuck}` : "Step"} className="h-8 w-36">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -521,7 +521,7 @@ function PhaseField({ page }: { page: Page }) {
             </AlertDialogTitle>
             <AlertDialogDescription>
               {asking && asking.skips.length > 0
-                ? `The card skips ${asking.skips.join(", ")}. Nothing in ${asking.skips.length === 1 ? "that phase" : "those phases"} runs for it.`
+                ? `The card skips ${asking.skips.join(", ")}. Nothing in ${asking.skips.length === 1 ? "that step" : "those steps"} runs for it.`
                 : "The card is finished and leaves the Blueprint."}
             </AlertDialogDescription>
           </AlertDialogHeader>

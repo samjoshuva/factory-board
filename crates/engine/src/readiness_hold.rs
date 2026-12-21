@@ -205,7 +205,7 @@ impl Engine {
         i.output = Some(output.chars().take(4_000).collect());
         i.ran.get_or_insert_with(|| "found while proving a Card".into());
         i.fix = Some(match class {
-            FailureClass::Environment => "Proving could not run it here. Fix the machine or the project file, then try the Project again.".into(),
+            FailureClass::Environment => "The Checks could not run it here. Fix the machine or the project file, then try the Project again.".into(),
             _ => "It fails on the base branch too, so every Card will fail it. Repair it there, then try the Project again.".into(),
         });
     }

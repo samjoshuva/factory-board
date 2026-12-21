@@ -318,13 +318,13 @@ impl Engine {
                 why.push("it was not usable when this card started.".into());
             }
             return Err(EngineError::Invalid(format!(
-                "the phase \"{phase}\" cannot run: the skill(s) {list} were missing or invalid when this card started, so it does not take later edits. Fix: move the card to the newer version of its blueprint, which holds the current text. {}",
+                "the step \"{phase}\" cannot run: the skill(s) {list} were missing or invalid when this card started, so it does not take later edits. Fix: move the card to the newer version of its blueprint, which holds the current text. {}",
                 why.join(" ")
             )));
         }
         let blockers = self.skill_blockers(repo, &missing);
         if !blockers.is_empty() {
-            return Err(EngineError::Invalid(format!("the phase \"{phase}\" cannot run: {}", blockers.join(" "))));
+            return Err(EngineError::Invalid(format!("the step \"{phase}\" cannot run: {}", blockers.join(" "))));
         }
         let mut out = String::from("How to do this work. Follow these skills as written:\n");
         for name in names {
@@ -396,7 +396,7 @@ impl Engine {
         let users: Vec<String> = self.skill_usage(repo).into_iter().filter(|(s, _)| s == name).map(|(_, p)| p).collect();
         if !users.is_empty() && !even_if_used {
             return Err(EngineError::Invalid(format!(
-                "the skill \"{name}\" is used by {}. Fix: change those phases first, or delete it anyway; nothing was changed.",
+                "the skill \"{name}\" is used by {}. Fix: change those steps first, or delete it anyway; nothing was changed.",
                 users.join(", ")
             )));
         }

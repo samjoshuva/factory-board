@@ -66,7 +66,7 @@ fn seeded(fakes: &Fakes) {
         2,
         vec![
             entry(3 * DAY, TimelineKind::GateBlocked, "Blocked at Migration or auth change: psql prod"),
-            entry(4 * DAY, TimelineKind::ProvingFailed, "Proving run 1 failed: Check \"engine\" failed"),
+            entry(4 * DAY, TimelineKind::ProvingFailed, "Checks run 1 failed: Check \"engine\" failed"),
         ],
     );
     state.proving.insert(

@@ -75,7 +75,7 @@ export function OrchestratorPanel() {
             </label>
           </TooltipTrigger>
           <TooltipContent className="max-w-64 whitespace-normal">
-            An agent that directs the board: it drafts plans, starts a Worker on each ready card, runs Proving and sends failures back. It never approves, merges or completes your tasks, and opens the draft pull request only where the project file lets it. Each look is a paid model run.
+            An agent that directs the board: it drafts plans, starts a Worker on each ready card, runs the Checks and sends failures back. It never approves, merges or completes your tasks, and opens the draft pull request only where the project file lets it. Each look is a paid model run.
           </TooltipContent>
         </Tooltip>
         {status && (

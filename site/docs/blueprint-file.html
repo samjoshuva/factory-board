@@ -47,69 +47,37 @@
 <h1>The blueprint file</h1>
 <p class="intro">What goes in blueprint.toml, for when you would rather edit the text.</p>
 <div class="body">
-<p><code>blueprint.toml</code> sits in your project folder. It lists your steps in order. If it is missing, Factory uses built-in steps for software.</p>
+<p><code>blueprint.toml</code> sits in your project folder. It lists the steps your work goes through, in order. If it is missing, Factory uses built-in steps for software.</p>
 <h2 id="a-small-example">A small example</h2>
-<pre><code class="language-toml">version = 1
-default = &quot;article&quot;
+<pre><code class="language-toml">version = 2
 
 [blueprints.article]
-agent = &quot;claude&quot;
 labels = [&quot;article&quot;]
+deliver = &quot;folder&quot;
 
-[[blueprints.article.phases]]
-name = &quot;Drafting&quot;
-step = &quot;agent&quot;
-goal = &quot;Turn the brief on the card into a finished article in article.md.&quot;
-done_when = &quot;Every section answers the brief and every claim names a source.&quot;
-
-[[blueprints.article.phases]]
-name = &quot;Checking&quot;
-step = &quot;checks&quot;
-project_checks = false
-checklist = &quot;&quot;&quot;
-- The title says what the article is about
-- Every figure names a source
-&quot;&quot;&quot;
-on_fail = { back_to = &quot;Drafting&quot;, retries = 2 }
-
-[[blueprints.article.phases]]
-name = &quot;Approval&quot;
-step = &quot;approval&quot;
-
-[[blueprints.article.phases]]
-name = &quot;Save&quot;
-step = &quot;deliver&quot;
-save_to_folder = true
-</code></pre>
-<h2 id="kinds-of-step">Kinds of step</h2>
-<table><thead><tr><th><code>step</code></th><th>What happens</th></tr></thead><tbody><tr><td><code>agent</code></td><td>An agent works. Add <code>wait = true</code> to stop for your approval afterwards</td></tr><tr><td><code>checks</code></td><td>Factory checks the work</td></tr><tr><td><code>approval</code></td><td>You decide. <code>prompt</code> can hold the question you want to be asked</td></tr><tr><td><code>task</code></td><td>A person does something. <code>prompt</code> says what</td></tr><tr><td><code>wait</code></td><td>The card waits for something outside. Name a <code>file</code> to carry on when it appears</td></tr><tr><td><code>deliver</code></td><td>The work is delivered. It must be last, and follow an approval</td></tr></tbody></table>
-<p>Name your steps whatever you like, except <code>Inbox</code> and <code>Done</code>, which are always there.</p>
-<h2 id="settings-for-agent-steps">Settings for agent steps</h2>
-<table><thead><tr><th>Setting</th><th>What it does</th></tr></thead><tbody><tr><td><code>goal</code></td><td>What the step is for</td></tr><tr><td><code>done_when</code></td><td>How to tell it is finished</td></tr><tr><td><code>skills</code></td><td>Names of <a href="/docs/skills">skills</a> the agent must follow</td></tr><tr><td><code>question</code></td><td>Something to ask you, with an optional <code>when</code></td></tr><tr><td><code>paths</code></td><td>Where the card can go next, with a <code>when</code> for each</td></tr></tbody></table>
-<h2 id="settings-for-check-steps">Settings for check steps</h2>
-<table><thead><tr><th>Setting</th><th>What it does</th></tr></thead><tbody><tr><td><code>project_checks</code></td><td>Run the checks and proof in <code>project.toml</code></td></tr><tr><td><code>checklist</code></td><td>A written list that a second agent scores the work against</td></tr><tr><td><code>judge_criteria</code></td><td>Have an agent check the evidence for each criterion</td></tr><tr><td><code>review</code></td><td>Have an agent read the change</td></tr><tr><td><code>commands</code></td><td>Extra commands. You must allow each one first</td></tr><tr><td><code>on_fail</code></td><td>Which step to go back to, and how many times</td></tr></tbody></table>
-<h2 id="ways-to-deliver">Ways to deliver</h2>
-<p>Choose one for the last step.</p>
-<table><thead><tr><th>Setting</th><th>What it does</th></tr></thead><tbody><tr><td><code>pull_request = true</code></td><td>Merges a pull request, or the branch if there is no GitHub</td></tr><tr><td><code>save_to_folder = true</code></td><td>Saves the files where you choose</td></tr><tr><td><code>commands</code></td><td>Runs your own commands when you deliver</td></tr></tbody></table>
-<p>A delivery command may need a password or key. List its name in <code>secrets</code>, and Factory asks for the value and keeps it in your Mac&#x27;s keychain. Never write the value in the file.</p>
-<h2 id="where-cards-start">Where cards start</h2>
-<p><code>inbox</code> sends cards to different first steps. Factory reads each <code>when</code>, and the last line is used if nothing else fits.</p>
-<pre><code class="language-toml">[blueprints.software]
-inbox = [
-  { to = &quot;Building&quot;, when = &quot;the change is small and fully spelled out&quot; },
-  { to = &quot;Planning&quot; },
+[[blueprints.article.steps]]
+name = &quot;Draft&quot;
+do = &quot;Turn the brief on the card into a finished article in article.md.&quot;
+check = [
+  &quot;Every section answers the brief&quot;,
+  &quot;Every claim names a source&quot;,
 ]
 </code></pre>
-<h2 id="a-variation-on-another">A variation on another</h2>
-<p>Use <code>base</code> to copy another way of working and change a few settings:</p>
-<pre><code class="language-toml">[blueprints.bugs]
-agent = &quot;claude&quot;
-base = &quot;software&quot;
-labels = [&quot;bug&quot;]
-
-[blueprints.bugs.override.Building]
-goal = &quot;Write a test that shows the bug, then fix it.&quot;
-</code></pre>
+<p>A card with this file is drafted, checked against the two lines, shown to you, and saved to a folder once you approve it. You did not write the review or the save: the board adds them.</p>
+<h2 id="settings-for-a-step">Settings for a step</h2>
+<p>Only <code>name</code> is required.</p>
+<table><thead><tr><th>Setting</th><th>What it does</th></tr></thead><tbody><tr><td><code>do</code></td><td>What to do, in plain words</td></tr><tr><td><code>skills</code></td><td>Names of <a href="/docs/skills">skills</a> the agent must follow</td></tr><tr><td><code>check</code></td><td>What must be true of the result. A second agent judges each line, and work that falls short is done again</td></tr><tr><td><code>approve = true</code></td><td>You approve the result before the card goes on. On the first step, when a later one builds, that result is a plan</td></tr><tr><td><code>when</code></td><td>Go through this step only when this holds</td></tr><tr><td><code>end_when</code></td><td>End the card here, delivering nothing, when this holds</td></tr><tr><td><code>who = &quot;you&quot;</code></td><td>You do this step yourself. It takes only <code>name</code>, <code>do</code> and <code>when</code></td></tr><tr><td><code>tools</code></td><td>Connected tools the agent may use</td></tr><tr><td><code>provider</code>, <code>model</code></td><td>The agent that does the step, and its model</td></tr></tbody></table>
+<p>The Orchestrator judges <code>when</code> and <code>end_when</code>. With it off, a step is never skipped and a card does not end early.</p>
+<p>Name your steps whatever you like, except <code>Inbox</code>, <code>Checks</code>, <code>Review</code> and <code>Done</code>, which the board keeps.</p>
+<h2 id="settings-for-a-way-of-working">Settings for a way of working</h2>
+<table><thead><tr><th>Setting</th><th>What it does</th></tr></thead><tbody><tr><td><code>labels</code></td><td>Cards with one of these labels follow this way of working</td></tr><tr><td><code>deliver</code></td><td>How approved work leaves the board</td></tr><tr><td><code>checker</code></td><td>The agent and model that check the work, such as <code>{ model = &quot;sonnet&quot; }</code></td></tr></tbody></table>
+<p>With more than one, write <code>default = &quot;name&quot;</code> at the top for cards no label picks.</p>
+<h2 id="ways-to-deliver">Ways to deliver</h2>
+<table><thead><tr><th><code>deliver</code></th><th>What happens once you approve</th></tr></thead><tbody><tr><td><code>&quot;pull request&quot;</code></td><td>Merges a pull request, or the branch if there is no GitHub</td></tr><tr><td><code>&quot;folder&quot;</code></td><td>Saves the files where you choose</td></tr><tr><td><code>{ commands = [...], secrets = [...] }</code></td><td>Runs your own commands. You must allow each one first</td></tr><tr><td>left out</td><td>Nothing is delivered. The card is done</td></tr></tbody></table>
+<p>A delivery command may need a password or key. List its name in <code>secrets</code>, and Factory asks for the value and keeps it in your Mac&#x27;s keychain. Never write the value in the file.</p>
+<p>The checks and proof that run on your code are in <code>project.toml</code>, with how many times a failed card is tried again. See <a href="/docs/project-settings">Project settings</a>.</p>
+<h2 id="files-from-an-older-version">Files from an older version</h2>
+<p>Factory no longer reads files in the older format, which start with <code>version = 1</code>. Start again from a Template, or describe how you work.</p>
 <p>If the file has a mistake, Factory names the line or step and how to fix it. It will not save a file it cannot run.</p>
 <h2 id="check-the-file-in-your-editor">Check the file in your editor</h2>
 <p>Factory publishes a schema for the file, so an editor can suggest settings and flag a mistake as you type. In an editor that reads TOML schemas (VS Code with Even Better TOML, or any editor using Taplo), put this line at the very top of <code>blueprint.toml</code>:</p>
@@ -123,7 +91,7 @@ goal = &quot;Write a test that shows the bug, then fix it.&quot;
 <a class="next" href="/docs/project-settings"><span>Next</span>Project settings</a>
 </nav>
 </main>
-<nav class="toc" aria-label="On this page"><p class="cat">On this page</p><a href="#a-small-example">A small example</a><a href="#kinds-of-step">Kinds of step</a><a href="#settings-for-agent-steps">Settings for agent steps</a><a href="#settings-for-check-steps">Settings for check steps</a><a href="#ways-to-deliver">Ways to deliver</a><a href="#where-cards-start">Where cards start</a><a href="#a-variation-on-another">A variation on another</a><a href="#check-the-file-in-your-editor">Check the file in your editor</a></nav>
+<nav class="toc" aria-label="On this page"><p class="cat">On this page</p><a href="#a-small-example">A small example</a><a href="#settings-for-a-step">Settings for a step</a><a href="#settings-for-a-way-of-working">Settings for a way of working</a><a href="#ways-to-deliver">Ways to deliver</a><a href="#files-from-an-older-version">Files from an older version</a><a href="#check-the-file-in-your-editor">Check the file in your editor</a></nav>
 </div>
 <footer>
 <div class="wrap">

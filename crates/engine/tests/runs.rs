@@ -292,7 +292,7 @@ fn a_card_that_is_not_ready_cannot_run_and_nothing_changes() {
 
     let err = engine.dispatch(start(7)).unwrap_err();
 
-    assert!(err.to_string().contains("agent phase"), "{err}");
+    assert!(err.to_string().contains("agent step"), "{err}");
     assert!(fakes.worktrees.worktrees().is_empty());
     assert!(engine.state().runs.is_empty());
 }

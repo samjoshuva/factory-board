@@ -46,7 +46,7 @@ pub(crate) fn needs_you_reason(state: &BoardState, card: &Card) -> String {
     }
     if state.stage_of(card) == Stage::Review {
         if let Some(pr) = crate::pr::pull_request_of(state, id).filter(|p| p.followed == crate::ports::PullState::Closed) {
-            return format!("Its pull request #{} was closed on GitHub without merging. Reopen it there, or move the card back to a build phase.", pr.number);
+            return format!("Its pull request #{} was closed on GitHub without merging. Reopen it there, or move the card back to a build step.", pr.number);
         }
     }
     let run_reason = state.runs.get(&id).and_then(|r| r.reason.clone());
@@ -65,14 +65,14 @@ pub(crate) fn needs_you_reason(state: &BoardState, card: &Card) -> String {
             });
             let open = crate::proving::unproved_criteria(state, id);
             if passed && open.is_empty() {
-                "Proving passed with every criterion proved: ready to send to review.".into()
+                "Checks passed with every criterion proved: ready to send to review.".into()
             } else if passed {
                 format!(
-                    "Proving passed but criteria {} are not proved: prove them or send to review with your approval.",
+                    "Checks passed but criteria {} are not proved: prove them or send to review with your approval.",
                     open.iter().map(u32::to_string).collect::<Vec<_>>().join(", ")
                 )
             } else {
-                "Proving needs you.".into()
+                "The Checks need you.".into()
             }
         }
         (_, _) if card.kind == CardKind::Retro => "A Retro report is waiting for your decisions.".into(),

@@ -74,7 +74,7 @@ export function GettingStarted({ folder, hasWork }: { folder: string; hasWork: b
   const on = orchestrator.status?.enabled ?? false;
 
   const steps: Step[] = [
-    { done: hasWork, title: "Add your first piece of work", detail: "A sentence or two is enough. It goes through the phases you accepted.", action: "Add work", go: focusCapture },
+    { done: hasWork, title: "Add your first piece of work", detail: "A sentence or two is enough. It goes through the steps you accepted.", action: "Add work", go: focusCapture },
     {
       done: checks > 0,
       title: "Say what done means",

@@ -57,7 +57,7 @@
 <p>If GitHub finds conflicts with your main branch, the card goes back to the agent by itself while the Orchestrator is on. With the Orchestrator off, press <strong>Fix merge conflicts</strong>, on the card or on its row in Morning review. The agent merges your main branch into its work, the card is proved again and comes back to Review. Then update the pull request and merge.</p>
 <p>If you merge or close the pull request on GitHub, the card follows.</p>
 <h2 id="weakened-tests">Weakened tests</h2>
-<p>Proving reads the change and flags, on the card:</p>
+<p>The Checks read the change and flag, on the card:</p>
 <ul>
 <li>deleted test files, or more tests removed than added;</li>
 <li>tests switched off (<code>skip</code>, <code>ignore</code>) or narrowed to one (<code>only</code>);</li>
@@ -87,7 +87,7 @@
 <h2 id="changes-that-need-a-second-look">Changes that need a second look</h2>
 <p>Some files can do more harm than others, such as database migrations, sign-in code, and Factory&#x27;s own rules. If a change touches them, press <strong>Approve gated paths</strong> before you merge. You choose which files count in <a href="/docs/project-settings#files-that-need-approval">Project settings</a>.</p>
 <h2 id="steps-only-you-can-do">Steps only you can do</h2>
-<p>A way of working can include something a person has to do, such as calling a client. It appears as <strong>Your task</strong>. Press <strong>Mark done</strong> when you have done it.</p>
+<p>A way of working can include something a person has to do, such as calling a client: set that step to <strong>You</strong>. It appears as <strong>Your task</strong>. Press <strong>Mark done</strong> when you have done it.</p>
 </div>
 <nav class="turn" aria-label="Next and previous page">
 <a class="back" href="/docs/prove"><span>Back</span>Prove</a>

@@ -131,7 +131,7 @@ fn a_finished_worker_wakes_it_and_it_runs_proving_which_then_wakes_it_again() {
     wake(&mut engine);
 
     assert_eq!(orchestrator_turns(&fakes), 3);
-    let proving = engine.state().proving.get(&1).expect("Proving ran");
+    let proving = engine.state().proving.get(&1).expect("the Checks ran");
     assert_eq!(proving.runs.len(), 1);
     assert!(proving.runs[0].passed);
     // The project file does not let it open the pull request, so a pass waits for the founder.

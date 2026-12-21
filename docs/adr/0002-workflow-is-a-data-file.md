@@ -1,6 +1,6 @@
 # The workflow is a shareable data file with a fixed safety floor
 
-Status: accepted, partly built (ADR 0006). The four step types and fixed phases are superseded by ADR 0008.
+Status: accepted, partly built (ADR 0006). The four step types and fixed phases are superseded by ADR 0008, and the step types and bases by ADR 0021.
 
 Phases and rules are fixed in the engine's code, and the board is meant to be a general agent factory, for software and for other work such as accounting and SEO. We decided a Workflow is a TOML file whose phases are built from four step types the engine knows: agent run, checks and proof, approval and deliver. Merging a pull request is one kind of delivery, not a step type of its own.
 

@@ -171,12 +171,12 @@ impl Engine {
             return Err(invalid("an override needs a note saying why. Fix: write one line.".into()));
         }
         let at = self.ports.clock.now_unix();
-        let record = next.proving.get_mut(&card).ok_or_else(|| invalid(format!("card #{card} has no Proving run")))?;
+        let record = next.proving.get_mut(&card).ok_or_else(|| invalid(format!("card #{card} has no Checks run")))?;
         let found = record
             .runs
             .iter_mut()
             .find(|r| r.number == run)
-            .ok_or_else(|| invalid(format!("card #{card} has no Proving run {run}")))?;
+            .ok_or_else(|| invalid(format!("card #{card} has no Checks run {run}")))?;
         let entry = found
             .checklist
             .iter_mut()

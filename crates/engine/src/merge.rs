@@ -416,7 +416,7 @@ impl Engine {
                 }
                 PullState::Closed => {
                     let text = format!(
-                        "Closed on GitHub without merging: {}. Reopen it there, or move the card back to a build phase to change the work.",
+                        "Closed on GitHub without merging: {}. Reopen it there, or move the card back to a build step to change the work.",
                         pr.url
                     );
                     events.extend(self.move_for_pull(next, pr.number, Phase::done(), TimelineKind::PullRequestWarning, &text));

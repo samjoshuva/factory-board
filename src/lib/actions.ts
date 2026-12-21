@@ -121,7 +121,7 @@ export function useActions() {
         return attempt(card, () => engine.restoreVersion(card, repo, version), { title: `Restored ${version} on ${cardRef(card)}`, description: "The folder as it was is kept as a version too." }, `Could not restore ${version}`, "The folder was not changed; try again.");
       },
       sendToReview: (card: number, approveUnproved: boolean) =>
-        attempt(card, () => engine.sendToReview(card, approveUnproved), { title: `${cardRef(card)} sent to Review` }, `Could not send ${cardRef(card)} to Review`, "The card stays in Proving."),
+        attempt(card, () => engine.sendToReview(card, approveUnproved), { title: `${cardRef(card)} sent to Review` }, `Could not send ${cardRef(card)} to Review`, "The card stays in Checks."),
       approveMergeGate: (card: number) =>
         attempt(card, () => engine.approveMergeGate(card), { title: "Gated paths approved", description: "You can merge now." }, "Could not approve the gated paths", "Nothing changed; try again."),
       mergeLocally: async (card: number) => {
@@ -316,7 +316,7 @@ export function useActions() {
       runProving: async (card: number) => {
         const repo = needRepo();
         if (!repo) return false;
-        return attempt(card, () => engine.runProving(card, repo), { title: `Proving started for ${cardRef(card)}` }, `Could not start Proving for ${cardRef(card)}`, "Try again.");
+        return attempt(card, () => engine.runProving(card, repo), { title: `Checks started for ${cardRef(card)}` }, `Could not start the Checks for ${cardRef(card)}`, "Try again.");
       },
       setBody: (card: number, body: string) =>
         attempt(card, () => engine.setBody(card, body), { title: `Text saved for ${cardRef(card)}` }, `Could not save the text of ${cardRef(card)}`, "What you typed is still there."),

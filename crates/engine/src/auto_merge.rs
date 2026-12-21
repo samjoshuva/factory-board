@@ -226,13 +226,13 @@ impl Engine {
             return Some(why);
         }
         let Some(run) = state.proving.get(&found.lead).and_then(|p| p.runs.last()).filter(|r| r.passed && !r.superseded) else {
-            return Some("Its last Proving run did not pass.".into());
+            return Some("Its last Checks run did not pass.".into());
         };
         if !run.weakened.is_empty() {
             return Some(run.weakened.join(" "));
         }
         if run.review.as_ref().is_none_or(|r| r.status != ReviewStatus::Passed) {
-            return Some("No reviewer cleared it in its last Proving run.".into());
+            return Some("No reviewer cleared it in its last Checks run.".into());
         }
         let criteria = |t: &CardId| state.github.issues.get(t).map_or(0, |m| crate::engine::parse_criteria(&m.body).len());
         if found.tickets.iter().map(criteria).sum::<usize>() == 0 {
@@ -339,7 +339,7 @@ impl Engine {
         };
         let base = self.project_config(repo)?.repo.base_branch;
         let proved = self.state.proving.get(&found.lead).and_then(|p| p.runs.last()).and_then(|r| r.commit.clone()).ok_or_else(|| {
-            EngineError::Invalid("The commit that was proved was not recorded. Run Proving again.".into())
+            EngineError::Invalid("The commit that was proved was not recorded. Run the Checks again.".into())
         })?;
         Ok(PreparedAutoMerge { key: found.key, lead: found.lead, repo: repo.to_string(), worktree, base, proved, worktrees: self.ports.worktrees.clone(), pull })
     }

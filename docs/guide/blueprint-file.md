@@ -4,115 +4,74 @@ description: What goes in blueprint.toml, for when you would rather edit the tex
 group: Make it yours
 nav: Blueprint file
 ---
-`blueprint.toml` sits in your project folder. It lists your steps in order. If it is missing, Factory uses built-in steps for software.
+`blueprint.toml` sits in your project folder. It lists the steps your work goes through, in order. If it is missing, Factory uses built-in steps for software.
 
 ## A small example
 
 ```toml
-version = 1
-default = "article"
+version = 2
 
 [blueprints.article]
-agent = "claude"
 labels = ["article"]
+deliver = "folder"
 
-[[blueprints.article.phases]]
-name = "Drafting"
-step = "agent"
-goal = "Turn the brief on the card into a finished article in article.md."
-done_when = "Every section answers the brief and every claim names a source."
-
-[[blueprints.article.phases]]
-name = "Checking"
-step = "checks"
-project_checks = false
-checklist = """
-- The title says what the article is about
-- Every figure names a source
-"""
-on_fail = { back_to = "Drafting", retries = 2 }
-
-[[blueprints.article.phases]]
-name = "Approval"
-step = "approval"
-
-[[blueprints.article.phases]]
-name = "Save"
-step = "deliver"
-save_to_folder = true
-```
-
-## Kinds of step
-
-| `step` | What happens |
-| --- | --- |
-| `agent` | An agent works. Add `wait = true` to stop for your approval afterwards |
-| `checks` | Factory checks the work |
-| `approval` | You decide. `prompt` can hold the question you want to be asked |
-| `task` | A person does something. `prompt` says what |
-| `wait` | The card waits for something outside. Name a `file` to carry on when it appears |
-| `deliver` | The work is delivered. It must be last, and follow an approval |
-
-Name your steps whatever you like, except `Inbox` and `Done`, which are always there.
-
-## Settings for agent steps
-
-| Setting | What it does |
-| --- | --- |
-| `goal` | What the step is for |
-| `done_when` | How to tell it is finished |
-| `skills` | Names of [skills](/docs/skills) the agent must follow |
-| `question` | Something to ask you, with an optional `when` |
-| `paths` | Where the card can go next, with a `when` for each |
-
-## Settings for check steps
-
-| Setting | What it does |
-| --- | --- |
-| `project_checks` | Run the checks and proof in `project.toml` |
-| `checklist` | A written list that a second agent scores the work against |
-| `judge_criteria` | Have an agent check the evidence for each criterion |
-| `review` | Have an agent read the change |
-| `commands` | Extra commands. You must allow each one first |
-| `on_fail` | Which step to go back to, and how many times |
-
-## Ways to deliver
-
-Choose one for the last step.
-
-| Setting | What it does |
-| --- | --- |
-| `pull_request = true` | Merges a pull request, or the branch if there is no GitHub |
-| `save_to_folder = true` | Saves the files where you choose |
-| `commands` | Runs your own commands when you deliver |
-
-A delivery command may need a password or key. List its name in `secrets`, and Factory asks for the value and keeps it in your Mac's keychain. Never write the value in the file.
-
-## Where cards start
-
-`inbox` sends cards to different first steps. Factory reads each `when`, and the last line is used if nothing else fits.
-
-```toml
-[blueprints.software]
-inbox = [
-  { to = "Building", when = "the change is small and fully spelled out" },
-  { to = "Planning" },
+[[blueprints.article.steps]]
+name = "Draft"
+do = "Turn the brief on the card into a finished article in article.md."
+check = [
+  "Every section answers the brief",
+  "Every claim names a source",
 ]
 ```
 
-## A variation on another
+A card with this file is drafted, checked against the two lines, shown to you, and saved to a folder once you approve it. You did not write the review or the save: the board adds them.
 
-Use `base` to copy another way of working and change a few settings:
+## Settings for a step
 
-```toml
-[blueprints.bugs]
-agent = "claude"
-base = "software"
-labels = ["bug"]
+Only `name` is required.
 
-[blueprints.bugs.override.Building]
-goal = "Write a test that shows the bug, then fix it."
-```
+| Setting | What it does |
+| --- | --- |
+| `do` | What to do, in plain words |
+| `skills` | Names of [skills](/docs/skills) the agent must follow |
+| `check` | What must be true of the result. A second agent judges each line, and work that falls short is done again |
+| `approve = true` | You approve the result before the card goes on. On the first step, when a later one builds, that result is a plan |
+| `when` | Go through this step only when this holds |
+| `end_when` | End the card here, delivering nothing, when this holds |
+| `who = "you"` | You do this step yourself. It takes only `name`, `do` and `when` |
+| `tools` | Connected tools the agent may use |
+| `provider`, `model` | The agent that does the step, and its model |
+
+The Orchestrator judges `when` and `end_when`. With it off, a step is never skipped and a card does not end early.
+
+Name your steps whatever you like, except `Inbox`, `Checks`, `Review` and `Done`, which the board keeps.
+
+## Settings for a way of working
+
+| Setting | What it does |
+| --- | --- |
+| `labels` | Cards with one of these labels follow this way of working |
+| `deliver` | How approved work leaves the board |
+| `checker` | The agent and model that check the work, such as `{ model = "sonnet" }` |
+
+With more than one, write `default = "name"` at the top for cards no label picks.
+
+## Ways to deliver
+
+| `deliver` | What happens once you approve |
+| --- | --- |
+| `"pull request"` | Merges a pull request, or the branch if there is no GitHub |
+| `"folder"` | Saves the files where you choose |
+| `{ commands = [...], secrets = [...] }` | Runs your own commands. You must allow each one first |
+| left out | Nothing is delivered. The card is done |
+
+A delivery command may need a password or key. List its name in `secrets`, and Factory asks for the value and keeps it in your Mac's keychain. Never write the value in the file.
+
+The checks and proof that run on your code are in `project.toml`, with how many times a failed card is tried again. See [Project settings](/docs/project-settings).
+
+## Files from an older version
+
+Factory no longer reads files in the older format, which start with `version = 1`. Start again from a Template, or describe how you work.
 
 If the file has a mistake, Factory names the line or step and how to fix it. It will not save a file it cannot run.
 

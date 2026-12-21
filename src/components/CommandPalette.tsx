@@ -129,7 +129,7 @@ export function CommandPalette() {
         </CommandGroup>
         <CommandGroup heading="Go to">
           {GO.map((g) => (
-            <CommandItem key={g.view} value={`go to ${g.label}${g.view === "blueprints" ? " blueprint.toml phases" : ""}`} onSelect={done(() => navigate(g.view))}>
+            <CommandItem key={g.view} value={`go to ${g.label}${g.view === "blueprints" ? " blueprint.toml steps" : ""}`} onSelect={done(() => navigate(g.view))}>
               <g.icon aria-hidden />
               {g.label}
               <CommandShortcut>{g.keys}</CommandShortcut>

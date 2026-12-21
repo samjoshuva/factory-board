@@ -158,7 +158,7 @@ fn an_added_phase_runs() {
         names(&["Inbox", "Plan", "Build", "Security pass", "Checks", "Review", "Done"])
     );
     let prompts: Vec<String> = fakes.agent.requests.lock().unwrap().iter().map(|r| r.prompt.clone()).collect();
-    assert!(prompts.iter().any(|p| p.contains("Look for holes.")), "the added phase's instructions reach its run");
+    assert!(prompts.iter().any(|p| p.contains("Look for holes.")), "the added step's instructions reach its run");
 }
 
 #[test]

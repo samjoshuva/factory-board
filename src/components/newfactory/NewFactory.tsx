@@ -163,7 +163,7 @@ export function NewFactory({ firstVisit, onCreated }: { firstVisit: boolean; onC
     if (published?.problem) toast.error("The files are not on GitHub yet", { description: published.problem });
     else if (published?.pull_request) toast.success("Pull request opened", { description: `The Factory works from the local files until ${published.pull_request} is merged.` });
     else if (published) toast.success(`Made ${published.repo}`, { description: "The Factory's files are its first commit." });
-    toast.success(`${view?.draft.name ?? "The Factory"} is ready`, { description: "Write down the first piece of work and it goes through the phases you read." });
+    toast.success(`${view?.draft.name ?? "The Factory"} is ready`, { description: "Write down the first piece of work and it goes through the steps you read." });
     navigate("review");
     factoryOpened();
     onCreated();

@@ -752,7 +752,7 @@ impl Engine {
         Self::require_in_review(next, &[card])?;
         let found = next.cards.iter().find(|c| c.id == card).cloned().expect("checked above");
         let Some(rework) = next.back_dest(&found) else {
-            return Err(EngineError::Invalid("this blueprint has no agent phase before the approval to send the card back to.".into()));
+            return Err(EngineError::Invalid("this blueprint has no agent step before the approval to send the card back to.".into()));
         };
         let record = next.proving.entry(card).or_default();
         record.feedback = Some(format!("The founder asked for changes to your work. Make them:\n- {note}"));
@@ -819,7 +819,7 @@ impl Engine {
         let lead = next.cards.iter().find(|c| c.id == pr.lead).cloned();
         let Some(rework) = lead.as_ref().and_then(|c| next.back_dest(c)) else {
             return Err(EngineError::Invalid(
-                "this blueprint has no agent phase before the review to send the card back to. Fix: make the change on its branch yourself.".into(),
+                "this blueprint has no agent step before the review to send the card back to. Fix: make the change on its branch yourself.".into(),
             ));
         };
         let from = lead.map(|c| c.phase).unwrap_or_else(Phase::inbox);

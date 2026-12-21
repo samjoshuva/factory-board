@@ -29,7 +29,7 @@ function Figures({ data }: { data: Activity }) {
           <Stat
             name="Check pass rate"
             value={pass === null ? null : `${Math.round(pass * 100)}%`}
-            why="No Proving run has passed or failed a Check yet, so there is no rate to show."
+            why="No Checks run has passed or failed a Check yet, so there is no rate to show."
             note={data.checks_run > 0 ? `${data.checks_passed} of ${data.checks_run} Checks passed` : undefined}
           />
           <Stat
@@ -62,7 +62,7 @@ function RunsChart({ data }: { data: Activity }) {
           </span>
           <span className="flex items-center gap-1.5">
             <span className="size-2.5 rounded-sm bg-status-info" aria-hidden />
-            Proving runs
+            Checks runs
           </span>
         </span>
       </TrayHeader>
@@ -81,7 +81,7 @@ function RunsChart({ data }: { data: Activity }) {
               <ol className="grid h-44 min-w-0 flex-1 grid-cols-[repeat(14,minmax(0,1fr))] gap-1 border-b" aria-label="Runs per day, last 14 days">
                 {days.map((d) => {
                   const n = d.agent_runs + d.proving_runs;
-                  const text = `${dayLabel(d.day)}: ${d.agent_runs} agent ${d.agent_runs === 1 ? "run" : "runs"}, ${d.proving_runs} Proving ${d.proving_runs === 1 ? "run" : "runs"}`;
+                  const text = `${dayLabel(d.day)}: ${d.agent_runs} agent ${d.agent_runs === 1 ? "run" : "runs"}, ${d.proving_runs} Checks ${d.proving_runs === 1 ? "run" : "runs"}`;
                   return (
                     <li key={d.day} className="flex min-w-0 flex-col">
                       <Tooltip>
@@ -134,12 +134,12 @@ function SpendTable({ cards }: { cards: CardActivity[] }) {
                 <TableRow className="hover:bg-transparent">
                   <TableHead className="w-16">Card</TableHead>
                   <TableHead>Title</TableHead>
-                  <TableHead>Phase</TableHead>
+                  <TableHead>Step</TableHead>
                   <TableHead className="text-right">Runs</TableHead>
-                  <TableHead className="text-right">Proving</TableHead>
+                  <TableHead className="text-right">Checks</TableHead>
                   <TableHead className="text-right">Turns</TableHead>
                   <TableHead className="text-right">Spend</TableHead>
-                  <TableHead className="whitespace-nowrap text-right">In phase</TableHead>
+                  <TableHead className="whitespace-nowrap text-right">In step</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -161,7 +161,7 @@ function SpendTable({ cards }: { cards: CardActivity[] }) {
                       <TableCell className="text-right tabular-nums">{c.turns}</TableCell>
                       <TableCell className="text-right font-medium tabular-nums">{usd(c.cost_usd)}</TableCell>
                       <TableCell className="whitespace-nowrap text-right tabular-nums text-muted-foreground">
-                        {secs === null ? <Missing name="Time in phase" why="The board has no record of when this card entered its phase." /> : spanOf(secs)}
+                        {secs === null ? <Missing name="Time in step" why="The board has no record of when this card entered its step." /> : spanOf(secs)}
                       </TableCell>
                     </TableRow>
                   );

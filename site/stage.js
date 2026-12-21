@@ -229,14 +229,14 @@ async function play(key) {
     await wait(2800);
   }
 
-  say(PROVE, "Proving.", "Running the checks you said matter.");
+  say(PROVE, "Checking.", "Running the checks you said matter.");
   if (!(await check(job.fails))) {
     say(PROVE, "Not yet.", "One check failed, so it goes back. You do nothing.", "fail");
     await wait(2800);
     say(BUILD, "Building.", "Fixing what the check found.");
     showCode(job.file, job.fix);
     await wait(3000);
-    say(PROVE, "Proving.", "Running every check again, from the start.");
+    say(PROVE, "Checking.", "Running every check again, from the start.");
     await check();
   }
 
@@ -253,7 +253,7 @@ async function play(key) {
     say(BUILD, "Building.", "Sent back with your words.");
     showCode(job.file, job.back.code);
     await wait(2800);
-    say(PROVE, "Proving.", "Running every check again, from the start.");
+    say(PROVE, "Checking.", "Running every check again, from the start.");
     await check();
   }
 

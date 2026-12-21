@@ -74,7 +74,7 @@ export function OrchestratorSettings() {
   return (
     <SettingsSection
       title="Orchestrator"
-      intro="An agent that directs the board: it drafts plans, starts a Worker on each ready card, runs Proving and sends failures back. It never approves, merges or completes your tasks. Each look is a paid model run. These settings apply to the Orchestrator only, from its next wake; Workers use the ones in Project settings, under Agent and model."
+      intro="An agent that directs the board: it drafts plans, starts a Worker on each ready card, runs the Checks and sends failures back. It never approves, merges or completes your tasks. Each look is a paid model run. These settings apply to the Orchestrator only, from its next wake; Workers use the ones in Project settings, under Agent and model."
     >
       <SettingsGroup title="Switch" id="orch-switch">
         <label className="flex w-fit cursor-pointer items-center gap-3 text-sm">

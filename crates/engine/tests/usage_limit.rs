@@ -393,7 +393,7 @@ fn what_an_older_version_recorded_as_failed_at_the_limit_carries_on_too() {
         let mut saved = fakes.store.saved.lock().unwrap();
         saved.cards[0].phase = Phase::new("Checks");
         saved.cards[0].status = Status::NeedsYou;
-        saved.proving.entry(7).or_default().stopped = Some("Environment problem, no retry spent: The criteria judge failed: You've hit your 5-hour limit \u{b7} resets 6:40pm (Asia/Calcutta) Then run Proving again.".into());
+        saved.proving.entry(7).or_default().stopped = Some("Environment problem, no retry spent: The criteria judge failed: You've hit your 5-hour limit \u{b7} resets 6:40pm (Asia/Calcutta) Then run the Checks again.".into());
         saved.orchestrator.failure = Some("The Orchestrator failed: You've hit your 5-hour limit \u{b7} resets 6:40pm (Asia/Calcutta). Fix: check that Claude Code is installed.".into());
         saved.orchestrator.failures = 4;
     }

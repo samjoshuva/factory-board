@@ -1,6 +1,6 @@
 # A phase declares its paths
 
-Status: accepted. Replaces the part of ADR 0008 that says a Workflow is one line of phases with no conditional branches. The rest of ADR 0008 stands.
+Status: superseded by ADR 0021. Replaced the part of ADR 0008 that says a Workflow is one line of phases with no conditional branches. The rest of ADR 0008 stands.
 
 Real work does not walk every phase in turn: a typo needs no plan, a risky change needs a security pass others do not. A phase may therefore list where a Card can go next, in order, each with an optional condition in plain words. Only the last of several may have no condition. A phase with no list leads to the next one, so a file without paths means what it did before. An approval declares where approved and changes requested lead. A checks phase's destinations apply after a pass; its failure route and retry limit are as before.
 

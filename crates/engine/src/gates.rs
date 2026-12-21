@@ -418,7 +418,7 @@ fn classify_connected(policy: &GatePolicy, tool: &str) -> Verdict {
             return Verdict::Deny {
                 gate: Some(Gate::OutwardAction),
                 action: format!("{tool} (an external tool)"),
-                reason: "this phase does not list that connected tool. Fix: add it to the phase's tools in blueprint.toml".into(),
+                reason: "this step does not list that connected tool. Fix: add it to the step's tools in blueprint.toml".into(),
             };
         }
         if READ_VERBS.iter().any(|v| name == *v || name.starts_with(&format!("{v}_"))) {

@@ -89,7 +89,7 @@ fn a_board_saved_before_steps_opens_with_work_under_way_back_in_the_inbox() {
     let timeline = engine.timeline(2);
     assert!(timeline.iter().any(|e| e.text.contains("Moved from inbox to Building")));
     assert!(timeline.iter().any(|e| matches!(&e.kind, TimelineKind::Moved { by: Mover::Board, .. }) && e.text.contains("came back to the Inbox")));
-    assert!(engine.founder_questions().is_empty(), "a question of a phase that is gone waits for nobody");
+    assert!(engine.founder_questions().is_empty(), "a question of a step that is gone waits for nobody");
 
     // The card can be taken up again on the current Blueprint.
     engine.dispatch(Command::MoveCard { card: 2, to: Phase::new("Plan"), by: Mover::Founder }).unwrap();

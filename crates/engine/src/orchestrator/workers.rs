@@ -654,7 +654,7 @@ If one should not start, say which and why in your closing words; the founder re
         let queued: Vec<CardId> = self.workers.lock().unwrap().iter().map(|w| w.card).collect();
         if next.stage_of(&c) == Stage::Prove {
             if let Some(stopped) = next.proving.get(&id).and_then(|p| p.stopped.clone()) {
-                return Err(format!("Proving stopped card #{id}, so it waits for the founder. Do not send it back. {stopped}"));
+                return Err(format!("The Checks stopped card #{id}, so it waits for the founder. Do not send it back. {stopped}"));
             }
         }
         self.card_hold(next, &c, &queued)?;
@@ -664,7 +664,7 @@ If one should not start, say which and why in your closing words; the founder re
         // Proving passed, or the build ended cleanly, and the Orchestrator finds it short all the same.
         let passed = next.stage_of(&c) == Stage::Prove && proving_need(next, &c) == ProvingNeed::Passed;
         if next.stage_of(&c) != Stage::Build && !passed {
-            return Err(format!("card #{id} is not in a build phase, so there is no Worker to send back. Call read_card to see where it is."));
+            return Err(format!("card #{id} is not in a build step, so there is no Worker to send back. Call read_card to see where it is."));
         }
         let run = next
             .runs
@@ -702,7 +702,7 @@ If one should not start, say which and why in your closing words; the founder re
             }
             let back = next.back_dest(&c).filter(|_| passed);
             if passed && back.is_none() {
-                return Err(format!("{} has no phase to send card #{id} back to.", c.phase));
+                return Err(format!("{} has no step to send card #{id} back to.", c.phase));
             }
             if let Some(why) = back.as_ref().and_then(|b| self.stop_at_return_limit(next, &c, b)) {
                 return Err(why);
@@ -768,7 +768,7 @@ If one should not start, say which and why in your closing words; the founder re
                 }
                 let checks_next = next.next_dest(&c).is_some_and(|to| to.phase == crate::blueprint::CHECKS);
                 if !checks_next {
-                    return Err(format!("card #{id} can go to {} from {}, so Proving is not run from here. Call take_path first.", next.choice_words(&c), c.phase));
+                    return Err(format!("card #{id} can go to {} from {}, so the Checks are not run from here. Call take_path first.", next.choice_words(&c), c.phase));
                 }
                 // Running Proving moves it there, which may be a return.
                 if let Some(why) = next.next_dest(&c).and_then(|to| self.stop_at_return_limit(next, &c, &to)) {
@@ -783,21 +783,21 @@ If one should not start, say which and why in your closing words; the founder re
             }
             Stage::Prove => {
                 if let Some(stopped) = next.proving.get(&id).and_then(|p| p.stopped.clone()) {
-                    return Err(format!("Proving stopped card #{id}, so it waits for the founder. {stopped}"));
+                    return Err(format!("The Checks stopped card #{id}, so it waits for the founder. {stopped}"));
                 }
                 if c.status == Status::NeedsYou {
                     return Err(format!("card #{id} is waiting for the founder. Call read_card to see why."));
                 }
                 if !next.unchecked.contains(&id) && next.proving.get(&id).and_then(|p| p.runs.last()).is_some_and(|r| r.passed && !r.superseded) {
-                    return Err(format!("Proving already passed on card #{id}. Call take_path, open_pull_request or update_pull_request, or leave it for the founder."));
+                    return Err(format!("The Checks already passed on card #{id}. Call take_path, open_pull_request or update_pull_request, or leave it for the founder."));
                 }
             }
             _ => return Err(format!("card #{id} is not being built or checked. Call read_card to see where it is.")),
         }
-        self.settle_own_question(next, id, "ran Proving")?;
-        self.record(next, id, TimelineKind::Decision, "The Orchestrator ran Proving on this Card.");
+        self.settle_own_question(next, id, "ran the Checks")?;
+        self.record(next, id, TimelineKind::Decision, "The Orchestrator ran the Checks on this Card.");
         self.workers.lock().unwrap().push(WorkerStart { card: id, brief: String::new(), phase: c.phase.clone(), work: Work::Prove });
-        Ok(format!("Proving will run on card #{id}. You are woken when it finishes."))
+        Ok(format!("The Checks will run on card #{id}. You are woken when it finishes."))
     }
 
     /// Why the Orchestrator may not act on this card at all right now.
@@ -868,7 +868,7 @@ If one should not start, say which and why in your closing words; the founder re
         let id = card.ok_or_else(|| no_card(args))?;
         let c = self.pr_candidate(next, id)?;
         if next.stage_of(&c) != Stage::Prove {
-            return Err(format!("card #{id} is not in its checks phase, so there is nothing to send to review. Call read_card to see where it is."));
+            return Err(format!("card #{id} is not in Checks, so there is nothing to send to review. Call read_card to see where it is."));
         }
         self.proved_and_ends_in_pr(next, &c)?;
         let group = Self::group_of(next, id);
@@ -879,7 +879,7 @@ If one should not start, say which and why in your closing words; the founder re
             return Err(format!("card #{id} has no worktree and branch to push."));
         }
         self.settle_own_question(next, id, "is sending this to review")?;
-        self.record(next, id, TimelineKind::Decision, format!("The Orchestrator is sending this to review and opening the draft pull request: Proving passed and the project file allows it."));
+        self.record(next, id, TimelineKind::Decision, format!("The Orchestrator is sending this to review and opening the draft pull request: Checks passed and the project file allows it."));
         self.workers.lock().unwrap().push(WorkerStart { card: id, brief: String::new(), phase: c.phase.clone(), work: Work::OpenPr });
         Ok(format!("The draft pull request will be opened for card #{id}. Merging stays the founder's."))
     }
@@ -889,7 +889,7 @@ If one should not start, say which and why in your closing words; the founder re
     pub(super) fn update_pull_request_tool(&self, next: &mut BoardState, card: Option<CardId>, args: &Value) -> Result<String, String> {
         let id = card.ok_or_else(|| no_card(args))?;
         let pr = crate::pr::pull_request_of(next, id).cloned().ok_or_else(|| {
-            format!("card #{id} has no pull request to update. Call open_pull_request once Proving passes.")
+            format!("card #{id} has no pull request to update. Call open_pull_request once the Checks pass.")
         })?;
         if next.cards.iter().any(|c| c.id == pr.number && c.phase.is_done()) {
             return Err(format!("pull request #{} is already merged.", pr.number));
@@ -898,13 +898,13 @@ If one should not start, say which and why in your closing words; the founder re
         match next.stage_of(&c) {
             Stage::Prove => self.proved_and_ends_in_pr(next, &c)?,
             Stage::Review if crate::pr::is_stale(next, &pr) => {}
-            Stage::Review => return Err(format!("pull request #{} already shows the latest passing Proving run. There is nothing to update.", pr.number)),
-            _ => return Err(format!("card #{} is not back in its checks phase. Update the pull request once Proving has passed on the rework.", pr.lead)),
+            Stage::Review => return Err(format!("pull request #{} already shows the latest passing Checks run. There is nothing to update.", pr.number)),
+            _ => return Err(format!("card #{} is not back in Checks. Update the pull request once the Checks have passed on the rework.", pr.lead)),
         }
         if !next.runs.get(&pr.lead).is_some_and(|r| r.worktree.is_some()) {
             return Err(format!("card #{} has no worktree to push from.", pr.lead));
         }
-        self.record(next, pr.lead, TimelineKind::Decision, format!("The Orchestrator is updating the pull request for the rework: Proving passed on the new build and the project file allows it."));
+        self.record(next, pr.lead, TimelineKind::Decision, format!("The Orchestrator is updating the pull request for the rework: Checks passed on the new build and the project file allows it."));
         self.workers.lock().unwrap().push(WorkerStart { card: pr.lead, brief: String::new(), phase: c.phase.clone(), work: Work::UpdatePr });
         Ok(format!("Pull request #{} will be updated for card #{}. Merging stays the founder's.", pr.number, pr.lead))
     }
@@ -985,7 +985,7 @@ If one should not start, say which and why in your closing words; the founder re
             }
             Stage::Prove => {
                 if !matches!(proving_need(next, c), ProvingNeed::Passed) {
-                    return Err(format!("Proving has not passed on card #{id}'s current build. Call run_proving first."));
+                    return Err(format!("the Checks have not passed on card #{id}'s current build. Call run_proving first."));
                 }
             }
             Stage::Build => {
@@ -1031,7 +1031,7 @@ If one should not start, say which and why in your closing words; the founder re
     fn proved_and_ends_in_pr(&self, next: &BoardState, c: &Card) -> Result<(), String> {
         let id = c.id;
         if !matches!(proving_need(next, c), ProvingNeed::Passed) {
-            return Err(format!("Proving has not passed on card #{id}'s current build. Call run_proving first."));
+            return Err(format!("the Checks have not passed on card #{id}'s current build. Call run_proving first."));
         }
         // A judged run leaves a criterion unproved when its evidence did not show it or the judge
         // could not tell: whether to send that on is the founder's call, never the Orchestrator's.
@@ -1044,7 +1044,7 @@ If one should not start, say which and why in your closing words; the founder re
             ));
         }
         if next.review_dest(c).is_none() || !next.flow_of(c).is_some_and(|f| f.pull_request()) {
-            return Err(format!("what comes after Proving on card #{id} does not end in a pull request. Moving it on is the founder's."));
+            return Err(format!("what comes after Checks on card #{id} does not end in a pull request. Moving it on is the founder's."));
         }
         Ok(())
     }
@@ -1115,7 +1115,7 @@ If one should not start, say which and why in your closing words; the founder re
             &mut kept,
             card,
             TimelineKind::Decision,
-            format!("The Orchestrator could not send the pull request: {why}. The card waits in Proving; sending it to review is the founder's call."),
+            format!("The Orchestrator could not send the pull request: {why}. The card waits in Checks; sending it to review is the founder's call."),
         );
         self.commit(kept)?;
         Ok(self.notices())
@@ -1156,7 +1156,7 @@ If one should not start, say which and why in your closing words; the founder re
             None => (String::new(), vec![]),
         };
         let text = format!(
-            "The Orchestrator {what}: Proving passed and the project file allows it. The board pushes (never the agent); merging stays the founder's.{}",
+            "The Orchestrator {what}: Checks passed and the project file allows it. The board pushes (never the agent); merging stays the founder's.{}",
             send.unproved
         );
         for t in tickets {

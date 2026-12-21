@@ -231,7 +231,7 @@ function SkillDetail({ skill, folder, onChanged, onGone }: { skill: Skill; folde
       <dl className="flex flex-wrap gap-x-8 gap-y-2 text-sm">
         <div>
           <dt className="font-mono text-xs uppercase tracking-widest text-muted-foreground">Used by</dt>
-          <dd>{skill.used_by.length ? skill.used_by.join(", ") : "No phase yet"}</dd>
+          <dd>{skill.used_by.length ? skill.used_by.join(", ") : "No step yet"}</dd>
         </div>
         <div>
           <dt className="font-mono text-xs uppercase tracking-widest text-muted-foreground">Supporting files</dt>
@@ -272,7 +272,7 @@ function SkillDetail({ skill, folder, onChanged, onGone }: { skill: Skill; folde
             <AlertDialogTitle>Delete {skill.name}?</AlertDialogTitle>
             <AlertDialogDescription>
               {skill.used_by.length > 0
-                ? `It is used by ${skill.used_by.join(", ")}. Those phases will report a missing skill until you change them. `
+                ? `It is used by ${skill.used_by.join(", ")}. Those steps will report a missing skill until you change them. `
                 : ""}
               The skill's folder and its supporting files are removed from the Project.
             </AlertDialogDescription>

@@ -407,7 +407,7 @@ impl PreparedProving {
                     ));
                 } else if self.capped == Some(true) {
                     held_for_review = true;
-                    why = Some("The reviewer's last look did not pass, and it has used up [review] max_reviews, so nothing has cleared this work. Fix: read its findings on the card, then send the card to review to decide yourself, or raise max_reviews and run Proving again.".to_string());
+                    why = Some("The reviewer's last look did not pass, and it has used up [review] max_reviews, so nothing has cleared this work. Fix: read its findings on the card, then send the card to review to decide yourself, or raise max_reviews and run the Checks again.".to_string());
                 }
                 review.e2e = Some(suite.result);
                 review
@@ -741,9 +741,9 @@ impl Engine {
             next.unchecked.insert(card);
         }
         if next.criteria.remove(&card).is_some_and(|c| !c.is_empty()) {
-            self.record(&mut next, card, TimelineKind::CriterionUpdated, format!("Criteria reset for Proving run {number}"));
+            self.record(&mut next, card, TimelineKind::CriterionUpdated, format!("Criteria reset for Checks run {number}"));
         }
-        self.record(&mut next, card, TimelineKind::ProvingStarted, format!("Proving run {number} started"));
+        self.record(&mut next, card, TimelineKind::ProvingStarted, format!("Checks run {number} started"));
         self.commit(next)?;
 
         let spec = self.state.spec_runs.contains_key(&card) && !self.is_card_folder_project(repo);
@@ -928,7 +928,7 @@ impl Engine {
         let paused = self.pause_for_usage(&mut next, limit);
         self.hold_work(&mut next, card, &prepared.repo, crate::HeldKind::Proving);
         let text = format!(
-            "Claude's usage limit stopped Proving run {} before its reviewing agents finished. No retry was spent. It runs again by itself when the limit resets.",
+            "Claude's usage limit stopped Checks run {} before its reviewing agents finished. No retry was spent. It runs again by itself when the limit resets.",
             report.run.number
         );
         self.record(&mut next, card, TimelineKind::UsageLimit, text);
@@ -958,11 +958,11 @@ impl Engine {
             run.superseded = true;
             if run.passed {
                 run.passed = false;
-                run.explanation = Some("The card's work changed while Proving ran, so this pass does not count. Fix: run Proving again.".into());
+                run.explanation = Some("The card's work changed while the Checks ran, so this pass does not count. Fix: run the Checks again.".into());
             }
         }
         let back_to = next.cards.iter().find(|c| c.id == card).and_then(|c| next.back_dest(c)).map(|d| d.phase.to_string());
-        let back_name = back_to.clone().unwrap_or_else(|| "the build phase".into());
+        let back_name = back_to.clone().unwrap_or_else(|| "the build step".into());
 
         for c in &run.checks {
             let text = match c.status {
@@ -1041,7 +1041,7 @@ impl Engine {
                 lines.push((
                     TimelineKind::ProvingPassed,
                     format!(
-                        "Proving run {} passed: {} Check(s), {} Proof item(s)",
+                        "Checks run {} passed: {} Check(s), {} Proof item(s)",
                         run.number,
                         run.checks.len(),
                         run.proofs.len()
@@ -1049,13 +1049,13 @@ impl Engine {
                 ));
             } else {
                 let why = run.explanation.clone().unwrap_or_default();
-                lines.push((TimelineKind::ProvingFailed, format!("Proving run {} failed: {why}", run.number)));
+                lines.push((TimelineKind::ProvingFailed, format!("Checks run {} failed: {why}", run.number)));
                 if changed {
                     record.feedback = None;
                 } else if report.nothing_to_run {
                     card_status = Status::NeedsYou;
                     let stopped = format!(
-                        "Stopped without a retry: {why} Fix: add a [[checks]] entry to the Codebase file, then run Proving again."
+                        "Stopped without a retry: {why} Fix: add a [[checks]] entry to the Codebase file, then run the Checks again."
                     );
                     record.stopped = Some(stopped.clone());
                     record.feedback = None;
@@ -1063,7 +1063,7 @@ impl Engine {
                 } else if let Some(check) = &report.timed_out {
                     card_status = Status::NeedsYou;
                     let stopped = format!(
-                        "Timed out, no retry spent: {check} did not finish, so the work was neither passed nor failed. {why} Then run Proving again."
+                        "Timed out, no retry spent: {check} did not finish, so the work was neither passed nor failed. {why} Then run the Checks again."
                     );
                     record.stopped = Some(stopped.clone());
                     record.feedback = None;
@@ -1071,7 +1071,7 @@ impl Engine {
                 } else if let Some(check) = &report.could_not_start {
                     card_status = Status::NeedsYou;
                     let stopped = format!(
-                        "Environment problem, no retry spent: Check \"{check}\" could not start, so rebuilding this card cannot fix it. Fix: make sure the program it runs is installed and on the PATH, then run Proving again. Last failure: {why}"
+                        "Environment problem, no retry spent: Check \"{check}\" could not start, so rebuilding this card cannot fix it. Fix: make sure the program it runs is installed and on the PATH, then run the Checks again. Last failure: {why}"
                     );
                     record.stopped = Some(stopped.clone());
                     record.feedback = None;
@@ -1079,7 +1079,7 @@ impl Engine {
                 } else if run.failure == Some(FailureClass::Environment) {
                     card_status = Status::NeedsYou;
                     let stopped = format!(
-                        "Environment problem, no retry spent: rebuilding this card cannot fix it, so it waits for you. {why} Then run Proving again."
+                        "Environment problem, no retry spent: rebuilding this card cannot fix it, so it waits for you. {why} Then run the Checks again."
                     );
                     record.stopped = Some(stopped.clone());
                     record.feedback = None;
@@ -1088,7 +1088,7 @@ impl Engine {
                     let base = &prepared.config.repo.base_branch;
                     card_status = Status::NeedsYou;
                     let stopped = format!(
-                        "Stopped without a retry: Check \"{check}\" fails on {base} too, so rebuilding this card is unlikely to fix it. Fix: repair it on {base}, merge {base} into this card's branch, then run Proving again. If this card is meant to fix that Check, move it back to {back_name}."
+                        "Stopped without a retry: Check \"{check}\" fails on {base} too, so rebuilding this card is unlikely to fix it. Fix: repair it on {base}, merge {base} into this card's branch, then run the Checks again. If this card is meant to fix that Check, move it back to {back_name}."
                     );
                     record.stopped = Some(stopped.clone());
                     record.feedback = None;
@@ -1116,7 +1116,7 @@ impl Engine {
                 } else if record.retries_used < retries && back_to.is_some() {
                     record.retries_used += 1;
                     record.feedback = Some(format!(
-                        "Proving run {} failed, so the card came back to {back_name}. Fix this, then it is proved again: {why}",
+                        "Checks run {} failed, so the card came back to {back_name}. Fix this, then it is proved again: {why}",
                         run.number
                     ));
                     sent_back = true;
@@ -1127,7 +1127,7 @@ impl Engine {
                 } else {
                     card_status = Status::NeedsYou;
                     let stopped = format!(
-                        "Stopped: Proving failed {} time(s) and the retry limit is {retries}. Last failure: {why} Fix: read the log on this card, then move it back to {back_name}, raise the retry limit in the Codebase file, or run Proving again.",
+                        "Stopped: the Checks failed {} time(s) and the retry limit is {retries}. Last failure: {why} Fix: read the log on this card, then move it back to {back_name}, raise the retry limit in the Codebase file, or run the Checks again.",
                         record.runs.len()
                     );
                     record.stopped = Some(stopped.clone());
@@ -1207,10 +1207,10 @@ impl Engine {
             if run.passed && !sent_on && next.orchestrator.enabled && to_gate && !may_open_pr {
                 let open = unproved_criteria(&next, card);
                 let text = if open.is_empty() {
-                    "Proving passed and every criterion is proved: ready to send to review. The project file does not let the Orchestrator open the pull request, so sending it is your call.".to_string()
+                    "Checks passed and every criterion is proved: ready to send to review. The project file does not let the Orchestrator open the pull request, so sending it is your call.".to_string()
                 } else {
                     format!(
-                        "Proving passed, but criteria {} are not proved: ready to send to review with your approval of those. The project file does not let the Orchestrator open the pull request, so sending it is your call.",
+                        "Checks passed, but criteria {} are not proved: ready to send to review with your approval of those. The project file does not let the Orchestrator open the pull request, so sending it is your call.",
                         open.iter().map(u32::to_string).collect::<Vec<_>>().join(", ")
                     )
                 };
@@ -1222,7 +1222,7 @@ impl Engine {
             // By the rules a failure is already on its way back to the Worker, and a pass is news
             // only where the Orchestrator may open the pull request.
             if !self.routine_by_rules() || (run.passed && may_open_pr) {
-                self.wake_for(&mut next, format!("Card #{card}: Proving finished."), false);
+                self.wake_for(&mut next, format!("Card #{card}: Checks finished."), false);
             }
         }
         if run.passed && !sent_on {
