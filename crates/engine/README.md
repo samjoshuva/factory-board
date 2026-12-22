@@ -282,12 +282,11 @@ whether Checks follow it, and its own `problems`; the rest are `file_problems`).
 disk since it was opened. Tests: `tests/blueprint_outline.rs`.
 
 Templates (`templates.rs`, `ALL`) are Blueprints shipped with the engine, each a whole `blueprint.toml` keyed by its id:
-`software` (`software.toml`: Plan, skipped for a small spelled-out change, then Build and a pull request) and `seo-article`
-(`seo_article.toml`: a draft with its own `check` lines, saved to a folder). A new one is one more `Template` entry.
+`software` (`software.toml`: Plan, skipped for a small spelled-out change, then Build and a pull request). A new one is one more `Template` entry.
 `blueprint_templates()` lists them with their steps. `StandardSetup` drafts a setup from one without an agent (see Setup),
 with the skills it ships (`ShippedSkill`, folders under `src/template_skills/<template>/<skill>/`). A skill the Project
-already has under that name is left as it is. Tests: `tests/blueprint_templates.rs`, `tests/software_template.rs`,
-`tests/seo_article_template.rs`.
+already has under that name is left as it is. Tests: `tests/blueprint_templates.rs`, `tests/software_template.rs`.
+Work saved to a folder: `tests/folder_blueprint.rs`.
 
 ## Rubrics (`rubrics.rs`, `rubrics/*.md`, `tests/rubrics.rs`)
 

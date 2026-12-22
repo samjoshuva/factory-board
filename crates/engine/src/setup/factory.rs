@@ -402,7 +402,7 @@ Turn that into the files the board runs on, so that work goes the way they descr
 - A skill is written as `.claude/skills/<name>/SKILL.md` and the board copies it into every Codebase, so it must not depend on one Codebase's files.\n\n",
         );
         out.push_str(super::GUIDE);
-        out.push_str("\n# Two complete examples\n\n");
+        out.push_str("\n# A complete example\n\n");
         for t in crate::templates::ALL {
             out.push_str(&format!("{} ({})\n```toml\n{}\n```\n\n", t.name, t.summary, t.text.trim_end()));
         }

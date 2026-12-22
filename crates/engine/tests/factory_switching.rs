@@ -32,7 +32,7 @@ fn two() -> (Fakes, Factories, String, String) {
     make(&mut f, &fakes, "Issue tracker factory", "/home/issues", "/code/app", "software");
     let first = f.open_id().to_string();
     say(&mut f, FactoryCommand::Board(Command::CaptureIdea { title: "Fix the login".into() }));
-    make(&mut f, &fakes, "SEO factory", "/home/seo", "/code/site", "seo-article");
+    make(&mut f, &fakes, "SEO factory", "/home/seo", "/code/site", "software");
     let second = f.open_id().to_string();
     say(&mut f, FactoryCommand::Board(Command::CaptureIdea { title: "Write the pricing article".into() }));
     (fakes, f, first, second)

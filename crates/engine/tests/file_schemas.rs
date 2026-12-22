@@ -45,7 +45,7 @@ fn the_checked_in_schemas_are_the_engines_own() {
 fn every_shipped_template_and_this_repos_own_files_pass_their_schema() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let blueprint = blueprint_schema();
-    for file in ["default_blueprint.toml", "software.toml", "seo_article.toml"] {
+    for file in ["default_blueprint.toml", "software.toml"] {
         let text = std::fs::read_to_string(root.join("src").join(file)).unwrap();
         assert_eq!(violations(&blueprint, &text), Vec::<String>::new(), "{file}");
     }

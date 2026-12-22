@@ -58,7 +58,7 @@ _Avoid_: Onboarding, configuration, wizard
 
 **Template**:
 A ready-made way of working someone starts from and changes.
-Shipped: Software, and SEO article (a brief to a saved article).
+Shipped: Software.
 _Avoid_: Preset, boilerplate
 
 **Skill**:

@@ -24,6 +24,19 @@ const STEPS = ["Reading README.md", "Reading package.json", "Looking at the last
 const STEP_MS = 900;
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** What the demo drafts for a folder without Git: work that is saved to a folder. */
+const FOLDER_BLUEPRINT = `version = 2
+
+[blueprints.document]
+labels = ["document"]
+deliver = "folder"
+
+[[blueprints.document.steps]]
+name = "Draft"
+do = "Turn the brief on the card into a finished document."
+check = ["It answers the brief"]
+`;
+
 export function createSetup(board: Board) {
   const listeners = new Set<(news: SetupNews) => void>();
   const tell = (news: SetupNews) => listeners.forEach((l) => l(news));
@@ -111,7 +124,7 @@ export function createSetup(board: Board) {
       return tell({ type: "changed" });
     }
     const first = !board.read("blueprint.toml") && !files["blueprint.toml"];
-    files = first ? fromTemplate(board.hasGit() ? "software" : "seo-article") : revise(words);
+    files = !first ? revise(words) : board.hasGit() ? fromTemplate("software") : { "blueprint.toml": FOLDER_BLUEPRINT };
     draft = {
       ...draft,
       repo,
