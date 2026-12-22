@@ -122,7 +122,7 @@ mod tests {
         let f = folder();
         f.write(3, 1, "ui/a.png", b"png").unwrap();
         let path = f.local_path(3, 1, "ui/a.png").unwrap();
-        assert!(path.starts_with(&f.local_root().unwrap()) && path.ends_with("card-3/run-1/ui/a.png"), "{path}");
+        assert!(path.starts_with(&f.local_root().unwrap()) && path.replace('\\', "/").ends_with("card-3/run-1/ui/a.png"), "{path}");
         assert_eq!(std::fs::read(&path).unwrap(), b"png");
         assert_eq!(f.local_path(3, 1, "ui/missing.png"), None);
         assert_eq!(f.local_path(3, 1, "../run-2/x"), None);

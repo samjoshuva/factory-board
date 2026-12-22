@@ -41,7 +41,8 @@ jobs:
       - run: node scripts/check-version.mjs
       - run: pnpm build
       - run: cargo test --test file_schemas
-      - run: cargo test
+      # Every test target runs, so one failure does not hide the next.
+      - run: cargo test --no-fail-fast
       # An installer to try before there is a Linux release: download it from the run's page.
       - name: Build the Ubuntu package
         if: runner.os == 'Linux'

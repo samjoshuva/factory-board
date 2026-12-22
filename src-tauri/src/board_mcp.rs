@@ -152,9 +152,9 @@ fn unreachable_board(why: impl std::fmt::Display) -> ToolReply {
 }
 
 /// Send one call to the app and wait for its answer.
-fn forward(socket: &Path, tool: &str, input: &str) -> ToolReply {
+fn forward(socket: &Path, token: &str, tool: &str, input: &str) -> ToolReply {
     let send = || -> std::io::Result<String> {
-        let mut stream = channel::connect(socket, &std::env::var(TOKEN_ENV).unwrap_or_default())?;
+        let mut stream = channel::connect(socket, token)?;
         writeln!(stream, "{}", json!({"tool": tool, "input": input}))?;
         let mut answer = String::new();
         BufReader::new(stream).read_line(&mut answer)?;
@@ -180,9 +180,10 @@ pub fn maybe_run_as_server(args: &[String]) -> Option<i32> {
     let (Some(socket), Some(names)) = (args.get(2), args.get(3)) else { return Some(1) };
     let tools: Vec<Tool> = names.split(',').filter_map(Tool::from_name).collect();
     let socket = PathBuf::from(socket);
+    let token = std::env::var(TOKEN_ENV).unwrap_or_default();
     let mut out = std::io::stdout();
     for line in std::io::stdin().lock().lines().map_while(Result::ok) {
-        if let Some(answer) = handle(&line, &tools, &mut |tool, input| forward(&socket, tool, input)) {
+        if let Some(answer) = handle(&line, &tools, &mut |tool, input| forward(&socket, &token, tool, input)) {
             if writeln!(out, "{answer}").and_then(|()| out.flush()).is_err() {
                 break;
             }
@@ -417,14 +418,14 @@ mod tests {
     #[test]
     fn a_call_crosses_the_socket_and_the_socket_goes_with_the_run() {
         let bridge = Bridge::start(|tool, input| ToolReply { text: format!("{tool} {input}"), is_error: false }).unwrap();
-        let path = bridge.path.clone();
+        let (path, token) = (bridge.path.clone(), bridge.token.clone());
 
-        let reply = forward(&path, "read_board", "{}");
+        let reply = forward(&path, &token, "read_board", "{}");
         assert_eq!((reply.text.as_str(), reply.is_error), ("read_board {}", false));
 
         drop(bridge);
         assert!(!path.exists());
-        assert!(forward(&path, "read_board", "{}").is_error);
+        assert!(forward(&path, &token, "read_board", "{}").is_error);
     }
 
     #[test]
