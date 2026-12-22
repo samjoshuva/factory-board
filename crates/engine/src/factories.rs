@@ -178,6 +178,7 @@ impl Factories {
         let mut this = Self { ports, store, index, engine, draft_token: None };
         this.tell_the_board_its_codebases()?;
         this.recover_draft_setup()?;
+        this.recover_draft_template()?;
         Ok(this)
     }
 

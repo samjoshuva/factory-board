@@ -707,7 +707,7 @@ Turn that into the files the board runs on, so that work goes the way they descr
 5. Never write a credential, password or token in any file. If a delivery needs one, name it in `secrets`.\n\n",
         );
         out.push_str(GUIDE);
-        out.push_str("\n# Two complete examples\n\n");
+        out.push_str("\n# A complete example\n\n");
         for t in crate::templates::ALL {
             out.push_str(&format!("{} ({})\n```toml\n{}\n```\n\n", t.name, t.summary, t.text.trim_end()));
         }

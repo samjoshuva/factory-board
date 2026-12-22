@@ -40,14 +40,6 @@ pub const ALL: &[Template] = &[
         skills: &[skill!("software", "plan-ticket", "SKILL.md", "plan-outline.md"), skill!("software", "triage-bug", "SKILL.md"), skill!("software", "build-ticket", "SKILL.md")],
         rubrics: &crate::rubrics::RubricKind::ALL,
     },
-    Template {
-        id: "seo-article",
-        name: "SEO article",
-        summary: "Turn a brief into a draft, check it against a list, and save it to a folder once you approve.",
-        text: include_str!("seo_article.toml"),
-        skills: &[skill!("seo-article", "read-seo-brief", "SKILL.md"), skill!("seo-article", "write-seo-article", "SKILL.md", "article-structure.md")],
-        rubrics: &[],
-    },
 ];
 
 /// A Template as the app lists it: its steps, shown before anything is written.

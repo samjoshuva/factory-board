@@ -57,7 +57,7 @@ fn onward(b: &Blueprint, from: Option<&str>) -> Vec<String> {
 
 #[test]
 fn the_shipped_blueprints_are_ones_the_board_can_run() {
-    for text in [DEFAULT_BLUEPRINT, include_str!("../src/software.toml"), include_str!("../src/seo_article.toml")] {
+    for text in [DEFAULT_BLUEPRINT, include_str!("../src/software.toml")] {
         parse(text).unwrap();
     }
     let file = parse(DEFAULT_BLUEPRINT).unwrap();
