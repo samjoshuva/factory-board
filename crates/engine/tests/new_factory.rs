@@ -193,7 +193,7 @@ fn a_second_factory_is_added_beside_one_that_has_work() {
     say(&mut f, FactoryCommand::SetDraftHome { home: DraftHome::Local { folder: "/home/seo".into() } });
     say(&mut f, FactoryCommand::SetDraftFactory { name: "SEO factory".into(), description: String::new() });
     say(&mut f, FactoryCommand::SetDraftCodebases { codebases: vec![DraftCodebase { name: "site".into(), folder: "/code/site".into(), repo: None, owns: String::new() }] });
-    say(&mut f, FactoryCommand::ChooseDraftTemplate { template: "seo-article".into() });
+    say(&mut f, FactoryCommand::ChooseDraftTemplate { template: "software".into() });
     say(&mut f, FactoryCommand::ChooseDraftSource { source: SourceChoice::None });
     say(&mut f, FactoryCommand::ReviewDraft);
     say(&mut f, FactoryCommand::CreateFactory);
@@ -444,4 +444,22 @@ fn drafting_for_a_codebase_that_is_not_in_the_draft_is_refused() {
     let mut f = factories(&fakes);
     two(&mut f);
     assert!(refused(&mut f, FactoryCommand::DraftOwns { names: vec!["ghost".into()] }).contains("ghost"));
+}
+
+#[test]
+fn a_draft_that_chose_a_template_that_no_longer_ships_opens_to_choose_again() {
+    use factory_board_engine::ports::FactoryStore;
+    let fakes = Fakes::new();
+    let mut f = factories(&fakes);
+    filled(&mut f);
+    drop(f);
+    let mut index = fakes.factory_store.load_index().unwrap().unwrap();
+    index.draft.as_mut().unwrap().template = Some("seo-article".into());
+    fakes.factory_store.save_index(&index).unwrap();
+
+    let again = factories(&fakes);
+    let v = view(&again);
+    assert_eq!(v.draft.template, None);
+    assert!(v.draft.step <= DraftStep::Blueprint);
+    assert_eq!(v.draft.name, "Issue tracker factory");
 }

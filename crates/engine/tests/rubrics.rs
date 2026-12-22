@@ -74,7 +74,6 @@ fn the_software_template_writes_the_default_rubrics_into_the_project() {
     for kind in RubricKind::ALL {
         assert!(files.contains(&kind.path()), "{files:?}");
     }
-    assert!(!setup_files("seo-article").iter().any(|f| f.starts_with(".claude/rubrics")));
 }
 
 const OWN: &str = "---\nlabels: shows, does_not_show, cannot_tell\n---\nCHECK THE FILE NAME LITERALLY.\n";

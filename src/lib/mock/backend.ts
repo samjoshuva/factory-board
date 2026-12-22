@@ -1,12 +1,9 @@
 import softwareToml from "../../../crates/engine/src/software.toml?raw";
 import { applyChecker, applyStep, reshapeStep } from "@/lib/mock/stepEdit";
 import { OLD_FORMAT, outlineFlows, readFlows, writeFlows } from "@/lib/mock/blueprintFile";
-import seoArticleToml from "../../../crates/engine/src/seo_article.toml?raw";
 import planTicket from "../../../crates/engine/src/template_skills/software/plan-ticket/SKILL.md?raw";
 import triageBug from "../../../crates/engine/src/template_skills/software/triage-bug/SKILL.md?raw";
 import buildTicket from "../../../crates/engine/src/template_skills/software/build-ticket/SKILL.md?raw";
-import readSeoBrief from "../../../crates/engine/src/template_skills/seo-article/read-seo-brief/SKILL.md?raw";
-import writeSeoArticle from "../../../crates/engine/src/template_skills/seo-article/write-seo-article/SKILL.md?raw";
 import type {
   DeliveryFigures,
   StopKind,
@@ -326,7 +323,6 @@ export function createMock() {
     'this card\'s labels match more than one blueprint ("docs" and "software"). Fix: remove one of those labels from the issue.';
   const TEMPLATES = [
     { id: "software", name: "Software", summary: "Build a small fix straight away or plan the rest first, prove it with checks, review it and merge the pull request.", text: softwareToml, skills: [["plan-ticket", planTicket, ["plan-outline.md"]], ["triage-bug", triageBug, []], ["build-ticket", buildTicket, []]] as TemplateSkill[] },
-    { id: "seo-article", name: "SEO article", summary: "Turn a typed brief into a draft, score it against a checklist, approve it and save it to a folder.", text: seoArticleToml, skills: [["read-seo-brief", readSeoBrief, []], ["write-seo-article", writeSeoArticle, ["article-structure.md"]]] as TemplateSkill[] },
   ];
   /** The built-in Blueprint, or that plus a second one for `?demo=blueprints`. */
   const defaultBlueprintFull = (): string => {

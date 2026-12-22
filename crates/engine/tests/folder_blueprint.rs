@@ -1,5 +1,6 @@
-//! The SEO article Template: a typed brief goes through drafting, a check of the draft and your review
-//! to a saved folder, in a folder Project with no Git, GitHub or password.
+//! Work saved to a folder: a typed brief goes through drafting, a check of the draft and your review,
+//! in a folder Project with no Git, GitHub or password. The Blueprint is one an earlier version
+//! copied into projects (the SEO article), which must go on loading and running.
 
 use factory_board_engine::done_check::{DoneAnswer, DoneState};
 use factory_board_engine::fakes::{Fakes, ScriptedRun};
@@ -13,6 +14,24 @@ fn full(path: &str) -> String {
 
 const NOTES: &str = "/notes";
 const CARD_DIR: &str = "/notes-cards/card-7";
+const COPIED: &str = r#"version = 2
+
+[blueprints.seo-article]
+labels = ["article", "seo"]
+deliver = "folder"
+
+[[blueprints.seo-article.steps]]
+name = "Draft"
+do = "Turn the brief on the card into a finished article in article.md. If a note from the writer is attached, change the draft to answer it."
+skills = ["read-seo-brief", "write-seo-article"]
+check = [
+  "article.md has one H1, and it names the target keyword",
+  "It has a short intro, sections that answer the brief for its audience and a closing call to action",
+  "Every claim or figure names a source",
+  "The length is within what the brief asked for",
+  "The last line is a meta description of at most 155 characters",
+]
+"#;
 
 fn board() -> (Fakes, Engine) {
     let fakes = Fakes::new();
@@ -26,10 +45,12 @@ fn board() -> (Fakes, Engine) {
         kind: Default::default(),
         created_at: 0, origin: Default::default(),
     });
+    fakes.repo.put("blueprint.toml", COPIED);
+    for name in ["read-seo-brief", "write-seo-article"] {
+        fakes.repo.put(&format!(".claude/skills/{name}/SKILL.md"), &format!("---\nname: {name}\ndescription: Ours.\n---\nOur way.\n"));
+    }
     let mut engine = Engine::new(fakes.ports(1)).unwrap();
     engine.dispatch(Command::ConnectFolder { folder: NOTES.into() }).unwrap();
-    engine.dispatch(Command::StandardSetup { repo: NOTES.into(), template: "seo-article".into() }).unwrap();
-    engine.dispatch(Command::AcceptSetup { repo: NOTES.into(), number: 1 }).unwrap();
     assert_eq!(engine.blueprint_problem(NOTES), None);
     engine.dispatch(Command::Tick { repo: NOTES.into() }).unwrap();
     (fakes, engine)

@@ -7,7 +7,7 @@ Factory is in beta, for Macs with Apple silicon. [Download it](https://factory.d
 ## Start
 
 1. **Say where the work is.** A folder on this computer, with or without Git, or a GitHub repo. GitHub is optional.
-2. **Say how you work**, in your own words: "Anything bigger than a typo gets a short plan I read first. It is done when the tests pass. I look at it before it is merged." Claude Code reads the project and drafts the steps, the checks, the skills and where it stops for you. That is one agent run. The ready-made ones, Software and SEO article, cost nothing.
+2. **Say how you work**, in your own words: "Anything bigger than a typo gets a short plan I read first. It is done when the tests pass. I look at it before it is merged." Claude Code reads the project and drafts the steps, the checks, the skills and where it stops for you. That is one agent run. The ready-made one, Software, costs nothing.
 3. **Read it back** in plain sentences and say what is wrong, until it is right. Nothing is written to your project before you press **Use this**. Then it is a few files in the project: `blueprint.toml`, `project.toml` (the Codebase file; Git projects) and `.claude/skills`. They are not committed for you.
 4. **Write down the first piece of work.** It goes through those steps.
 

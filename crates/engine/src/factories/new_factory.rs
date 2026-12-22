@@ -295,6 +295,19 @@ impl FactoryDraft {
     }
 }
 
+impl Factories {
+    /// A saved draft may name a Template this version no longer ships: the choice is dropped and
+    /// the person is taken back to make it again, keeping the rest.
+    pub(super) fn recover_draft_template(&mut self) -> Result<(), EngineError> {
+        let Some(draft) = self.index.draft.as_mut().filter(|d| d.template.as_deref().is_some_and(|id| template_of(id).is_err())) else { return Ok(()) };
+        draft.template = None;
+        draft.reviewed = None;
+        draft.step = draft.step.min(DraftStep::Blueprint);
+        draft.furthest = draft.furthest.min(DraftStep::Blueprint);
+        self.store.save_index(&self.index)
+    }
+}
+
 fn template_of(id: &str) -> Result<&'static crate::templates::Template, EngineError> {
     crate::templates::ALL
         .iter()
