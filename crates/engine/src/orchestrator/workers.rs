@@ -160,10 +160,7 @@ impl Engine {
     /// Later since it was asked for is dropped, with a note on the Card: the founder's move wins.
     pub fn take_workers(&mut self) -> Vec<WorkerStart> {
         let queued = std::mem::take(&mut *self.workers.lock().unwrap());
-        // Switched off since it was asked for: nothing it asked for starts.
-        if !self.state.orchestrator.enabled {
-            return vec![];
-        }
+        // Switching it off empties the queue, so what is here while it is off was asked for in the chat.
         let mut next = self.state.clone();
         let mut kept = vec![];
         let mut dropped = false;

@@ -1522,6 +1522,15 @@ pub enum Command {
     /// The founder gives the Orchestrator a standing instruction. Recorded, wakes it and goes into
     /// every later turn.
     SendInstruction { text: String },
+    /// The founder writes to the Orchestrator in the chat, about `card` if they are looking at one.
+    /// Answered by a turn, also while it is off.
+    SendMessage {
+        text: String,
+        #[serde(default)]
+        card: Option<CardId>,
+    },
+    /// The founder drops a standing instruction, by its message's number.
+    DropInstruction { message: u64 },
     /// The founder asks what is stuck. The board answers at once and the Orchestrator is woken.
     AskWhatIsStuck,
     /// Put a card in or out of Later. Only its owner does this.
@@ -1820,6 +1829,8 @@ pub enum Event {
     OrchestratorSettingsChanged,
     QuestionAnswered { card: CardId, question: u64 },
     InstructionRecorded,
+    /// The founder's message is in the conversation, or an instruction in it no longer holds.
+    MessageRecorded,
     /// Each Card that cannot go on by itself, with its reason.
     StuckReported { stuck: Vec<crate::StuckCard> },
     ToolAnswered { actor: crate::Actor, tool: String, text: String, is_error: bool },

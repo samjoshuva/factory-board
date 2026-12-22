@@ -1,9 +1,9 @@
 //! What the founder says to the Orchestrator, and what it says back.
 //!
-//! An instruction ("do the login work first") is recorded, wakes the Orchestrator and is part of
-//! every later turn's prompt, so a fresh session honours it as much as a resumed one. Asking what is
-//! stuck is answered at once from the board (each stuck Card with its reason) and also wakes it. These
-//! are recorded messages, not a chat: nothing here waits on a reply.
+//! A message is part of a conversation: it starts a turn, also while the Orchestrator is off, and the
+//! turn is given what both sides said before. One the founder means to last becomes an instruction
+//! (`keep_instruction`), which is part of every later turn's prompt until the founder drops it. Asking
+//! what is stuck is answered at once from the board (each stuck Card with its reason) and also wakes it.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -22,6 +22,8 @@ pub enum MessageFrom {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MessageKind {
+    /// Something the founder wrote in the chat, dealt with once.
+    Message,
     /// A standing instruction.
     Instruction,
     /// The founder asked what is stuck.
@@ -37,6 +39,9 @@ pub struct OrchestratorMessage {
     pub from: MessageFrom,
     pub kind: MessageKind,
     pub text: String,
+    /// The Card the founder was looking at when they wrote it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card: Option<CardId>,
 }
 
 /// A Card that cannot go on by itself, and why.
@@ -64,6 +69,27 @@ pub(crate) fn instruction_notes(messages: &[OrchestratorMessage]) -> String {
     out
 }
 
+/// Messages of the conversation a turn is given, and how much of each.
+const CONVERSATION_KEPT: usize = 20;
+const CONVERSATION_CLIP: usize = 2000;
+
+/// What both sides said, for a turn that answers the founder. A turn is a fresh session, so this is
+/// how "yes, do that" means something to it.
+pub(crate) fn conversation_notes(messages: &[OrchestratorMessage]) -> String {
+    if messages.len() < 2 {
+        return String::new();
+    }
+    let mut out = String::from(
+        "\nYour conversation with the founder so far, oldest first. It is there so you know what they mean. What they asked before their newest message has been dealt with: never do it a second time.\n",
+    );
+    for m in messages.iter().skip(messages.len().saturating_sub(CONVERSATION_KEPT)) {
+        let who = if m.from == MessageFrom::Founder { "The founder" } else { "You" };
+        let text: String = m.text.chars().take(CONVERSATION_CLIP).collect();
+        out.push_str(&format!("- {who}: {}\n", super::questions::in_message(&text)));
+    }
+    out
+}
+
 impl Engine {
     /// Every message, oldest first.
     pub fn orchestrator_messages(&self) -> Vec<OrchestratorMessage> {
@@ -76,8 +102,12 @@ impl Engine {
     }
 
     fn say(&self, next: &mut BoardState, from: MessageFrom, kind: MessageKind, text: String) {
+        self.say_about(next, from, kind, text, None);
+    }
+
+    fn say_about(&self, next: &mut BoardState, from: MessageFrom, kind: MessageKind, text: String, card: Option<CardId>) {
         let id = next.orchestrator.messages.iter().map(|m| m.id).max().unwrap_or(0) + 1;
-        next.orchestrator.messages.push(OrchestratorMessage { id, at: self.ports.clock.now_unix(), from, kind, text });
+        next.orchestrator.messages.push(OrchestratorMessage { id, at: self.ports.clock.now_unix(), from, kind, text, card });
     }
 
     pub(crate) fn send_instruction(&self, next: &mut BoardState, text: &str) -> Result<Vec<Event>, EngineError> {
@@ -88,6 +118,81 @@ impl Engine {
         self.say(next, MessageFrom::Founder, MessageKind::Instruction, text.to_string());
         self.wake_for(next, "The founder gave you a new standing instruction; see the list above.".into(), true);
         Ok(vec![Event::InstructionRecorded])
+    }
+
+    /// The founder writes in the chat. What would keep it from being answered is refused here, where
+    /// they see it, rather than left waiting in silence.
+    pub(crate) fn send_message(&self, next: &mut BoardState, text: &str, card: Option<CardId>) -> Result<Vec<Event>, EngineError> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(EngineError::Invalid("the message is empty. Fix: write something first.".into()));
+        }
+        if let Some(id) = card.filter(|id| !next.cards.iter().any(|c| c.id == *id)) {
+            return Err(Self::no_card(id));
+        }
+        let repo = next.orchestrator.repo.clone().or_else(|| next.project.as_ref().map(|p| p.folder.clone())).or_else(|| self.project_folder.clone());
+        let repo = repo.ok_or_else(|| EngineError::Invalid("there is no Codebase to work in yet. Fix: connect one first.".into()))?;
+        self.project_config(&repo)?;
+        if let Some(why) = next.orchestrator.limit_reached(self.ports.clock.now_unix() / super::SECONDS_PER_DAY) {
+            return Err(EngineError::Invalid(why));
+        }
+        next.orchestrator.repo = Some(repo);
+        // Speaking to it is trying again, as waking it by hand is.
+        next.orchestrator.failure = None;
+        next.orchestrator.failures = 0;
+        self.say_about(next, MessageFrom::Founder, MessageKind::Message, text.to_string(), card);
+        let about = card.map(|id| format!("(They are looking at Card #{id}: call read_card on it first.)\n")).unwrap_or_default();
+        next.orchestrator.wakes.push(super::Wake { at: self.ports.clock.now_unix(), text: format!("{about}{text}"), founder: true, chat: true });
+        Ok(vec![Event::MessageRecorded])
+    }
+
+    /// The founder drops a standing instruction: it stays in the conversation and holds no longer.
+    pub(crate) fn drop_instruction(&self, next: &mut BoardState, message: u64) -> Result<Vec<Event>, EngineError> {
+        let kept = next.orchestrator.messages.iter_mut().find(|m| m.id == message && m.kind == MessageKind::Instruction);
+        let kept = kept.ok_or_else(|| EngineError::Invalid("that instruction is no longer kept.".into()))?;
+        kept.kind = MessageKind::Message;
+        Ok(vec![Event::MessageRecorded])
+    }
+
+    /// Keep the founder's newest message as a standing instruction. In their words, never its own.
+    pub(super) fn keep_instruction(&self, next: &mut BoardState) -> Result<String, String> {
+        if !next.orchestrator.answering() {
+            return Err("The founder wrote nothing in this turn, so there is nothing to keep.".into());
+        }
+        let newest = next.orchestrator.messages.iter_mut().rev().find(|m| m.from == MessageFrom::Founder && m.kind != MessageKind::Ask);
+        newest.ok_or("There is no message to keep.")?.kind = MessageKind::Instruction;
+        Ok("Kept. You are told it in every later turn.".into())
+    }
+
+    /// Add a Card the founder asked for in the chat. Always an Idea: what is built stays their choice.
+    pub(super) fn add_card(&mut self, next: &mut BoardState, args: &Value) -> Result<String, String> {
+        if !next.orchestrator.answering() {
+            return Err("Only the founder decides what is added to the board, and they asked for nothing in this turn.".into());
+        }
+        let title = args["title"].as_str().map(|t| defang(t.trim())).filter(|t| !t.is_empty()).ok_or("add_card needs a title.")?;
+        let mut body = args["text"].as_str().map(|t| defang(t.trim())).unwrap_or_default();
+        let criteria: Vec<String> = args["criteria"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|c| c.as_str().map(|c| defang(&c.split_whitespace().collect::<Vec<_>>().join(" "))))
+            .filter(|c| !c.is_empty())
+            .enumerate()
+            .map(|(i, c)| format!("{}. {c}", i + 1))
+            .collect();
+        if !criteria.is_empty() {
+            body = format!("{body}\n\n## Acceptance criteria\n\n{}", criteria.join("\n")).trim().to_string();
+        }
+        let events = self.apply(next, crate::Command::CaptureIdea { title }).map_err(|e| e.to_string())?;
+        let id = match events.first() {
+            Some(Event::CardCaptured { card }) => card.id,
+            Some(Event::SameNameFound { label, .. }) => return Err(format!("{label} already has that name, so nothing was added. Tell the founder.")),
+            _ => return Err("The board added nothing.".into()),
+        };
+        if !body.is_empty() {
+            self.apply(next, crate::Command::SetBody { card: id, body }).map_err(|e| e.to_string())?;
+        }
+        Ok(format!("Added card #{id} to the Inbox as an Idea. The founder promotes it when they want it built."))
     }
 
     pub(crate) fn ask_what_is_stuck(&self, next: &mut BoardState) -> Result<Vec<Event>, EngineError> {

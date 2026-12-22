@@ -1341,9 +1341,11 @@ export interface OrchestratorMessage {
   id: number;
   at: number;
   from: "founder" | "orchestrator";
-  /** A standing instruction, your question about what is stuck, or an answer. */
-  kind: "instruction" | "ask" | "reply";
+  /** Something you wrote, one of those kept for every later turn, your question about what is stuck, or an answer. */
+  kind: "message" | "instruction" | "ask" | "reply";
   text: string;
+  /** The card you were looking at when you wrote it. */
+  card?: number | null;
 }
 
 /** The Orchestrator's switch and how its last turn went. */
@@ -1358,8 +1360,13 @@ export interface OrchestratorState {
   last_turn_at: number | null;
   /** Recorded messages, oldest first. */
   messages: OrchestratorMessage[];
+  /** What it has yet to hear; `chat` marks something you wrote that no turn has taken up. */
+  wakes?: { chat?: boolean }[];
   status: OrchestratorStatus;
 }
+
+/** The number the Orchestrator's own run goes by; no card has it. */
+const ORCHESTRATOR_RUN = 0;
 
 export const orchestrator = {
   set: (repo: string, enabled: boolean): Promise<OrchestratorState> =>
@@ -1367,11 +1374,31 @@ export const orchestrator = {
   wake: (): Promise<OrchestratorState> => (mock ? mock.orchestrator.wake() : invoke<OrchestratorState>("wake_orchestrator")),
   status: (): Promise<OrchestratorState> => (mock ? mock.orchestrator.status() : invoke<OrchestratorState>("orchestrator_status")),
   agents: (): Promise<AgentChoice[]> => (mock ? mock.orchestrator.agents() : invoke<AgentChoice[]>("orchestrator_agents")),
-  /** A standing instruction. It is recorded, wakes the Orchestrator and holds for every later turn. */
-  instruct: async (text: string): Promise<OrchestratorState> => {
-    if (mock) return mock.orchestrator.instruct(text);
-    await invoke("dispatch", { command: { type: "send_instruction", text } });
+  /** Write in the chat, about `card` if you are looking at one. It is answered also while the Orchestrator is off. */
+  send: async (text: string, card: number | null): Promise<OrchestratorState> => {
+    if (mock) return mock.orchestrator.send(text, card);
+    await invoke("dispatch", { command: { type: "send_message", text, card } });
     return invoke<OrchestratorState>("orchestrator_status");
+  },
+  /** A kept instruction, by its message's id, no longer holds. */
+  dropInstruction: async (message: number): Promise<OrchestratorState> => {
+    if (mock) return mock.orchestrator.dropInstruction(message);
+    await invoke("dispatch", { command: { type: "drop_instruction", message } });
+    return invoke<OrchestratorState>("orchestrator_status");
+  },
+  /** End the running turn. */
+  stop: async (): Promise<OrchestratorState> => {
+    if (mock) return mock.orchestrator.stop();
+    await invoke<boolean>("stop_run", { card: ORCHESTRATOR_RUN });
+    return invoke<OrchestratorState>("orchestrator_status");
+  },
+  /** What the running turn is doing, a line at a time. Returns an unsubscribe. */
+  onStep: (cb: (text: string) => void): (() => void) => {
+    if (mock) return mock.orchestrator.onStep(cb);
+    const pending = listen<{ type: string; card?: number; text?: string }>("run-event", (e) => {
+      if (e.payload.type === "run_progress" && e.payload.card === ORCHESTRATOR_RUN && e.payload.text) cb(e.payload.text);
+    });
+    return () => void pending.then((off) => off());
   },
   /** Ask what is stuck: the board answers at once with each stuck card and its reason. */
   askStuck: async (): Promise<OrchestratorState> => {

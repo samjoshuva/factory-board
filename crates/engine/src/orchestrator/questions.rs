@@ -70,6 +70,9 @@ pub struct Wake {
     pub text: String,
     /// The founder said it. Anything else is information.
     pub founder: bool,
+    /// The founder wrote it in the chat, so it is answered even while the Orchestrator is off.
+    #[serde(default)]
+    pub chat: bool,
 }
 
 const MESSAGE_CLOSE: &str = "</message>";
@@ -116,13 +119,13 @@ impl Engine {
         let o = &self.state.orchestrator;
         // A failure is often the agent's service being away for a while: it tries again later.
         let may = o.failure.is_none() || o.tries_again_at().is_some_and(|at| self.ports.clock.now_unix() >= at);
-        o.enabled && !o.working && !self.usage_paused() && may && !o.wakes.is_empty()
+        (if o.enabled { !o.wakes.is_empty() } else { o.asked() }) && !o.working && !self.usage_paused() && may
     }
 
     pub(crate) fn wake_for(&self, next: &mut BoardState, text: String, founder: bool) {
         // The same news twice in one batch is one wake.
         if next.orchestrator.enabled && !next.orchestrator.wakes.iter().any(|w| w.text == text && w.founder == founder) {
-            next.orchestrator.wakes.push(Wake { at: self.ports.clock.now_unix(), text, founder });
+            next.orchestrator.wakes.push(Wake { at: self.ports.clock.now_unix(), text, founder, chat: false });
         }
     }
 

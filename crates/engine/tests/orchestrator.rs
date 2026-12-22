@@ -156,7 +156,7 @@ fn the_run_is_read_only_in_a_throwaway_checkout_of_the_base_branch_with_the_boar
             "read_stuck",
             "reply_to_founder",
             "hold_back",
-            "record_lesson"
+            "record_lesson", "add_card", "keep_instruction"
         ]
     );
 }
