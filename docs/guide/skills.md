@@ -14,7 +14,7 @@ Open **Skills** in the sidebar to:
 - Copy in one already installed on your Mac.
 - See which steps use it.
 
-Then name it in a step, with `skills = ["release-notes"]`, or ask for it in **How you work**. Each run is given the whole skill, so you do not depend on the agent finding it.
+Then name it in a step, with `skills = ["release-notes"]`, or ask for it in **Blueprint**. Each run is given the whole skill, so you do not depend on the agent finding it.
 
 A card keeps the version it started with. If you edit a skill, cards already under way do not change until you move them to the newer version.
 

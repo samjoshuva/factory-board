@@ -13,7 +13,7 @@ const GROUPS: { label: string; rows: { keys: string[]; text: string }[] }[] = [
       { keys: ["g", "s"], text: "Specs" },
       { keys: ["g", "a"], text: "Activity" },
       { keys: ["g", "t"], text: "Retro" },
-      { keys: ["g", "w"], text: "How you work" },
+      { keys: ["g", "w"], text: "Blueprint" },
       { keys: ["g", ","], text: "Settings" },
       { keys: ["g", "p"], text: "Settings: project file" },
       { keys: ["g", "o"], text: "Settings: Orchestrator" },
@@ -37,7 +37,7 @@ const GROUPS: { label: string; rows: { keys: string[]; text: string }[] }[] = [
     rows: [
       { keys: ["⌘", "K"], text: "Search and commands" },
       { keys: ["c"], text: "Add work" },
-      { keys: ["/"], text: "Say what to change, on How you work" },
+      { keys: ["/"], text: "Say what to change, on Blueprint" },
       { keys: ["a"], text: "Show or hide Run activity" },
       { keys: ["?"], text: "This sheet" },
     ],

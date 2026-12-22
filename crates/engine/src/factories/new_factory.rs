@@ -163,6 +163,10 @@ pub struct DraftFile {
 pub struct FactoryDraft {
     pub start: DraftStart,
     pub step: DraftStep,
+    /// The furthest step the person has been to. An answer filled in for them past it has not
+    /// been read yet, so the rail does not call it done. A draft kept before this was is not held back.
+    #[serde(default = "last_step")]
+    pub furthest: DraftStep,
     pub home: Option<DraftHome>,
     pub name: String,
     pub description: String,
@@ -197,6 +201,10 @@ pub struct FactoryDraft {
 
 fn yes() -> bool {
     true
+}
+
+fn last_step() -> DraftStep {
+    DraftStep::Review
 }
 
 /// The words-and-agent draft of the Blueprint, as a person reads it; the files themselves are
@@ -353,6 +361,7 @@ impl Factories {
                 let mut draft = FactoryDraft {
                     start: start.clone(),
                     step: DraftStep::Home,
+                    furthest: DraftStep::Home,
                     home: None,
                     name: String::new(),
                     description: String::new(),
@@ -376,17 +385,10 @@ impl Factories {
                 if let DraftStart::Folder { folder } = &start {
                     self.fill_from_folder(&mut draft, &clean(folder))?;
                 }
-                let filled = matches!(draft.start, DraftStart::Folder { .. });
                 self.draft_token = None;
                 self.index.draft = Some(draft);
                 self.store.save_index(&self.index)?;
-                // A draft made from a folder is complete, so it opens at the review. What stops
-                // that is in the view's problems, and the draft stays on the last step before it.
-                if filled {
-                    if let Ok(events) = self.review() {
-                        return Ok(events);
-                    }
-                }
+                // However much the start filled in, the person goes through it one step at a time.
                 Ok(vec![FactoryEvent::DraftChanged { step: self.draft_mut()?.step }])
             }
             C::DiscardDraft => {
@@ -405,6 +407,7 @@ impl Factories {
                 // Going back keeps what was entered; only the review has to be read again.
                 draft.reviewed = None;
                 draft.step = step;
+                draft.furthest = draft.furthest.max(step);
                 self.store.save_index(&self.index)?;
                 Ok(vec![FactoryEvent::DraftChanged { step }])
             }
@@ -688,7 +691,7 @@ impl Factories {
 
     /// One folder: it is the home and the only Codebase, the Factory is named after it, work
     /// goes through the Software Template, and work comes from the folder's GitHub repo when it
-    /// has one and the person is signed in. Every answer can be changed before Create.
+    /// has one and the person is signed in. Each answer waits in its own step to be read or changed.
     fn fill_from_folder(&self, draft: &mut FactoryDraft, folder: &str) -> Result<(), EngineError> {
         if folder.is_empty() {
             return refuse("no folder was chosen. Fix: choose the folder the Factory builds in.");
@@ -706,7 +709,6 @@ impl Factories {
             .then(|| self.ports.repo.read(folder, ".git/config").ok().flatten())
             .flatten()
             .and_then(|config| github_origin(&config));
-        draft.step = DraftStep::Source;
         draft.home = Some(DraftHome::Local { folder: folder.to_string() });
         draft.name = format!("{leaf} factory");
         draft.source = Some(if repo.is_some() { SourceChoice::Github } else { SourceChoice::None });
@@ -862,6 +864,7 @@ impl Factories {
         let draft = self.draft_mut()?;
         draft.reviewed = Some(view.files);
         draft.step = DraftStep::Review;
+        draft.furthest = DraftStep::Review;
         self.store.save_index(&self.index)?;
         Ok(vec![FactoryEvent::DraftChanged { step: DraftStep::Review }])
     }

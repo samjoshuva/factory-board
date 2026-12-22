@@ -71,12 +71,14 @@ function held(step: DraftStep, view: DraftView | null): string | null {
 
 /** The step rail: where you are, what is done, and a way back to any step already reachable. */
 function Rail({ at, done, started, go, view }: { at: DraftStep; done: DraftStep[]; started: boolean; go: (step: DraftStep) => Promise<void>; view: DraftView | null }) {
-  const reachable = (i: number) => DRAFT_STEPS.slice(0, i).every((s) => done.includes(s));
+  // A step filled in for you is not done until you have been to it.
+  const seen = Math.max(DRAFT_STEPS.indexOf(view?.draft.furthest ?? "start"), DRAFT_STEPS.indexOf(at));
+  const reachable = (i: number) => i <= seen && DRAFT_STEPS.slice(0, i).every((s) => done.includes(s));
   return (
     <ol aria-label="New factory steps" className="flex flex-row gap-1 overflow-x-auto md:flex-col md:overflow-visible">
       {DRAFT_STEPS.map((step, i) => {
         const current = step === at;
-        const finished = done.includes(step) && !current && step !== "review";
+        const finished = i <= seen && done.includes(step) && !current && step !== "review";
         const canGo = started && !current && step !== "review" && reachable(i);
         return (
           <li key={step} aria-current={current ? "step" : undefined}>

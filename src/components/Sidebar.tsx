@@ -32,7 +32,7 @@ interface NavItem {
 const MAIN: NavItem[] = [
   { view: "review", label: "Morning review", icon: Inbox, shortcut: "g r" },
   { view: "kanban", label: "Board", icon: Columns3, shortcut: "g k" },
-  { view: "blueprints", label: "How you work", icon: Workflow, shortcut: "g w" },
+  { view: "blueprints", label: "Blueprint", icon: Workflow, shortcut: "g w" },
 ];
 
 /** Looked at now and then, so they wait behind "More". */

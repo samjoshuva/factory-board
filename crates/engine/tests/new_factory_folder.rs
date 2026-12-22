@@ -1,4 +1,4 @@
-//! The one-folder start: choose a folder, and the draft fills itself and opens at the review.
+//! The one-folder start: choose a folder, and each step is filled in, to go through one at a time.
 
 use factory_board_engine::fakes::Fakes;
 use factory_board_engine::{
@@ -24,20 +24,30 @@ fn origin(fakes: &Fakes, url: &str) {
 }
 
 #[test]
-fn one_folder_is_enough_to_reach_the_review_and_create() {
+fn one_folder_fills_every_step_and_is_gone_through_one_at_a_time() {
     let fakes = Fakes::new();
     let mut f = factories(&fakes);
     choose(&mut f, "/code/app/").unwrap();
 
     let v = view(&f);
-    assert_eq!(v.draft.step, DraftStep::Review, "{:?}", v.problems);
-    assert!(v.reviewed);
+    assert_eq!((v.draft.step, v.draft.furthest), (DraftStep::Home, DraftStep::Home));
+    assert!(!v.reviewed);
     assert_eq!(v.draft.name, "app factory");
     assert_eq!(v.draft.codebases[0].folder, CODE);
     assert_eq!(v.draft.template.as_deref(), Some("software"));
     assert!(v.files.iter().any(|x| x.path == ".factory/factory.toml"));
     assert!(fakes.repo.list_all().is_empty(), "nothing is written before Create");
 
+    for step in [DraftStep::Factory, DraftStep::Blueprint, DraftStep::Source] {
+        f.dispatch(FactoryCommand::GoToStep { step }).unwrap();
+        assert_eq!((view(&f).draft.step, view(&f).draft.furthest), (step, step));
+    }
+    // Going back does not forget what was read.
+    f.dispatch(FactoryCommand::GoToStep { step: DraftStep::Home }).unwrap();
+    assert_eq!((view(&f).draft.step, view(&f).draft.furthest), (DraftStep::Home, DraftStep::Source));
+
+    f.dispatch(FactoryCommand::ReviewDraft).unwrap();
+    assert!(view(&f).reviewed);
     f.dispatch(FactoryCommand::CreateFactory).unwrap();
     assert_eq!(f.list().last().unwrap().name, "app factory");
 }
@@ -84,8 +94,8 @@ fn a_blueprint_already_in_the_folder_is_kept() {
 
     let mut f = factories(&fakes);
     choose(&mut f, CODE).unwrap();
+    f.dispatch(FactoryCommand::ReviewDraft).unwrap();
     let v = view(&f);
-    assert_eq!(v.draft.step, DraftStep::Review, "{:?}", v.problems);
     assert!(!v.files.iter().any(|x| x.path == ".factory/blueprint.toml"));
 }
 
@@ -98,7 +108,7 @@ fn a_folder_that_already_holds_a_factory_is_linked() {
     let v = view(&f);
     assert_eq!(v.draft.name, "Theirs");
     assert!(matches!(v.draft.start, DraftStart::Link { .. }));
-    assert_ne!(v.draft.step, DraftStep::Review);
+    assert_eq!(v.draft.step, DraftStep::Home);
 }
 
 #[test]

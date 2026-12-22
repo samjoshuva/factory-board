@@ -1,10 +1,10 @@
 ---
-title: Change how you work
+title: Change your Blueprint
 description: See the steps your work goes through, and change them in your own words.
 group: Make it yours
-nav: How you work
+nav: Your Blueprint
 ---
-Open **How you work** in the sidebar. It is one list: what happens to a card, step by step. **File** shows the same thing as text.
+Open **Blueprint** in the sidebar. It is one list: what happens to a card, step by step. **File** shows the same thing as text.
 
 Each step says what is done there, and where it stops for you. The board adds three more by itself, which cannot be removed:
 
@@ -38,7 +38,7 @@ Write what should be different, such as "Add a step where I check the wording be
 
 ## Change a step
 
-Press the pencil on a step to change it where it sits: its name, who does it (Claude Code or you), what to do, the skills it follows, what must be true of the result, whether it waits for your approval, and when a card goes through it. Press **Add a step** under the list to add one. You see the change to `blueprint.toml` first, and nothing is written until you press **Write the file**.
+Press the pencil on a step to change it where it sits: its name, who does it (an agent or you), what to do, the skills it follows, what must be true of the result, whether it waits for your approval, and when a card goes through it. Press **Add a step** under the list to add one. You see the change to `blueprint.toml` first, and nothing is written until you press **Write the file**.
 
 The **More** menu on a step moves it up or down, adds a step after it, copies it or removes it.
 

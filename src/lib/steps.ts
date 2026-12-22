@@ -4,7 +4,7 @@ import type { Deliver, Step } from "@/lib/engine";
 export function stepSentence(s: Step, plan = false): string {
   if (s.do?.trim()) return s.do.trim();
   if (s.who === "you") return "Something only you can do.";
-  return plan ? "Claude Code reads the project and plans the work." : "Claude Code does the work.";
+  return plan ? "An agent reads the project and plans the work." : "An agent does the work.";
 }
 
 /** Why a step needs you, or null when it goes on by itself. Always "Stops ...", so a stop never has two names. */

@@ -1553,6 +1553,8 @@ export type DraftStart = { type: "scratch" } | { type: "link"; folder: string } 
 export interface FactoryDraft {
   start: DraftStart;
   step: DraftStep;
+  /** The furthest step the person has been to. What is filled in past it has not been read yet. */
+  furthest: DraftStep;
   home: DraftHome | null;
   name: string;
   description: string;

@@ -42,7 +42,7 @@ export function HowYouWorkView() {
       <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-4 py-3 sm:px-6">
         <div className="flex min-w-0 flex-1 basis-48 items-baseline gap-2">
           {folder && <span className="truncate text-sm text-muted-foreground">{repoName(folder)} /</span>}
-          <h1 className="shrink-0 text-xl font-semibold">How you work</h1>
+          <h1 className="shrink-0 text-xl font-semibold">Blueprint</h1>
         </div>
         {reading && (
           <div className="flex items-center gap-2">

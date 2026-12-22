@@ -60,6 +60,7 @@ const fail = (text: string): never => {
 const blank = (): FactoryDraft => ({
   start: { type: "scratch" },
   step: "home",
+  furthest: "home",
   home: null,
   name: "",
   description: "",
@@ -115,6 +116,8 @@ const has = (d: FactoryDraft, step: DraftStep): boolean => {
   }
 };
 
+const later = (a: DraftStep, b: DraftStep): DraftStep => (DRAFT_STEPS.indexOf(a) > DRAFT_STEPS.indexOf(b) ? a : b);
+
 const LABEL: Record<DraftStep, string> = {
   start: "Start",
   home: "Home",
@@ -164,6 +167,7 @@ export function createFactories(deps: Deps) {
     draft = {
       ...blank(),
       step: "blueprint",
+      furthest: "blueprint",
       home: { type: "local", folder: "/Users/demo/factories/issue-tracker" },
       name: "Issue tracker factory",
       description: "Everything that builds and ships the issue tracker.",
@@ -179,6 +183,7 @@ export function createFactories(deps: Deps) {
     draft = {
       ...blank(),
       step: "factory",
+      furthest: "factory",
       home: { type: "local", folder: "/Users/demo/factories/issue-tracker" },
       name: "Issue tracker factory",
       description: "Everything that builds and ships the issue tracker.",
@@ -354,7 +359,6 @@ export function createFactories(deps: Deps) {
           if (folder === LINKABLE) return dispatch({ type: "start_draft", start: { type: "link", folder } });
           const repo = demoFolderSlug(folder);
           Object.assign(next, {
-            step: "review",
             home: { type: "local", folder },
             name: `${leaf} factory`,
             codebases: [{ name: leaf, folder, ...(repo ? { repo } : {}), owns: "" }],
@@ -363,8 +367,6 @@ export function createFactories(deps: Deps) {
           });
         }
         draft = next;
-        // As in the engine: a draft made from a folder has been read into the review already.
-        if (c.start.type === "folder") draft.reviewed = view()!.files;
         return [{ type: "draft_changed", step: next.step === "start" ? "home" : next.step }];
       }
       case "discard_draft":
@@ -377,7 +379,7 @@ export function createFactories(deps: Deps) {
         if (c.step === "review") return fail("the review opens when you ask for it. Fix: press Review on the last step.");
         const missing = DRAFT_STEPS.slice(0, DRAFT_STEPS.indexOf(c.step)).find((s) => !hasStep(draft!, s));
         if (missing) return fail(`${LABEL[missing]} is not done yet. Fix: finish it before going on to ${LABEL[c.step]}.`);
-        draft = { ...draft, reviewed: null, step: c.step };
+        draft = { ...draft, reviewed: null, step: c.step, furthest: later(draft.furthest, c.step) };
         return [{ type: "draft_changed", step: c.step }];
       }
       case "set_draft_home": {
@@ -502,7 +504,7 @@ export function createFactories(deps: Deps) {
           if ((await deps.repos()).some((r) => r.full_name.toLowerCase() === `${deps.login}/${name}`))
             return fail(`a repo called ${name} already exists on your account. Fix: choose another name, or choose that repo as an existing home.`);
         }
-        draft = { ...draft!, reviewed: v.files, step: "review" };
+        draft = { ...draft!, reviewed: v.files, step: "review", furthest: "review" };
         return [{ type: "draft_changed", step: "review" }];
       }
       case "create_factory": {

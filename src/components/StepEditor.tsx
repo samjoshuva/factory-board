@@ -134,7 +134,7 @@ export function StepEditor({
               value={f.who}
               onChange={(who) => put({ who })}
               options={[
-                { value: "agent", label: "Claude Code" },
+                { value: "agent", label: "Agent" },
                 { value: "you", label: "You" },
               ]}
             />

@@ -49,7 +49,7 @@ const GO: { view: View; label: string; icon: LucideIcon; keys: string }[] = [
   { view: "specs", label: "Specs", icon: Layers, keys: "g s" },
   { view: "activity", label: "Activity", icon: ChartColumnBig, keys: "g a" },
   { view: "retro", label: "Retro", icon: Repeat2, keys: "g t" },
-  { view: "blueprints", label: "How you work", icon: Workflow, keys: "g w" },
+  { view: "blueprints", label: "Blueprint", icon: Workflow, keys: "g w" },
 ];
 
 const KEYS: Partial<Record<SettingsSection, string>> = { project: "g ,", file: "g p", skills: "g l", orchestrator: "g o" };
@@ -129,7 +129,7 @@ export function CommandPalette() {
         </CommandGroup>
         <CommandGroup heading="Go to">
           {GO.map((g) => (
-            <CommandItem key={g.view} value={`go to ${g.label}${g.view === "blueprints" ? " blueprint.toml steps" : ""}`} onSelect={done(() => navigate(g.view))}>
+            <CommandItem key={g.view} value={`go to ${g.label}${g.view === "blueprints" ? " how you work steps" : ""}`} onSelect={done(() => navigate(g.view))}>
               <g.icon aria-hidden />
               {g.label}
               <CommandShortcut>{g.keys}</CommandShortcut>

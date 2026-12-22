@@ -23,7 +23,7 @@ Press `g`, then the second key.
 | --- | --- |
 | `g` `r` | Morning review |
 | `g` `k` | Board |
-| `g` `w` | How you work |
+| `g` `w` | Blueprint |
 | `g` `a` | Activity |
 | `g` `s` | Specs |
 | `g` `t` | Retro |

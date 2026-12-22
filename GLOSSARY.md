@@ -53,7 +53,7 @@ One folder a Factory works in, with a sentence saying what it owns ("the React a
 _Avoid_: Project (people say it for the whole product, which is the Factory), repo (when Git is not meant)
 
 **Setup**:
-How a Factory comes to work the way its person does: they say it in their own words, an agent reads every Codebase and drafts the Blueprint, each Codebase's file and skills, and nothing is written until they accept. The app calls the result "How you work". Saying what to change later is the same Setup.
+How a Factory comes to work the way its person does: they say it in their own words, an agent reads every Codebase and drafts the Blueprint, each Codebase's file and skills, and nothing is written until they accept. The app shows the result on its Blueprint page. Saying what to change later is the same Setup.
 _Avoid_: Onboarding, configuration, wizard
 
 **Template**:
