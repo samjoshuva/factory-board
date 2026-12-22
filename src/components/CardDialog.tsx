@@ -1,12 +1,13 @@
 import { HeldForProject } from "@/components/ReadinessPanel";
 import { cardRef, engine } from "@/lib/engine";
+import { useUi } from "@/lib/ui";
 import { Markdown } from "@/components/Markdown";
 import { PromoteForm } from "@/components/PromoteForm";
 import { StartButton } from "@/components/StartButton";
 import { SpecTickets } from "@/components/SpecTickets";
 import { LapseNotice, ResultSent } from "@/components/SourceNotices";
 import { useEffect, useState } from "react";
-import { ArrowLeft, BookOpenText, Check, ExternalLink, Play, RefreshCw, RotateCcw, ShieldAlert } from "lucide-react";
+import { ArrowLeft, BookOpenText, Check, ExternalLink, MessageSquare, Play, RefreshCw, RotateCcw, ShieldAlert } from "lucide-react";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -706,6 +707,7 @@ export function CardDialog() {
   const shown = trail.length > 0 ? trail[trail.length - 1] : id;
   const { page } = useCardPage(shown);
   const board = useBoard();
+  const { discuss } = useUi();
   const stage = page ? board.stage(page.card) : null;
 
   return (
@@ -740,6 +742,9 @@ export function CardDialog() {
                   <CodebaseField key={`codebase-${shown}`} page={page} />
                   <StatusDot status={page.card.status} />
                   <StartButton page={page} />
+                  <Button size="sm" variant="outline" onClick={() => discuss(page.card.id)}>
+                    <MessageSquare aria-hidden /> Discuss
+                  </Button>
                   {page.card.status === "running" && stage === "building" && <StopRunButton cardId={shown} />}
                   <GateNotice page={page} />
                   {page.pending_approval && (

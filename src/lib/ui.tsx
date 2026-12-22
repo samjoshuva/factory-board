@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { navigate, openCard, openSettings, useRoute, type SettingsSection, type View } from "@/lib/route";
+import { closeCard, navigate, openCard, openSettings, useRoute, type SettingsSection, type View } from "@/lib/route";
 import { usePref } from "@/lib/prefs";
 
 // Adding work happens in the top bar's command panel, so `c` and every "Add work" button open it.
@@ -21,6 +21,11 @@ interface UiState {
   /** One panel sits beside the page at a time: run activity or the Orchestrator. */
   orchestratorOpen: boolean;
   toggleOrchestrator: () => void;
+  /** The card the next message to the Orchestrator is about. */
+  chatCard: number | null;
+  setChatCard: (id: number | null) => void;
+  /** Close the card and open the chat about it. */
+  discuss: (id: number) => void;
   sidebarCollapsed: boolean;
   toggleSidebar: () => void;
   focusedId: number | null;
@@ -80,6 +85,15 @@ export function UiProvider({ children }: { children: React.ReactNode }) {
   const toggleSidebar = useCallback(() => setSidebar(sidebar === "open" ? "collapsed" : "open"), [sidebar, setSidebar]);
   const toggleActivity = useCallback(() => setPanel(panel === "activity" ? "none" : "activity"), [panel, setPanel]);
   const toggleOrchestrator = useCallback(() => setPanel(panel === "orchestrator" ? "none" : "orchestrator"), [panel, setPanel]);
+  const [chatCard, setChatCard] = useState<number | null>(null);
+  const discuss = useCallback(
+    (id: number) => {
+      setChatCard(id);
+      setPanel("orchestrator");
+      closeCard();
+    },
+    [setPanel],
+  );
   const setQueue = useCallback((ids: number[]) => {
     queue.current = ids;
   }, []);
@@ -192,13 +206,16 @@ export function UiProvider({ children }: { children: React.ReactNode }) {
       toggleActivity,
       orchestratorOpen: panel === "orchestrator",
       toggleOrchestrator,
+      chatCard,
+      setChatCard,
+      discuss,
       sidebarCollapsed: sidebar === "collapsed",
       toggleSidebar,
       focusedId,
       setFocusedId,
       setQueue,
     }),
-    [paletteOpen, sheetOpen, feedbackOpen, panel, toggleActivity, toggleOrchestrator, sidebar, toggleSidebar, focusedId, setQueue],
+    [paletteOpen, sheetOpen, feedbackOpen, panel, toggleActivity, toggleOrchestrator, chatCard, discuss, sidebar, toggleSidebar, focusedId, setQueue],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

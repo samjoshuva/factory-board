@@ -503,7 +503,14 @@ every instruction (latest 20) in each later turn's prompt, so a fresh session ho
 off. `Command::AskWhatIsStuck` records the question and answers at once from the board (`Event::StuckReported`, `stuck_cards()`:
 Failed, NeedsYou and blocked Cards with the reason), and wakes it. The Orchestrator holds `read_stuck` and `reply_to_founder`;
 its replies are recorded in `OrchestratorState.messages` (`orchestrator_messages()`). When the founder's words (or a wake by hand)
-started a turn that ends without `reply_to_founder`, its closing words (`RunResult.said`) are recorded as the reply, so it never stops in silence. These are recorded messages, not a chat.
+started a turn that ends without `reply_to_founder`, its closing words (`RunResult.said`) are recorded as the reply, so it never stops in silence.
+
+The chat (`tests/orchestrator_chat.rs`). `Command::SendMessage { text, card }` records the founder's message and starts a turn, also while
+the switch is off (`Wake.chat`): that turn has its own prompt, does only what was asked, and leaves other news waiting. A turn that answers a
+message is given the last 20 messages of both sides, since each turn is a fresh session. A message is dealt with once; `keep_instruction`
+makes the newest one a standing instruction and `Command::DropInstruction` ends it. `add_card` adds an Idea. Both are refused in a turn
+the founder wrote nothing in. Each tool call is also said in words as `RunProgress` on `ORCHESTRATOR_RUN`. With the switch off, a failed or
+stopped answer is said in the chat and not tried again by itself.
 
 Judging a Worker's result (`orchestrator/workers.rs`, `orchestrator/mod.rs`). A Worker's run ending
 (`finish_run`) and Proving ending (`finish_proving`) each add a `Wake` (the same news twice is one) to `orchestrator.wakes`, which is kept

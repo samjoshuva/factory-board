@@ -1139,6 +1139,8 @@ impl Engine {
             Command::MakeRepairTicket { repo, item } => self.make_repair_ticket(next, &repo, &item),
             Command::AnswerQuestion { question, text } => self.answer_question(next, question, &text),
             Command::SendInstruction { text } => self.send_instruction(next, &text),
+            Command::SendMessage { text, card } => self.send_message(next, &text, card),
+            Command::DropInstruction { message } => self.drop_instruction(next, message),
             Command::AskWhatIsStuck => self.ask_what_is_stuck(next),
             Command::SetOrchestratorAgent { agent } => self.set_orchestrator_agent(next, &agent),
             Command::SetOrchestratorLimit { cents } => self.set_orchestrator_limit(next, cents.map(|c| c as f64 / 100.0)),

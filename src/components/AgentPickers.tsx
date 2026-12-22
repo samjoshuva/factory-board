@@ -6,9 +6,9 @@ import type { AgentChoice, Effort } from "@/lib/engine";
 const DEFAULT = "(default)";
 const OTHER = "(other)";
 
-const EFFORT_LABEL: Record<Effort, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
+export const EFFORT_LABEL: Record<Effort, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
 
-const capital = (name: string) => name.charAt(0).toUpperCase() + name.slice(1);
+export const modelName = (name: string) => name.charAt(0).toUpperCase() + name.slice(1);
 
 /** The agent's models by name, its own default, or any other name typed in `children`. */
 export function ModelPicker({ id, agent, value, onChange, children }: { id: string; agent: AgentChoice | undefined; value: string; onChange: (model: string) => void; children: ReactNode }) {
@@ -36,7 +36,7 @@ export function ModelPicker({ id, agent, value, onChange, children }: { id: stri
           <SelectItem value={DEFAULT}>Default</SelectItem>
           {models.map((m) => (
             <SelectItem key={m} value={m}>
-              {capital(m)}
+              {modelName(m)}
             </SelectItem>
           ))}
           <SelectItem value={OTHER}>Another model</SelectItem>

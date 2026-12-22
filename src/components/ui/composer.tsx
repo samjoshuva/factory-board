@@ -91,7 +91,7 @@ export const Composer = React.forwardRef<HTMLTextAreaElement, ComposerProps>(
             trailing && <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2">{trailing}</span>
           ) : (
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-2 pb-2 pt-1" onMouseDown={press}>
-              {hint ? <p className="min-w-0 flex-1 basis-40 px-1 text-xs text-muted-foreground">{hint}</p> : <span className="flex-1" />}
+              {hint ? <div className="min-w-0 flex-1 basis-40 px-1 text-xs text-muted-foreground">{hint}</div> : <span className="flex-1" />}
               {actions}
               {onCancel && (
                 <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onCancel}>

@@ -2299,7 +2299,26 @@ export function createMock() {
       .map((r) => {
         const last = [...r.timeline].reverse()[0]?.text ?? "See its timeline.";
         return `#${r.card.id} ${r.card.title}: ${r.card.status === "failed" ? "It failed." : "It needs you."} ${last}`;
-      }), () => usage.pause !== null);
+      }), () => usage.pause !== null, async (text, card) => {
+    // Enough to try the chat: it reads the card it is about, and "add ..." puts a card in the Inbox.
+    const r = card === null ? undefined : recs.get(card);
+    if (r) {
+      const count = r.criteria.length;
+      const people = r.card.origin.source === "dpaperwork" ? " I also read what people wrote on its Task." : "";
+      return {
+        steps: [`Reading card #${r.card.id}`],
+        text: `**${r.card.title}** is in ${r.card.phase} with ${count === 0 ? "no acceptance criteria yet" : `${count} acceptance criteria`}.${people} What would you like to change?`,
+      };
+    }
+    const add = /^add (?:a card (?:for|to) )?(.+)$/i.exec(text);
+    if (add) {
+      const made = create({ title: add[1].charAt(0).toUpperCase() + add[1].slice(1), kind: "idea", phase: "inbox", status: "idle" }, {});
+      log(made, { type: "captured" }, `Captured: ${made.card.title}`);
+      return { steps: [`Adding a card: ${made.card.title}`], text: `Added #${made.card.id}, ${made.card.title}, to the Inbox. Promote it when you want it built.` };
+    }
+    const waiting = [...recs.values()].filter((c) => c.card.status === "needs_you").length;
+    return { steps: ["Reading the board"], text: `${waiting} ${waiting === 1 ? "card needs" : "cards need"} you now. Ask about one, or tell me what to add.` };
+  });
 
   // The browser the demo "downloads": two seconds, then installed.
   let browserInfo = { installed: false, version: null as string | null, path: null as string | null, installing: false, error: null as string | null };
