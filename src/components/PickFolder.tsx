@@ -11,7 +11,7 @@ function DemoFolderDialog({ onDone }: { onDone: (path: string | null) => void })
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle>Choose a folder</DialogTitle>
-          <DialogDescription>The demo has no file system, so these pretend folders stand in for the macOS picker.</DialogDescription>
+          <DialogDescription>The demo has no file system, so these pretend folders stand in for your system's picker.</DialogDescription>
         </DialogHeader>
         <ul className="flex flex-col gap-1">
           {folders.map((f) => (

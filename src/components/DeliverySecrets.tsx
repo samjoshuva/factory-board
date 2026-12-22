@@ -50,7 +50,7 @@ export function DeliverySecretsDialog() {
         <DialogHeader>
           <DialogTitle>Enter the secrets this delivery uses</DialogTitle>
           <DialogDescription>
-            The Blueprint names them. They are kept in your keychain, given only to the approved delivery command, and never shown again.
+            The Blueprint names them. They are kept in your system's password store, given only to the approved delivery command, and never shown again.
           </DialogDescription>
         </DialogHeader>
         {ask && <SecretFields folder={ask.folder} secrets={secrets} onChange={() => void read(ask.folder)} />}

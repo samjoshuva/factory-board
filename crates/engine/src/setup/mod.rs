@@ -612,7 +612,7 @@ impl Engine {
             return Err(EngineError::Invalid("there is nothing to go on. Fix: write a few sentences on how you work.".into()));
         }
         if skills::credential_problems(words).first().is_some() {
-            return Err(EngineError::Invalid("what you wrote holds something that looks like a credential. Fix: take it out; a delivery asks for its secrets later and keeps them in the keychain.".into()));
+            return Err(EngineError::Invalid("what you wrote holds something that looks like a credential. Fix: take it out; a delivery asks for its secrets later and keeps them in your system's password store.".into()));
         }
         self.refuse_if_paused("Try again after that.")?;
         let mut draft = self.open_draft(repo)?;

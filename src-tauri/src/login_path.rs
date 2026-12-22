@@ -17,7 +17,9 @@ pub fn adopt() {
 const MARK: &str = "__FACTORY_PATH__";
 
 fn shell_path() -> Option<String> {
-    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
+    let shell = std::env::var("SHELL").unwrap_or_else(|_| {
+        if cfg!(target_os = "macos") { "/bin/zsh" } else { "/bin/bash" }.into()
+    });
     // Interactive as well as login: many tools add themselves in `.zshrc`.
     let child = Command::new(shell)
         .args(["-ilc", &format!("printf '\\n{MARK}%s\\n' \"$PATH\"")])

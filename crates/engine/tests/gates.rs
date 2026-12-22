@@ -640,6 +640,10 @@ fn the_agent_cannot_reach_the_login_or_other_credentials() {
         "security find-generic-password -s 'Claude Code-credentials' -w",
         "tar cf - ~/.gnupg",
         "cat /home/dev/.netrc",
+        "cat ~/.local/share/keyrings/login.keyring",
+        "cp -r /home/dev/.local/share/kwalletd /tmp/x",
+        "secret-tool lookup service app.factoryboard.desktop username github-oauth",
+        "secret-tool search --all service app.factoryboard.desktop",
         "bash -c 'cat ~/.claude.json'",
     ] {
         assert!(bash_blocked(command), "not blocked: {command}");

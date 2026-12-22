@@ -875,7 +875,7 @@ fn credentials_denied(action: &str) -> Verdict {
 
 /// Folders and files under a home folder that hold logins or keys. Matched after a `/`, so
 /// `~/.ssh`, `$HOME/.ssh` and `/Users/x/.ssh` all hit. A fence: it cannot see a `cd ~` first.
-const CREDENTIAL_PATHS: [&str; 18] = [
+const CREDENTIAL_PATHS: [&str; 22] = [
     // The board's gate files and tool sockets: reaching them would borrow another run's tools.
     "/factory-board-gates",
     "/fb-tools-",
@@ -893,6 +893,10 @@ const CREDENTIAL_PATHS: [&str; 18] = [
     "/.pgpass",
     "/.claude.json",
     "/library/keychains",
+    "/.local/share/keyrings",
+    "/.local/share/kwalletd",
+    "secret-tool lookup",
+    "secret-tool search",
     "find-generic-password",
     "find-internet-password",
 ];

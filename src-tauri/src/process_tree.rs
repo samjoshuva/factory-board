@@ -55,6 +55,16 @@ fn signal(pid: u32, name: &str) {
     let _ = Command::new("kill").args([name, &pid.to_string()]).status();
 }
 
+/// Kill every process in the group `leader` leads. A system call, not the `kill` program: the one
+/// on Linux reads a negative group number as an option, and the group lives on.
+pub fn kill_group(leader: u32) {
+    // 0 and 1 would name our own group and every process there is.
+    if let Ok(leader @ 2..) = i32::try_from(leader) {
+        // SAFETY: takes two numbers and touches no memory of ours.
+        unsafe { libc::kill(-leader, libc::SIGKILL) };
+    }
+}
+
 /// Ask the process to stop (SIGINT), then kill whatever it had started that is still there
 /// after `grace`, and the process itself if it ignored the signal. Returns at once.
 pub fn stop(root: u32, grace: Duration) {

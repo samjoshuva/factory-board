@@ -2,6 +2,7 @@ import { MessageSquarePlus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Kbd } from "@/components/ui/kbd";
+import { modKey } from "@/lib/platform";
 import { useUi } from "@/lib/ui";
 
 const GROUPS: { label: string; rows: { keys: string[]; text: string }[] }[] = [
@@ -35,7 +36,7 @@ const GROUPS: { label: string; rows: { keys: string[]; text: string }[] }[] = [
   {
     label: "Anywhere",
     rows: [
-      { keys: ["⌘", "K"], text: "Search and commands" },
+      { keys: [modKey, "K"], text: "Search and commands" },
       { keys: ["c"], text: "Add work" },
       { keys: ["/"], text: "Say what to change, on Blueprint" },
       { keys: ["a"], text: "Show or hide Run activity" },

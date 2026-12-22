@@ -38,8 +38,8 @@ Choosing a GitHub repo first signs the board in to GitHub with OAuth, using the 
 ### What the token can do, and where it lives
 
 - Scope: `repo`, which is read and write on your repositories (issues, branches, pull requests, merges). The board asks for nothing else.
-- Storage: the macOS Keychain, service `app.factoryboard.desktop`, account `github-oauth`. It is never written to the board file, events, timelines, logs or error messages.
-- Expiry: if your OAuth App issues expiring tokens (they last 8 hours), the board keeps the refresh token in the same Keychain entry and renews the token by itself. If GitHub refuses the refresh token, the board signs out and you sign in again. A token saved before this was added has no refresh token, so sign in once more.
+- Storage: your system's password store (the macOS Keychain, Windows Credential Manager, or a Secret Service such as GNOME Keyring on Linux), service `app.factoryboard.desktop`, account `github-oauth`. It is never written to the board file, events, timelines, logs or error messages.
+- Expiry: if your OAuth App issues expiring tokens (they last 8 hours), the board keeps the refresh token in the same entry and renews the token by itself. If GitHub refuses the refresh token, the board signs out and you sign in again. A token saved before this was added has no refresh token, so sign in once more.
 - Use: when a token exists, the board passes it as `GH_TOKEN` to the `gh` and `git` commands it runs for you (opening and merging pull requests, issues, sync, pushing a card's branch). The `gh` CLI must still be installed. With no token it falls back to the `gh` login.
 - The agent never sees it. The agent's environment is built from a short allow list, `GH_TOKEN`, `GITHUB_TOKEN` and friends are always removed, and its `gh` is pointed at an empty config folder. Tests assert this with an OAuth token present.
 
@@ -73,6 +73,14 @@ Then the board connects the repo, syncs its issues and asks how you work, unless
 - The folder picker is opened by the app, so the window needs no extra permission.
 
 In a plain browser (`pnpm dev`) the whole flow runs on demo data, with a small fake folder list in place of the macOS picker.
+
+## Building on Linux (in progress)
+
+Ubuntu support is being built (`docs/specs/windows-linux.md`); there is no release for it yet. Building from source needs:
+
+```bash
+sudo apt-get install libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev build-essential pkg-config
+```
 
 ## Sandbox for project commands
 
