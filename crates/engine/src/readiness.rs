@@ -503,7 +503,7 @@ impl PreparedReadiness {
 
     fn try_recipe(&self, b: &mut Builder, name: &str, recipe: &ScreenshotRecipe, dir: &str, env: &CommandEnv) {
         let theme = recipe.themes.first().cloned().unwrap_or_else(|| "light".into());
-        let fix = "Fix the recipe in the Codebase file, or install the browser from How you work.";
+        let fix = "Fix the recipe in the Codebase file, or install the browser from the Blueprint page.";
         if let Some(command) = &recipe.capture {
             let request = ScreenshotRequest {
                 scenario: recipe.name.clone(),

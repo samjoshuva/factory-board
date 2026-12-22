@@ -57,7 +57,7 @@ export function StartStep({ act, busy, setPending, started }: StepProps & { star
             <div className="min-w-[14rem] flex-1">
               <p className="text-base font-medium">Choose your project folder</p>
               <p className="text-sm text-muted-foreground">
-                The Factory is named after it, starts with the Software Template, and takes its GitHub issues if it has a repo. Read it all, change what you like, then create.
+                Each step is filled in from the folder. Go through them one at a time, and change what you like.
               </p>
             </div>
             <Button size="lg" autoFocus disabled={busy} onClick={(e) => (e.stopPropagation(), void fromFolder())}>
@@ -71,7 +71,7 @@ export function StartStep({ act, busy, setPending, started }: StepProps & { star
           <div className="flex flex-wrap items-center gap-3 p-4">
             <Sparkles aria-hidden className="size-4 self-start text-muted-foreground" />
             <div className="min-w-[14rem] flex-1">
-              <p className="text-sm font-medium">Set up step by step</p>
+              <p className="text-sm font-medium">Start with nothing filled in</p>
               <p className="text-sm text-muted-foreground">
                 {started ? "Your draft is kept. Go to any step on the left." : "For several folders, a separate home for the Factory's files, or your own way of working."}
               </p>
@@ -258,11 +258,6 @@ export function ReviewStep({ view, setPending }: StepProps & { view: DraftView }
         These are the files the board read from your draft, in full, and the commands it will run. Creating writes {files.length} {files.length === 1 ? "file" : "files"}
         {commands > 0 ? ` and allows the ${commands === 1 ? "command" : `${commands} commands`} shown in the steps` : ""}. If a file changes on disk before you create, you are asked to read it again.
       </Heading>
-      {view.draft.start.type === "folder" && (
-        <p className="rounded-md border bg-card px-4 py-3 text-sm">
-          Filled in from your folder. Press Create to go, or pick a step on the left to change the name, the Blueprint or where work comes from.
-        </p>
-      )}
       <Problems title="It cannot be created yet. Go back and change it" problems={view.problems} />
       {view.notes.length > 0 && (
         <section aria-label="Notes" className="flex flex-col gap-1 rounded-md border bg-card px-4 py-3 text-sm text-muted-foreground">

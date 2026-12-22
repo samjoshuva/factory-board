@@ -325,7 +325,7 @@ pub struct WaitingCard {
     pub waits: Vec<String>,
 }
 
-/// Everything the "How you work" page and the board show about Readiness, in one read.
+/// Everything the Blueprint page and the board show about Readiness, in one read.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ProjectReadiness {
     /// The last result, or `None` before the first try.

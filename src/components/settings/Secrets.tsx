@@ -48,9 +48,9 @@ export function Secrets() {
           <p className="flex items-center gap-2 text-sm font-medium">
             <KeyRound className="size-4 text-muted-foreground" aria-hidden /> No Blueprint in this Project asks for a secret.
           </p>
-          <p className="max-w-[65ch] text-sm text-muted-foreground">To use one, say in How you work which delivery step needs it.</p>
+          <p className="max-w-[65ch] text-sm text-muted-foreground">To use one, say in Blueprint which delivery step needs it.</p>
           <Button variant="outline" onClick={() => navigate("blueprints")}>
-            How you work <ArrowRight aria-hidden />
+            Blueprint <ArrowRight aria-hidden />
           </Button>
         </div>
       ) : (

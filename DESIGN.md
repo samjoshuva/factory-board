@@ -15,7 +15,7 @@ A founder who plans work, hands it to agents and comes back to decide. The board
 | Specs | How far along is each Spec? |
 | Activity | What ran, and what did it cost? |
 | Retro | What should change? |
-| How you work | What happens to a piece of work? |
+| Blueprint | What happens to a piece of work? |
 | Settings | What is set, and where do I change it? |
 
 ## Principles
@@ -71,7 +71,7 @@ With no working Project the Morning review is titled "Set up", shows three numbe
 
 `factory.toml` as a form with instructions, or as text; both edit the same file. A section index on the left (hidden below 1280px) jumps to each section and counts its problems. Every setting shows its name, the key it writes, one line of help and its control, stacked. Placeholders show a default, or an example starting "For example:". Proof recipes and sandbox are written as text. Save is off while the file has a problem; unsaved edits stay when you leave the page.
 
-### How you work
+### Blueprint
 
 One list: what happens to a Card, step by step, each with what is done there and where it stops for you, then what the board adds (Checks, Review, Done), what done means and what runs by itself. Every line comes from a setting in the files. A step is edited where it sits, and the change to the file is shown before it is written. Provider and model are picked on the step, and on the Checks row. A box at the foot, always in view, changes it in words. File (`blueprint.toml`, with its own Save) is the other view.
 
@@ -110,7 +110,7 @@ shadcn components in `src/components/ui`; add new ones in the same style (Radix,
 
 - The box that asks what needs doing: Enter makes the card and starts it, Shift+Enter is a new line, a long or many-lined text becomes the card's text, and the clock button keeps it for later. A card nothing has started on shows one Start button, on its row and at the top of its page. Criteria are optional.
 - The Orchestrator is one switch until it is turned on or has messages.
-- Show what a day's work needs and keep the rest one press away: the sidebar lists Morning review, Board and How you work, with the other pages under More; Settings lists every section, and the Project file shows all of its own; How you work shows the summary, with the diagram, file and sharing under one button.
+- Show what a day's work needs and keep the rest one press away: the sidebar lists Morning review, Board and Blueprint, with the other pages under More; Settings lists every section, and the Project file shows all of its own; How you work shows the summary, with the diagram, file and sharing under one button.
 - `g` then `r`, `k`, `s`, `a`, `t` to move between pages; `Cmd+K` to search; `c` to capture; `a` for Run activity; `?` for the list.
 - `j` and `k` move the selection and focus together; Enter opens; `y` approves, `d` denies, `p` promotes the selected row. Decision keys act only on a selected row and ignore key repeat. Nothing merges from a single key.
 - Text contrast at least 4.5:1 in both themes. Targets at least 24px. Every control shows a focus ring.

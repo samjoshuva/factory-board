@@ -55,7 +55,7 @@ The card shows GitHub's reason. Often a rule on the branch needs a review or a p
 
 ## The blueprint file has a problem
 
-The message names the step and the fix. Correct it in **How you work**, or ask for the change in words.
+The message names the step and the fix. Correct it in **Blueprint**, or ask for the change in words.
 
 ## Factory closed while something was running
 

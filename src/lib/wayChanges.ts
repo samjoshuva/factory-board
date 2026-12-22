@@ -1,6 +1,6 @@
 import type { Step, WayOfWorking } from "@/lib/engine";
 
-/** What one version of "How you work" does differently from another, by Blueprint and step name. */
+/** What one version of the Blueprint page does differently from another, by Blueprint and step name. */
 export interface WayChanges {
   /** `blueprint / step` to what happened to it. */
   steps: Record<string, "New" | "Changed">;
