@@ -938,3 +938,78 @@ fn the_proof_folder_guard_resists_dotdot_relative_paths_and_searches_from_above(
     }
     assert_eq!(read("Read", "file_path", "/data/proof-extra/x"), Verdict::Allow, "a sibling folder is not inside the root");
 }
+
+/// A run on Windows: its folder is on a drive, so paths are read the Windows way on any machine.
+fn on_windows() -> GatePolicy {
+    GatePolicy {
+        card: 7,
+        branch: "factory/card-7".into(),
+        base_branch: "main".into(),
+        workspace: Some(r"C:\Users\dev\work\card-7".into()),
+        ..Default::default()
+    }
+}
+
+fn verdict(policy: &GatePolicy, tool: &str, input: serde_json::Value) -> Verdict {
+    guard(policy, &serde_json::json!({"tool_name": tool, "tool_input": input}).to_string())
+}
+
+#[test]
+fn on_windows_logins_are_refused_however_the_path_is_spelled() {
+    let policy = on_windows();
+    for path in [
+        r"C:\Users\dev\.ssh\id_rsa",
+        r"c:/users/DEV/.SSH/id_rsa",
+        r"\\?\C:\Users\dev\.claude.json",
+        r"C:\Users\dev\.claude\.credentials.json",
+        "/c/Users/dev/.claude/.credentials.json",
+        r"C:\Users\dev\AppData\Roaming\GitHub CLI\hosts.yml",
+        r"C:\Users\dev\AppData\Local\Microsoft\Credentials\A1",
+        r"C:\Users\dev\.ssh.\id_rsa",
+    ] {
+        assert!(verdict(&policy, "Read", serde_json::json!({"file_path": path})).is_block(), "read allowed: {path}");
+    }
+    for command in [
+        r"cat 'C:\Users\dev\.ssh\id_rsa'",
+        r#"cat "$USERPROFILE\.claude\.credentials.json""#,
+        r"cat ~/.aws/credentials",
+    ] {
+        assert!(verdict(&policy, "Bash", serde_json::json!({"command": command})).is_block(), "not blocked: {command}");
+    }
+}
+
+#[test]
+fn on_windows_the_run_writes_only_in_its_own_folder() {
+    let policy = on_windows();
+    for path in [r"C:\Users\dev\work\card-7\src\a.rs", "c:/users/dev/work/CARD-7/a.rs", "/c/Users/dev/work/card-7/a.rs", r"src\a.rs"] {
+        assert_eq!(verdict(&policy, "Write", serde_json::json!({"file_path": path})), Verdict::Allow, "{path}");
+    }
+    for path in [
+        r"C:\Windows\System32\drivers\etc\hosts",
+        r"C:\Users\dev\work\card-70\a.rs",
+        r"..\card-8\a.rs",
+        r"C:\Users\dev\work\card-7\..\..\notes.txt",
+        r"C:\..\..\Users\dev\a.txt",
+        r"D:\a.txt",
+        r"C:\Users\dev\work\card-7\.Git\hooks\pre-commit",
+        r"C:\Users\dev\work\card-7\.claude.\settings.json",
+        r"C:\Users\dev\work\card-7\.mcp.json::$DATA",
+    ] {
+        assert!(verdict(&policy, "Write", serde_json::json!({"file_path": path})).is_block(), "write allowed: {path}");
+    }
+    for command in ["echo x > 'C:/Users/dev/notes.txt'", "echo x > $USERPROFILE/notes.txt", "cd /c/Users && touch a"] {
+        assert!(verdict(&policy, "Bash", serde_json::json!({"command": command})).is_block(), "not blocked: {command}");
+    }
+}
+
+#[test]
+fn a_program_named_with_its_windows_ending_is_the_same_program() {
+    let policy = on_windows();
+    for command in ["gh.exe pr merge 1", "git.EXE push origin main", r"'C:\Program Files\Git\cmd\git.exe' push --force"] {
+        assert!(matches!(verdict(&policy, "Bash", serde_json::json!({"command": command})), Verdict::Deny { .. }), "{command}");
+    }
+    // Shells whose language the guard cannot read are asked about.
+    for command in ["powershell -Command Get-ChildItem", "cmd //c dir", "pwsh.exe -c ls"] {
+        assert!(matches!(verdict(&policy, "Bash", serde_json::json!({"command": command})), Verdict::Ask { .. }), "{command}");
+    }
+}

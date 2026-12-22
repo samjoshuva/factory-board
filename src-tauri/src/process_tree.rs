@@ -4,95 +4,100 @@
 //! group, need not reach them: they live on and keep writing. The tree has to be read while the
 //! agent is still alive, because a child whose parent has died can no longer be traced to it.
 
-use std::process::Command;
-use std::time::{Duration, Instant};
+#[cfg(unix)]
+pub use unix::stop;
 
-/// A process as `ps` lists it. The start time tells a process from a later one with its pid.
-#[derive(Clone, PartialEq, Eq)]
-struct Process {
-    pid: u32,
-    parent: u32,
-    ended: bool,
-    started: String,
+/// Windows has no interrupt to send a program without a console, so the agent and all it started
+/// are killed at once.
+#[cfg(windows)]
+pub fn stop(root: u32, _grace: std::time::Duration) {
+    let _ = std::process::Command::new("taskkill").args(["/T", "/F", "/PID", &root.to_string()]).status();
 }
 
-fn processes() -> Vec<Process> {
-    let Ok(out) = Command::new("ps").args(["-axo", "pid=,ppid=,stat=,lstart="]).output() else { return vec![] };
-    String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .filter_map(|line| {
-            let mut words = line.split_whitespace();
-            let pid = words.next()?.parse().ok()?;
-            let parent = words.next()?.parse().ok()?;
-            let ended = words.next()?.starts_with('Z');
-            Some(Process { pid, parent, ended, started: words.collect::<Vec<_>>().join(" ") })
-        })
-        .collect()
-}
+#[cfg(unix)]
+mod unix {
+    use std::process::Command;
+    use std::time::{Duration, Instant};
 
-fn same(a: &Process, b: &Process) -> bool {
-    a.pid == b.pid && a.started == b.started
-}
+    /// A process as `ps` lists it. The start time tells a process from a later one with its pid.
+    #[derive(Clone, PartialEq, Eq)]
+    struct Process {
+        pid: u32,
+        parent: u32,
+        ended: bool,
+        started: String,
+    }
 
-/// Add to `tree` whatever its members have started since it was last read.
-fn grow(tree: &mut Vec<Process>, now: &[Process]) {
-    let mut at = 0;
-    while at < tree.len() {
-        let parent = tree[at].clone();
-        // A member that has ended has no children left, and its pid may be someone else's.
-        if now.iter().any(|p| same(p, &parent)) {
-            for child in now.iter().filter(|p| p.parent == parent.pid) {
-                if !tree.iter().any(|p| same(p, child)) {
-                    tree.push(child.clone());
+    fn processes() -> Vec<Process> {
+        let Ok(out) = Command::new("ps").args(["-axo", "pid=,ppid=,stat=,lstart="]).output() else { return vec![] };
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter_map(|line| {
+                let mut words = line.split_whitespace();
+                let pid = words.next()?.parse().ok()?;
+                let parent = words.next()?.parse().ok()?;
+                let ended = words.next()?.starts_with('Z');
+                Some(Process { pid, parent, ended, started: words.collect::<Vec<_>>().join(" ") })
+            })
+            .collect()
+    }
+
+    fn same(a: &Process, b: &Process) -> bool {
+        a.pid == b.pid && a.started == b.started
+    }
+
+    /// Add to `tree` whatever its members have started since it was last read.
+    fn grow(tree: &mut Vec<Process>, now: &[Process]) {
+        let mut at = 0;
+        while at < tree.len() {
+            let parent = tree[at].clone();
+            // A member that has ended has no children left, and its pid may be someone else's.
+            if now.iter().any(|p| same(p, &parent)) {
+                for child in now.iter().filter(|p| p.parent == parent.pid) {
+                    if !tree.iter().any(|p| same(p, child)) {
+                        tree.push(child.clone());
+                    }
                 }
             }
+            at += 1;
         }
-        at += 1;
+    }
+
+    fn signal(pid: u32, name: &str) {
+        let _ = Command::new("kill").args([name, &pid.to_string()]).status();
+    }
+
+    /// Ask the process to stop (SIGINT), then kill whatever it had started that is still there
+    /// after `grace`, and the process itself if it ignored the signal. Returns at once.
+    pub fn stop(root: u32, grace: Duration) {
+        let now = processes();
+        let Some(agent) = now.iter().find(|p| p.pid == root).cloned() else { return };
+        let mut tree = vec![agent.clone()];
+        grow(&mut tree, &now);
+        signal(root, "-INT");
+        std::thread::spawn(move || {
+            let end = Instant::now() + grace;
+            loop {
+                std::thread::sleep(Duration::from_millis(100));
+                let now = processes();
+                grow(&mut tree, &now);
+                let running = now.iter().any(|p| same(p, &agent) && !p.ended);
+                if !running || Instant::now() >= end {
+                    for left in tree.iter().filter(|t| now.iter().any(|p| same(p, t) && !p.ended)) {
+                        signal(left.pid, "-KILL");
+                    }
+                    return;
+                }
+            }
+        });
     }
 }
 
-fn signal(pid: u32, name: &str) {
-    let _ = Command::new("kill").args([name, &pid.to_string()]).status();
-}
-
-/// Kill every process in the group `leader` leads. A system call, not the `kill` program: the one
-/// on Linux reads a negative group number as an option, and the group lives on.
-pub fn kill_group(leader: u32) {
-    // 0 and 1 would name our own group and every process there is.
-    if let Ok(leader @ 2..) = i32::try_from(leader) {
-        // SAFETY: takes two numbers and touches no memory of ours.
-        unsafe { libc::kill(-leader, libc::SIGKILL) };
-    }
-}
-
-/// Ask the process to stop (SIGINT), then kill whatever it had started that is still there
-/// after `grace`, and the process itself if it ignored the signal. Returns at once.
-pub fn stop(root: u32, grace: Duration) {
-    let now = processes();
-    let Some(agent) = now.iter().find(|p| p.pid == root).cloned() else { return };
-    let mut tree = vec![agent.clone()];
-    grow(&mut tree, &now);
-    signal(root, "-INT");
-    std::thread::spawn(move || {
-        let end = Instant::now() + grace;
-        loop {
-            std::thread::sleep(Duration::from_millis(100));
-            let now = processes();
-            grow(&mut tree, &now);
-            let running = now.iter().any(|p| same(p, &agent) && !p.ended);
-            if !running || Instant::now() >= end {
-                for left in tree.iter().filter(|t| now.iter().any(|p| same(p, t) && !p.ended)) {
-                    signal(left.pid, "-KILL");
-                }
-                return;
-            }
-        }
-    });
-}
-
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
-    use super::*;
+    use super::unix::*;
+    use std::process::Command;
+    use std::time::Duration;
     use std::io::{BufRead, BufReader};
     use std::os::unix::process::CommandExt;
     use std::process::Stdio;

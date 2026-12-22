@@ -194,12 +194,30 @@ fn copy_tree(from: &Path, to: &Path) {
             }
         }
     }
-    let mut cp = Command::new("cp");
-    cp.arg("-R");
-    if cfg!(target_os = "linux") {
-        cp.arg("--reflink=auto");
+    #[cfg(unix)]
+    {
+        let mut cp = Command::new("cp");
+        cp.arg("-R");
+        if cfg!(target_os = "linux") {
+            cp.arg("--reflink=auto");
+        }
+        let _ = cp.arg(from).arg(to).output();
     }
-    let _ = cp.arg(from).arg(to).output();
+    #[cfg(windows)]
+    copy_files(from, to);
+}
+
+/// Links are copied as what they point to, and a loop of them ends where the path gets too long.
+#[cfg(windows)]
+fn copy_files(from: &Path, to: &Path) {
+    if from.is_dir() {
+        let _ = std::fs::create_dir_all(to);
+        for entry in std::fs::read_dir(from).into_iter().flatten().flatten() {
+            copy_files(&entry.path(), &to.join(entry.file_name()));
+        }
+    } else {
+        let _ = std::fs::copy(from, to);
+    }
 }
 
 impl Drop for BaseCheckout<'_> {
@@ -216,7 +234,7 @@ fn srt_program() -> std::ffi::OsString {
 
 /// A process with only the environment `env` allows.
 fn in_env(program: impl AsRef<std::ffi::OsStr>, dir: &str, env: &CommandEnv) -> Command {
-    let mut process = Command::new(program);
+    let mut process = Command::new(crate::platform::program(program));
     process
         .current_dir(dir)
         .env_clear()
@@ -286,13 +304,12 @@ const OUTPUT_GRACE: std::time::Duration = std::time::Duration::from_secs(10);
 /// own group and for no longer than `env` allows: past that the whole group is stopped.
 fn output_in_time(mut process: Command, command: &str, env: &CommandEnv) -> Result<std::process::Output, EngineError> {
     use std::io::Read;
-    use std::os::unix::process::CommandExt;
     use std::process::Stdio;
     use std::sync::{Arc, Mutex};
     use std::time::Instant;
 
     let failed = |e: std::io::Error| EngineError::Environment(format!("could not run `{command}`: {e}."));
-    process.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0);
+    crate::platform::own_group(&mut process).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = process.spawn().map_err(failed)?;
 
     // Read while it runs: a full pipe would stall it, and a time-out reports what it had said.
@@ -313,7 +330,7 @@ fn output_in_time(mut process: Command, command: &str, env: &CommandEnv) -> Resu
     let stderr = collect(Box::new(child.stderr.take().expect("piped")));
 
     let deadline = env.time_limit.map(|limit| Instant::now() + limit);
-    let mut group = ServerGroup(child);
+    let mut group = ServerGroup::new(child);
     let mut exited: Option<(std::process::ExitStatus, Instant)> = None;
     let mut open = 2;
     let status = loop {
@@ -385,11 +402,18 @@ fn answers(url: &str) -> bool {
 }
 
 /// Stop a server and everything it started: the whole process group, whatever state it is in.
-struct ServerGroup(std::process::Child);
+struct ServerGroup(std::process::Child, crate::platform::Group);
+
+impl ServerGroup {
+    fn new(child: std::process::Child) -> Self {
+        let group = crate::platform::Group::of(&child);
+        ServerGroup(child, group)
+    }
+}
 
 impl Drop for ServerGroup {
     fn drop(&mut self) {
-        crate::process_tree::kill_group(self.0.id());
+        self.1.kill();
         let _ = self.0.kill();
         let _ = self.0.wait();
     }
@@ -397,12 +421,11 @@ impl Drop for ServerGroup {
 
 /// Run a `ready` command and say whether it succeeded. One that hangs counts as not ready.
 fn is_ready(dir: &str, ready: &str, env: &CommandEnv) -> Result<bool, EngineError> {
-    use std::os::unix::process::CommandExt;
     use std::process::Stdio;
     let failed = |e: std::io::Error| EngineError::Environment(format!("could not run `{ready}`: {e}."));
     let mut process = in_env("sh", dir, env);
-    process.arg("-c").arg(ready).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0);
-    let mut child = ServerGroup(process.spawn().map_err(failed)?);
+    crate::platform::own_group(&mut process).arg("-c").arg(ready).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    let mut child = ServerGroup::new(process.spawn().map_err(failed)?);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while std::time::Instant::now() < deadline {
         if let Some(status) = child.0.try_wait().map_err(failed)? {
@@ -420,7 +443,6 @@ fn is_ready(dir: &str, ready: &str, env: &CommandEnv) -> Result<bool, EngineErro
 
 /// Start a service that is not up and wait until it is. It outlives this call, and the app.
 fn start_service(dir: &str, service: &Service, env: &CommandEnv) -> Result<(), EngineError> {
-    use std::os::unix::process::CommandExt;
     // Two cards must not both start it: the second finds it up.
     static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
@@ -434,7 +456,7 @@ fn start_service(dir: &str, service: &Service, env: &CommandEnv) -> Result<(), E
     let log_err = log.try_clone().map_err(no_log)?;
     let failed = |e: std::io::Error| EngineError::Environment(format!("could not run `{start}`: {e}."));
     let mut process = in_env("sh", dir, env);
-    process.arg("-c").arg(start).stdin(std::process::Stdio::null()).stdout(log).stderr(log_err).process_group(0);
+    crate::platform::own_group(&mut process).arg("-c").arg(start).stdin(std::process::Stdio::null()).stdout(log).stderr(log_err);
     let mut child = process.spawn().map_err(failed)?;
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(service.ready_timeout_secs);
     let why = loop {
@@ -455,7 +477,7 @@ fn start_service(dir: &str, service: &Service, env: &CommandEnv) -> Result<(), E
         std::thread::sleep(std::time::Duration::from_millis(400));
     };
     if matches!(child.try_wait(), Ok(None)) {
-        drop(ServerGroup(child));
+        drop(ServerGroup::new(child));
     }
     let said = last_lines_of(&log_path);
     let _ = std::fs::remove_file(&log_path);
@@ -483,7 +505,6 @@ fn serve_and_run(
     env: &CommandEnv,
     run: &mut dyn FnMut(&str) -> Result<(), EngineError>,
 ) -> Result<(), EngineError> {
-    use std::os::unix::process::CommandExt;
     // Whatever answers now is not this card's app, and its pages would prove nothing.
     if answers(ready_url) {
         return Err(EngineError::Environment(format!(
@@ -507,8 +528,8 @@ fn serve_and_run(
             files.command(dir, serve, env)
         }
     };
-    process.stdout(log).stderr(log_err).process_group(0);
-    let mut child = ServerGroup(process.spawn().map_err(failed)?);
+    crate::platform::own_group(&mut process).stdout(log).stderr(log_err);
+    let mut child = ServerGroup::new(process.spawn().map_err(failed)?);
     let tail = || last_lines_of(&log_path);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(timeout_secs);
     let result = loop {
@@ -890,7 +911,7 @@ impl Worktrees for GitWorktrees {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

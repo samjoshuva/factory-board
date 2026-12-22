@@ -72,8 +72,10 @@ impl ChromeBrowser {
             "mac-x64"
         } else if cfg!(target_os = "linux") {
             "linux64"
+        } else if cfg!(windows) {
+            "win64"
         } else {
-            return Err("The managed browser is available on macOS and Linux only.".into());
+            return Err("The managed browser is available on macOS, Linux and Windows only.".into());
         };
         let versions: Value = ureq::get(VERSIONS_URL)
             .call()
@@ -94,7 +96,12 @@ impl ChromeBrowser {
         let mut body = ureq::get(&url).call().map_err(|e| format!("the download failed: {e}"))?.into_reader();
         let mut file = std::fs::File::create(&zip).map_err(|e| format!("could not write the download: {e}"))?;
         std::io::copy(&mut body, &mut file).map_err(|e| format!("the download failed: {e}"))?;
-        let unzip = Command::new("unzip").arg("-q").arg("-o").arg(&zip).arg("-d").arg(&target).output();
+        // Windows has no `unzip`, but its `tar` reads zip files.
+        let unzip = if cfg!(windows) {
+            Command::new("tar").arg("-xf").arg(&zip).arg("-C").arg(&target).output()
+        } else {
+            Command::new("unzip").arg("-q").arg("-o").arg(&zip).arg("-d").arg(&target).output()
+        };
         let _ = std::fs::remove_file(&zip);
         match unzip {
             Ok(o) if o.status.success() => {}
@@ -103,6 +110,8 @@ impl ChromeBrowser {
         }
         let binary = if platform.starts_with("mac") {
             target.join(format!("chrome-{platform}")).join("Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing")
+        } else if cfg!(windows) {
+            target.join("chrome-win64").join("chrome.exe")
         } else {
             target.join("chrome-linux64/chrome")
         };
@@ -141,13 +150,14 @@ impl Browser for ChromeBrowser {
 /// A running Chrome. Dropping it kills its whole process group and removes its profile.
 struct Session {
     child: std::process::Child,
+    group: crate::platform::Group,
     profile: PathBuf,
     ws_url: String,
 }
 
 impl Drop for Session {
     fn drop(&mut self) {
-        crate::process_tree::kill_group(self.child.id());
+        self.group.kill();
         let _ = self.child.kill();
         let _ = self.child.wait();
         let _ = std::fs::remove_dir_all(&self.profile);
@@ -156,9 +166,9 @@ impl Drop for Session {
 
 impl Session {
     fn start(binary: &str, w: u32, h: u32) -> Result<Self, EngineError> {
-        use std::os::unix::process::CommandExt;
         let profile = std::env::temp_dir().join(format!("factory-board-chrome-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)));
-        let mut child = Command::new(binary)
+        let mut command = Command::new(binary);
+        let mut child = crate::platform::own_group(&mut command)
             .args(["--headless=new", "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check", "--disable-gpu", "--hide-scrollbars", "--mute-audio"])
             .arg(format!("--user-data-dir={}", profile.display()))
             .arg(format!("--window-size={w},{h}"))
@@ -166,7 +176,6 @@ impl Session {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
-            .process_group(0)
             .spawn()
             .map_err(|e| EngineError::Environment(format!("could not start the browser: {e}. Fix: reinstall the browser in Settings.")))?;
         let stderr = child.stderr.take().ok_or_else(|| invalid("no browser output"))?;
@@ -182,7 +191,8 @@ impl Session {
             // Keep draining so the browser never blocks on a full pipe.
             std::io::copy(&mut reader, &mut std::io::sink()).ok();
         });
-        let mut session = Self { child, profile, ws_url: String::new() };
+        let group = crate::platform::Group::of(&child);
+        let mut session = Self { child, group, profile, ws_url: String::new() };
         session.ws_url = rx.recv_timeout(Duration::from_secs(20)).map_err(|_| EngineError::Environment("the browser did not start. Fix: reinstall the browser in Settings.".into()))?;
         Ok(session)
     }

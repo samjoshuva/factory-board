@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-24.04]
+        os: [macos-latest, ubuntu-24.04, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -42,3 +42,13 @@ jobs:
       - run: pnpm build
       - run: cargo test --test file_schemas
       - run: cargo test
+      # An installer to try before there is a Linux release: download it from the run's page.
+      - name: Build the Ubuntu package
+        if: runner.os == 'Linux'
+        run: pnpm tauri build --bundles deb --config '{"bundle":{"createUpdaterArtifacts":false}}'
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: factory-ubuntu-deb
+          path: target/release/bundle/deb/*.deb
+          if-no-files-found: error
