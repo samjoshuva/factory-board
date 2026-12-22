@@ -157,9 +157,12 @@ fn check_destination(folder: &str, project: &str) -> Result<String, EngineError>
     if path.components().any(|c| c == Component::ParentDir) {
         return Err(bad("it climbs out with .."));
     }
-    let root = crate::ports::cards_root(project);
+    // Windows takes either separator and ignores case.
+    let plain = |p: &str| if cfg!(windows) { p.replace('\\', "/").to_ascii_lowercase() } else { p.to_string() };
+    let root = crate::ports::cards_root(&plain(project));
     let trimmed = folder.trim_end_matches('/');
-    if !project.is_empty() && (trimmed == root || trimmed.starts_with(&format!("{root}/"))) {
+    let compared = plain(folder).trim_end_matches('/').to_string();
+    if !project.is_empty() && (compared == root || compared.starts_with(&format!("{root}/"))) {
         return Err(bad("it is where Cards do their work"));
     }
     Ok(trimmed.to_string())

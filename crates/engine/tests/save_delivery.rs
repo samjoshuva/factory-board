@@ -4,8 +4,13 @@
 use factory_board_engine::fakes::{Fakes, ScriptedRun};
 use factory_board_engine::{Card, Command, Engine, Event, Mover, Phase, Status, TimelineKind};
 
-const NOTES: &str = "/notes";
-const CARD_DIR: &str = "/notes-cards/card-7";
+/// A full folder path: Windows wants a drive in front.
+fn full(path: &str) -> String {
+    if cfg!(windows) { format!("C:{path}") } else { path.into() }
+}
+
+const NOTES: &str = if cfg!(windows) { "C:/notes" } else { "/notes" };
+const CARD_DIR: &str = if cfg!(windows) { "C:/notes-cards/card-7" } else { "/notes-cards/card-7" };
 const BLUEPRINT: &str = r#"version = 2
 
 [blueprints.software]
@@ -54,22 +59,22 @@ fn phase_of(engine: &Engine) -> Phase {
 fn saving_copies_the_cards_files_to_the_chosen_folder_and_records_it() {
     let (fakes, mut engine) = board();
     assert_eq!(phase_of(&engine).as_str(), "Review");
-    let events = engine.dispatch(save(Some("/out/posts"), false)).unwrap();
-    assert!(events.iter().any(|e| matches!(e, Event::SavedToFolder { card: 7, folder, files } if folder == "/out/posts" && files.len() == 2)));
-    assert_eq!(fakes.folders.file("/out/posts", "post.md").as_deref(), Some("hello"));
-    assert_eq!(fakes.folders.file("/out/posts", "img/a.png").as_deref(), Some("png"));
+    let events = engine.dispatch(save(Some(&full("/out/posts")), false)).unwrap();
+    assert!(events.iter().any(|e| matches!(e, Event::SavedToFolder { card: 7, folder, files } if folder == &full("/out/posts") && files.len() == 2)));
+    assert_eq!(fakes.folders.file(&full("/out/posts"), "post.md").as_deref(), Some("hello"));
+    assert_eq!(fakes.folders.file(&full("/out/posts"), "img/a.png").as_deref(), Some("png"));
     assert!(phase_of(&engine).is_done());
     let note = engine.timeline(7).iter().find(|e| e.kind == TimelineKind::SavedToFolder).unwrap();
-    assert!(note.text.contains("/out/posts") && note.text.contains("post.md"), "{}", note.text);
+    assert!(note.text.contains(&full("/out/posts")) && note.text.contains("post.md"), "{}", note.text);
 }
 
 #[test]
 fn the_destination_chosen_once_is_remembered_for_the_phase() {
     let (fakes, mut engine) = board();
-    engine.dispatch(Command::ChooseDestination { phase: "Delivery".into(), folder: "/out/posts".into() }).unwrap();
-    assert_eq!(engine.card_page(7).unwrap().save_delivery.unwrap().folder.as_deref(), Some("/out/posts"));
+    engine.dispatch(Command::ChooseDestination { phase: "Delivery".into(), folder: full("/out/posts") }).unwrap();
+    assert_eq!(engine.card_page(7).unwrap().save_delivery.unwrap().folder.as_deref(), Some(full("/out/posts").as_str()));
     engine.dispatch(save(None, false)).unwrap();
-    assert_eq!(fakes.folders.file("/out/posts", "post.md").as_deref(), Some("hello"));
+    assert_eq!(fakes.folders.file(&full("/out/posts"), "post.md").as_deref(), Some("hello"));
 }
 
 #[test]
@@ -83,15 +88,15 @@ fn no_destination_is_refused_with_the_fix() {
 #[test]
 fn an_existing_file_is_not_overwritten_without_a_clear_yes() {
     let (fakes, mut engine) = board();
-    fakes.folders.put_file("/out/posts", "post.md", "older");
-    let events = engine.dispatch(save(Some("/out/posts"), false)).unwrap();
+    fakes.folders.put_file(&full("/out/posts"), "post.md", "older");
+    let events = engine.dispatch(save(Some(&full("/out/posts")), false)).unwrap();
     assert!(events.iter().any(|e| matches!(e, Event::SaveNeedsYes { card: 7, existing } if existing == &vec!["post.md".to_string()])));
-    assert_eq!(fakes.folders.file("/out/posts", "post.md").as_deref(), Some("older"));
-    assert_eq!(fakes.folders.file("/out/posts", "img/a.png"), None, "nothing is saved while a file waits for a yes");
+    assert_eq!(fakes.folders.file(&full("/out/posts"), "post.md").as_deref(), Some("older"));
+    assert_eq!(fakes.folders.file(&full("/out/posts"), "img/a.png"), None, "nothing is saved while a file waits for a yes");
     assert!(!phase_of(&engine).is_done());
 
-    engine.dispatch(save(Some("/out/posts"), true)).unwrap();
-    assert_eq!(fakes.folders.file("/out/posts", "post.md").as_deref(), Some("hello"));
+    engine.dispatch(save(Some(&full("/out/posts")), true)).unwrap();
+    assert_eq!(fakes.folders.file(&full("/out/posts"), "post.md").as_deref(), Some("hello"));
     assert!(phase_of(&engine).is_done());
 }
 
@@ -99,7 +104,7 @@ fn an_existing_file_is_not_overwritten_without_a_clear_yes() {
 fn saving_waits_for_approval_and_a_plain_move_cannot_deliver() {
     let (_f, mut engine) = board();
     engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Writing"), by: Mover::Founder }).unwrap();
-    assert!(engine.dispatch(save(Some("/out/posts"), false)).is_err(), "not at the approval step");
+    assert!(engine.dispatch(save(Some(&full("/out/posts")), false)).is_err(), "not at the approval step");
     engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Review"), by: Mover::Founder }).unwrap();
     let events = engine.dispatch(Command::MoveCard { card: 7, to: Phase::done(), by: Mover::Agent }).unwrap();
     assert!(matches!(events[0], Event::MoveRefused { .. }));
@@ -111,7 +116,10 @@ fn saving_waits_for_approval_and_a_plain_move_cannot_deliver() {
 #[test]
 fn a_destination_inside_the_cards_folders_is_refused() {
     let (_f, mut engine) = board();
-    assert!(engine.dispatch(save(Some("/notes-cards/card-8"), false)).is_err());
+    assert!(engine.dispatch(save(Some(&full("/notes-cards/card-8")), false)).is_err());
+    if cfg!(windows) {
+        assert!(engine.dispatch(save(Some(r"C:\Notes-Cards\card-8"), false)).is_err(), "other separators and capitals");
+    }
     assert!(engine.dispatch(save(Some("relative/dir"), false)).is_err());
 }
 
@@ -150,14 +158,14 @@ fn saving_waits_for_the_founders_approval_of_gated_paths() {
     assert_eq!(engine.state().cards[0].phase.as_str(), "Review");
     fakes.folders.put_file("/fake/worktrees/card-1", "post.md", "hello");
 
-    let save = || Command::SaveToFolder { card: 1, repo: "/repo".into(), folder: Some("/out/posts".into()), overwrite: false };
+    let save = || Command::SaveToFolder { card: 1, repo: "/repo".into(), folder: Some(full("/out/posts")), overwrite: false };
     let err = engine.dispatch(save()).unwrap_err().to_string();
     assert!(err.contains("gated paths") && err.contains("factory.toml") && err.contains("Fix:"), "{err}");
-    assert_eq!(fakes.folders.file("/out/posts", "post.md"), None, "nothing was saved");
+    assert_eq!(fakes.folders.file(&full("/out/posts"), "post.md"), None, "nothing was saved");
 
     engine.dispatch(Command::ApproveMergeGate { card: 1 }).unwrap();
     engine.dispatch(save()).unwrap();
-    assert_eq!(fakes.folders.file("/out/posts", "post.md").as_deref(), Some("hello"));
+    assert_eq!(fakes.folders.file(&full("/out/posts"), "post.md").as_deref(), Some("hello"));
 }
 
 #[test]
@@ -180,13 +188,13 @@ fn saving_waits_for_the_founders_approval_of_a_changed_skill_or_orchestrator_ins
     assert_eq!(engine.state().cards[0].phase.as_str(), "Review");
         fakes.folders.put_file("/fake/worktrees/card-1", "post.md", "hello");
 
-        let save = || Command::SaveToFolder { card: 1, repo: "/repo".into(), folder: Some("/out/posts".into()), overwrite: false };
+        let save = || Command::SaveToFolder { card: 1, repo: "/repo".into(), folder: Some(full("/out/posts")), overwrite: false };
         let err = engine.dispatch(save()).unwrap_err().to_string();
         assert!(err.contains("gated paths") && err.contains(path) && err.contains("Fix:"), "{err}");
-        assert_eq!(fakes.folders.file("/out/posts", "post.md"), None, "nothing was saved");
+        assert_eq!(fakes.folders.file(&full("/out/posts"), "post.md"), None, "nothing was saved");
 
         engine.dispatch(Command::ApproveMergeGate { card: 1 }).unwrap();
         engine.dispatch(save()).unwrap();
-        assert_eq!(fakes.folders.file("/out/posts", "post.md").as_deref(), Some("hello"));
+        assert_eq!(fakes.folders.file(&full("/out/posts"), "post.md").as_deref(), Some("hello"));
     }
 }

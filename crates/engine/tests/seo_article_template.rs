@@ -6,6 +6,11 @@ use factory_board_engine::fakes::{Fakes, ScriptedRun};
 use factory_board_engine::ports::{AgentMessage, RunOutcome};
 use factory_board_engine::{Card, Command, Engine, Event, Mover, Phase, Status, TimelineKind};
 
+/// A full folder path: Windows wants a drive in front.
+fn full(path: &str) -> String {
+    if cfg!(windows) { format!("C:{path}") } else { path.into() }
+}
+
 const NOTES: &str = "/notes";
 const CARD_DIR: &str = "/notes-cards/card-7";
 
@@ -59,10 +64,10 @@ fn a_typed_brief_is_drafted_scored_approved_and_saved() {
 
     assert_eq!(phase_of(&engine), Phase::new("Review"));
     let events = engine
-        .dispatch(Command::SaveToFolder { card: 7, repo: NOTES.into(), folder: Some("/out/articles".into()), overwrite: false })
+        .dispatch(Command::SaveToFolder { card: 7, repo: NOTES.into(), folder: Some(full("/out/articles")), overwrite: false })
         .unwrap();
     assert!(events.iter().any(|e| matches!(e, Event::SavedToFolder { card: 7, .. })));
-    assert_eq!(fakes.folders.file("/out/articles", "article.md").as_deref(), Some("# Standing desks"));
+    assert_eq!(fakes.folders.file(&full("/out/articles"), "article.md").as_deref(), Some("# Standing desks"));
     assert!(phase_of(&engine).is_done());
     assert!(fakes.worktrees.worktrees().is_empty(), "no Git");
 }
