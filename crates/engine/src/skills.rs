@@ -166,7 +166,7 @@ pub(crate) fn problems_of(text: &str) -> Vec<String> {
     for (i, line) in text.lines().enumerate() {
         if let Some(kind) = credential_kind(line) {
             out.push(format!(
-                "line {} looks like a credential ({kind}). Fix: remove it; keep secrets in the keychain or an environment variable, never in a file an agent reads.",
+                "line {} looks like a credential ({kind}). Fix: remove it; keep secrets in your system's password store or an environment variable, never in a file an agent reads.",
                 i + 1
             ));
             break;

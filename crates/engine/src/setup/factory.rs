@@ -273,7 +273,7 @@ impl Engine {
             return Err(EngineError::Invalid("there is nothing to go on. Fix: write a few sentences on how you work.".into()));
         }
         if skills::credential_problems(words).first().is_some() {
-            return Err(EngineError::Invalid("what you wrote holds something that looks like a credential. Fix: take it out; a delivery asks for its secrets later and keeps them in the keychain.".into()));
+            return Err(EngineError::Invalid("what you wrote holds something that looks like a credential. Fix: take it out; a delivery asks for its secrets later and keeps them in your system's password store.".into()));
         }
         if ctx.codebases.is_empty() {
             return Err(EngineError::Invalid("the Factory has no Codebase to read yet. Fix: add the folders it builds in first.".into()));

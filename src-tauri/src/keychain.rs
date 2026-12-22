@@ -1,4 +1,5 @@
-//! The founder's OAuth token, in the macOS Keychain. This is the only place it is kept. The
+//! The founder's OAuth token, in the system's password store (the macOS Keychain, Windows
+//! Credential Manager, or a Secret Service such as GNOME Keyring on Linux). This is the only place it is kept. The
 //! entry is read once and cached in memory, so running `gh` does not hit the Keychain each time.
 
 use std::sync::{Arc, Condvar, Mutex};
@@ -9,6 +10,22 @@ use factory_board_engine::EngineError;
 
 const SERVICE: &str = "app.factoryboard.desktop";
 const ACCOUNT: &str = "github-oauth";
+
+/// What the person calls the store on this system.
+const STORE: &str = if cfg!(target_os = "macos") {
+    "the macOS Keychain"
+} else if cfg!(windows) {
+    "Windows Credential Manager"
+} else {
+    "the system's password store"
+};
+
+/// What to do when the store cannot be used.
+const STORE_FIX: &str = if cfg!(target_os = "linux") {
+    " Fix: install and unlock GNOME Keyring or another Secret Service password store."
+} else {
+    ""
+};
 
 /// How long a first read may take. macOS can put up a dialog that nobody is there to answer, and
 /// the caller holds the engine, so the board must not wait for it.
@@ -34,7 +51,7 @@ impl Reader {
         patience: Duration,
         read: impl FnOnce() -> Result<Option<StoredToken>, EngineError> + Send + 'static,
     ) -> Result<Option<StoredToken>, EngineError> {
-        let waiting = || EngineError::Store("the macOS Keychain has not answered; allow Factory in its dialog".into());
+        let waiting = || EngineError::Store(format!("{STORE} has not answered; allow Factory in its dialog"));
         let (lock, done) = &*self.0;
         let mut cache = lock.lock().unwrap();
         if let Some(known) = &cache.token {
@@ -93,8 +110,8 @@ impl KeychainTokenStore {
 }
 
 fn keychain_err(e: keyring::Error) -> EngineError {
-    // keyring's errors describe the Keychain, never the secret.
-    EngineError::Store(format!("could not use the macOS Keychain ({e})"))
+    // keyring's errors describe the store, never the secret.
+    EngineError::Store(format!("could not use {STORE} ({e}).{STORE_FIX}"))
 }
 
 impl TokenStore for KeychainTokenStore {
@@ -183,5 +200,29 @@ mod tests {
             reader.get(short, || unreachable!("already read")).ok()
         });
         assert_eq!(known, Some(None));
+    }
+
+    /// Writes to this machine's real password store, so it is run by hand, in two processes:
+    /// `cargo test -p factory-board a_secret_is_still_there -- --ignored`, twice. The second run
+    /// finds what the first one wrote, then removes it.
+    #[test]
+    #[ignore = "uses the real password store"]
+    fn a_secret_is_still_there_after_a_restart() {
+        use factory_board_engine::ports::SecretStore;
+        let store = KeychainSecretStore;
+        let name = "FACTORY_BOARD_STORE_TEST";
+        // Longer than any token saved today, and within what Windows allows one entry (1280).
+        let value = "x".repeat(1200);
+        match store.get(name).unwrap() {
+            None => {
+                store.set(name, &value).unwrap();
+                println!("written; run again");
+            }
+            Some(found) => {
+                assert_eq!(found, value);
+                store.remove(name).unwrap();
+                println!("found after a restart");
+            }
+        }
     }
 }

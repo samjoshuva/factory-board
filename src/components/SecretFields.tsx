@@ -44,7 +44,7 @@ function SecretField({ folder, secret, onChange }: { folder: string; secret: Sec
         <code className="rounded-md bg-muted px-2 py-1 font-mono text-xs">{secret.name}</code>
         {secret.stored ? (
           <Badge variant="secondary" className="gap-1">
-            <Check className="size-3" aria-hidden /> In the keychain
+            <Check className="size-3" aria-hidden /> Saved
           </Badge>
         ) : (
           <Badge variant="outline">Not stored</Badge>
@@ -72,7 +72,7 @@ function SecretField({ folder, secret, onChange }: { folder: string; secret: Sec
             type="password"
             autoComplete="off"
             aria-label={`Value of ${secret.name}`}
-            placeholder="Value, kept in the keychain"
+            placeholder="Value, kept in your password store"
             value={value}
             onChange={(e) => setValue(e.target.value)}
             className="h-8 flex-1 font-mono text-xs"

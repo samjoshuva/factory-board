@@ -32,7 +32,7 @@ export function Secrets() {
   return (
     <SettingsSection
       title="Secrets"
-      intro="Values your delivery commands need, such as a publishing token. A Blueprint names them. They are kept in your keychain, given only to the approved delivery command, never to an agent, and never shown again."
+      intro="Values your delivery commands need, such as a publishing token. A Blueprint names them. They are kept in your system's password store, given only to the approved delivery command, never to an agent, and never shown again."
     >
       {error && !secrets ? (
         <ErrorState message={error} onRetry={() => void load()} />

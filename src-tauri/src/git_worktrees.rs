@@ -389,7 +389,7 @@ struct ServerGroup(std::process::Child);
 
 impl Drop for ServerGroup {
     fn drop(&mut self) {
-        let _ = Command::new("kill").args(["-KILL", &format!("-{}", self.0.id())]).output();
+        crate::process_tree::kill_group(self.0.id());
         let _ = self.0.kill();
         let _ = self.0.wait();
     }

@@ -138,7 +138,7 @@ pub fn dpaperwork_sign_in_start(
 ) -> Result<factory_board_engine::sign_in::SignInStart, String> {
     let start = sign_in.start(&host).map_err(|e| e.to_string())?;
     // The page is opened for them; if that fails the code and link are still shown.
-    let _ = std::process::Command::new("open").arg(&start.url).status();
+    let _ = super::project::open_with_system(&start.url);
     Ok(start)
 }
 

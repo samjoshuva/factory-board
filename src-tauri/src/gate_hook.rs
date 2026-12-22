@@ -38,7 +38,7 @@ const LAUNCHED_TIMEOUT_SECS: u64 = 60;
 /// Edit and Write of the same path, and Claude Code applies it to `cat`, `head`, `tail`, `sed`
 /// and `tee` in Bash. It does not stop a script that opens the file itself; the guard's text
 /// check (`gates::touches_credentials`) is a second fence and neither is a wall (see the ADR).
-const CREDENTIAL_DENY: [&str; 14] = [
+const CREDENTIAL_DENY: [&str; 18] = [
     "Read(~/.claude/**)",
     "Read(~/.claude.json)",
     "Read(~/.ssh/**)",
@@ -53,6 +53,10 @@ const CREDENTIAL_DENY: [&str; 14] = [
     "Bash(security find-generic-password:*)",
     "Bash(security find-internet-password:*)",
     "Bash(security dump-keychain:*)",
+    "Read(~/.local/share/keyrings/**)",
+    "Read(~/.local/share/kwalletd/**)",
+    "Bash(secret-tool lookup:*)",
+    "Bash(secret-tool search:*)",
 ];
 
 /// The Claude Code settings for a run: deny rules, nothing pre-allowed, a blocking hook, default mode.

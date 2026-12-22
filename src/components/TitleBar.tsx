@@ -9,6 +9,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { clockOf } from "@/lib/age";
 import { useBoard } from "@/lib/board";
 import { useOrchestrator } from "@/lib/orchestrator";
+import { withMod } from "@/lib/platform";
 import { repoName, useRepoFolder, useRepoSlug } from "@/lib/repoFolder";
 import { useUi } from "@/lib/ui";
 import { useWindowButtons } from "@/lib/windowButtons";
@@ -88,7 +89,7 @@ export function TitleBar() {
         <Button variant="outline" onClick={() => setPaletteOpen(true)} className="h-7 w-full justify-start gap-2 px-2.5 text-xs font-normal text-muted-foreground">
           <Search aria-hidden className="!size-3.5" />
           <span className="flex-1 truncate text-left">Say what needs doing, search or jump to</span>
-          <Kbd>⌘K</Kbd>
+          <Kbd>{withMod("K")}</Kbd>
         </Button>
         <div className="flex min-w-0 items-center justify-end gap-1">
           <IconButton dense label={activityOpen ? "Hide run activity" : "Show run activity"} shortcut="a" variant={activityOpen ? "secondary" : "ghost"} aria-pressed={activityOpen} onClick={toggleActivity}>

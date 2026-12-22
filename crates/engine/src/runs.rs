@@ -177,6 +177,8 @@ const DENY_READ: &[&str] = &[
     "~/.claude",
     "~/.claude.json",
     "~/Library/Keychains",
+    "~/.local/share/keyrings",
+    "~/.local/share/kwalletd",
     "~/Library/Application Support/app.factoryboard.desktop",
     "~/.local/share/app.factoryboard.desktop",
 ];

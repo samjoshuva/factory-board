@@ -129,6 +129,20 @@ pub async fn choose_folder(app: AppHandle, start: Option<String>) -> Result<Opti
     .map_err(|e| e.to_string())
 }
 
+/// Hand a web address or a folder to whatever this system opens it with, and say whether it did.
+pub(crate) fn open_with_system(what: impl AsRef<std::ffi::OsStr>) -> std::io::Result<bool> {
+    let opener = if cfg!(target_os = "macos") {
+        "open"
+    } else if cfg!(windows) {
+        "explorer"
+    } else {
+        "xdg-open"
+    };
+    let status = std::process::Command::new(opener).arg(what).status()?;
+    // explorer reports 1 even when it opened.
+    Ok(cfg!(windows) || status.success())
+}
+
 /// Open a page in the founder's browser. Only the few GitHub pages the board links to are
 /// allowed (the device-code page, app settings, the setup steps), all on github.com over HTTPS.
 #[tauri::command(async)]
@@ -143,7 +157,7 @@ pub fn open_in_browser(url: String) -> Result<(), String> {
     if !ok {
         return Err("The board only opens GitHub's sign-in and settings pages from here.".into());
     }
-    std::process::Command::new("open").arg(&url).status().map_err(|e| format!("could not open the browser ({e})"))?;
+    open_with_system(&url).map_err(|e| format!("could not open the browser ({e})"))?;
     Ok(())
 }
 
@@ -154,8 +168,8 @@ pub fn open_link(url: String) -> Result<(), String> {
     if !is_web_link(&url) {
         return Err("Only http and https links can be opened.".into());
     }
-    let status = std::process::Command::new("open").arg(&url).status().map_err(|e| format!("could not open the browser ({e})"))?;
-    if !status.success() {
+    let opened = open_with_system(&url).map_err(|e| format!("could not open the browser ({e})"))?;
+    if !opened {
         return Err("the browser did not open".into());
     }
     Ok(())
@@ -224,19 +238,7 @@ pub fn installed_skills(engine: State<AppEngine>, folder: String) -> Vec<factory
 #[tauri::command(async)]
 pub fn open_skill_folder(engine: State<AppEngine>, folder: String, name: String) -> Result<(), String> {
     let path = engine.lock().skill_folder(folder.trim(), &name).map_err(|e| e.to_string())?;
-    let opener = if cfg!(target_os = "macos") {
-        "open"
-    } else if cfg!(target_os = "windows") {
-        "explorer"
-    } else {
-        "xdg-open"
-    };
-    let status = std::process::Command::new(opener).arg(&path).status().map_err(|e| format!("could not open the folder ({e})"))?;
-    // explorer reports 1 even when it opened the folder.
-    if cfg!(target_os = "windows") {
-        return Ok(());
-    }
-    if !status.success() {
+    if !open_with_system(&path).map_err(|e| format!("could not open the folder ({e})"))? {
         return Err("the folder did not open".into());
     }
     Ok(())

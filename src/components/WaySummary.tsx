@@ -172,7 +172,7 @@ export function WaySummary({
                 {commands && <CommandList commands={commands} folder={folder} onChanged={onChanged} />}
                 {folder && commands && secrets.some((x) => x.used_by.includes(`${shown.name} / Delivery`)) && (
                   <div className="flex flex-col gap-1.5">
-                    <p className="max-w-[68ch] text-xs text-muted-foreground">Secrets these commands use. They stay in your keychain and go only to the allowed command, never to an agent.</p>
+                    <p className="max-w-[68ch] text-xs text-muted-foreground">Secrets these commands use. They stay in your system's password store and go only to the allowed command, never to an agent.</p>
                     <SecretFields folder={folder} secrets={secrets.filter((x) => x.used_by.includes(`${shown.name} / Delivery`))} onChange={readSecrets} />
                   </div>
                 )}

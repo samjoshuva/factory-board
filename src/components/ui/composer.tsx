@@ -3,6 +3,7 @@ import { Loader2, Send } from "lucide-react"
 
 import { Button, type ButtonProps } from "@/components/ui/button"
 import { Kbd } from "@/components/ui/kbd"
+import { withMod } from "@/lib/platform"
 import { cn } from "@/lib/utils"
 
 export interface ComposerProps {
@@ -102,7 +103,7 @@ export const Composer = React.forwardRef<HTMLTextAreaElement, ComposerProps>(
                 {busy ? <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden /> : sendIcon === undefined ? <Send aria-hidden /> : sendIcon}
                 {sendLabel}
                 <Kbd className="hidden border-current/30 bg-transparent text-current opacity-70 sm:inline-flex" aria-hidden>
-                  ⌘↵
+                  {withMod("\u21b5")}
                 </Kbd>
               </Button>
             </div>
