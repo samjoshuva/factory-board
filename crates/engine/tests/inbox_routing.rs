@@ -14,12 +14,12 @@ fn may_skip_plan() -> String {
 }
 
 /// A board with one Idea under `blueprint`; returns its number.
-fn board(blueprint: &str, orchestrator: bool) -> (Fakes, Engine, u64) {
+fn board(blueprint: &str) -> (Fakes, Engine, u64) {
     let fakes = Fakes::new();
     fakes.repo.put("factory.toml", FACTORY);
     fakes.repo.put("blueprint.toml", blueprint);
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
-    engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: orchestrator }).unwrap();
+    engine.dispatch(Command::ConnectFolder { folder: "/repo".into() }).unwrap();
     // Before a repo is connected a card has no issue to write criteria to.
     engine.dispatch(Command::ConnectRepo { repo: "me/app".into() }).unwrap();
     engine.dispatch(Command::CaptureIdea { title: "Export".into() }).unwrap();
@@ -28,8 +28,8 @@ fn board(blueprint: &str, orchestrator: bool) -> (Fakes, Engine, u64) {
 }
 
 /// The same, with the Idea promoted to a Ticket by the founder.
-fn ticket(blueprint: &str, orchestrator: bool) -> (Fakes, Engine, u64) {
-    let (fakes, mut engine, id) = board(blueprint, orchestrator);
+fn ticket(blueprint: &str) -> (Fakes, Engine, u64) {
+    let (fakes, mut engine, id) = board(blueprint);
     promote(&mut engine, id);
     (fakes, engine, id)
 }
@@ -59,7 +59,7 @@ fn timeline(engine: &Engine, id: u64) -> String {
 
 #[test]
 fn a_promoted_ticket_with_a_choice_stays_in_the_inbox_and_the_orchestrator_routes_it_with_a_reason() {
-    let (fakes, mut engine, id) = ticket(&may_skip_plan(), true);
+    let (fakes, mut engine, id) = ticket(&may_skip_plan());
     assert_eq!(phase(&engine), "Inbox");
     assert!(engine.orchestrator_wanted());
 
@@ -84,13 +84,13 @@ fn a_promoted_ticket_with_a_choice_stays_in_the_inbox_and_the_orchestrator_route
 
 #[test]
 fn a_blueprint_whose_first_step_is_always_taken_starts_there() {
-    let (_, engine, _) = ticket(DEFAULT_BLUEPRINT, false);
+    let (_, engine, _) = ticket(DEFAULT_BLUEPRINT);
     assert_eq!(phase(&engine), "Plan");
 }
 
 #[test]
 fn an_idea_is_never_routed_by_the_orchestrator() {
-    let (fakes, mut engine, id) = board(&may_skip_plan(), true);
+    let (fakes, mut engine, id) = board(&may_skip_plan());
 
     let (text, is_error) = take(&fakes, &mut engine, id, "Build", "Seems defined.");
 
@@ -101,7 +101,7 @@ fn an_idea_is_never_routed_by_the_orchestrator() {
 
 #[test]
 fn a_place_the_inbox_does_not_lead_to_is_refused() {
-    let (fakes, mut engine, id) = ticket(&may_skip_plan(), true);
+    let (fakes, mut engine, id) = ticket(&may_skip_plan());
 
     let (text, is_error) = take(&fakes, &mut engine, id, "Checks", "Skip it all.");
 
@@ -110,14 +110,8 @@ fn a_place_the_inbox_does_not_lead_to_is_refused() {
 }
 
 #[test]
-fn without_the_orchestrator_the_ticket_goes_to_the_first_step_whatever_its_condition() {
-    let (_, engine, _) = ticket(&may_skip_plan(), false);
-    assert_eq!(phase(&engine), "Plan");
-}
-
-#[test]
 fn a_build_does_not_start_on_a_ticket_with_no_plan_and_no_criteria_and_the_founder_is_asked() {
-    let (fakes, mut engine, id) = ticket(&may_skip_plan(), true);
+    let (fakes, mut engine, id) = ticket(&may_skip_plan());
     // The criteria are gone from the issue since it became a Ticket.
     engine.dispatch(Command::SetBody { card: id, body: "Export the board.".into() }).unwrap();
 
@@ -133,7 +127,7 @@ fn a_build_does_not_start_on_a_ticket_with_no_plan_and_no_criteria_and_the_found
 
 #[test]
 fn the_plan_step_is_entered_by_choice_before_a_plan_is_drafted() {
-    let (fakes, mut engine, id) = ticket(&may_skip_plan(), true);
+    let (fakes, mut engine, id) = ticket(&may_skip_plan());
 
     let (text, is_error) = turn(&fakes, &mut engine, vec![Attempt::board("draft_plan", json!({"card": id}))]).remove(0);
     assert!(is_error && text.contains("take_path"), "{text}");
@@ -145,7 +139,7 @@ fn the_plan_step_is_entered_by_choice_before_a_plan_is_drafted() {
 
 #[test]
 fn a_build_entry_is_not_started_as_written_before_a_path_is_chosen() {
-    let (fakes, mut engine, id) = ticket(&may_skip_plan(), true);
+    let (fakes, mut engine, id) = ticket(&may_skip_plan());
     let (text, is_error) =
         turn(&fakes, &mut engine, vec![Attempt::board("start_worker", json!({"card": id, "brief": "Go."}))]).remove(0);
     assert!(is_error && text.contains("take_path"), "{text}");
@@ -154,7 +148,7 @@ fn a_build_entry_is_not_started_as_written_before_a_path_is_chosen() {
 
 #[test]
 fn a_ticket_the_founder_put_back_in_the_inbox_is_not_routed_where_there_is_no_choice() {
-    let (fakes, mut engine, id) = ticket(DEFAULT_BLUEPRINT, true);
+    let (fakes, mut engine, id) = ticket(DEFAULT_BLUEPRINT);
     engine
         .dispatch(Command::MoveCard { card: id, to: Phase::new("Inbox"), by: Mover::Founder })
         .unwrap();
@@ -167,9 +161,8 @@ fn a_ticket_the_founder_put_back_in_the_inbox_is_not_routed_where_there_is_no_ch
 
 /// A Ticket routed straight from the Inbox to Build, with its build run.
 fn built_as_written(factory: &str) -> (Fakes, Engine, u64) {
-    let (fakes, mut engine, id) = ticket(&may_skip_plan(), true);
+    let (fakes, mut engine, id) = ticket(&may_skip_plan());
     fakes.repo.put("factory.toml", factory);
-    engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: false }).unwrap();
     engine.dispatch(Command::MoveCard { card: id, to: Phase::new("Build"), by: Mover::Founder }).unwrap();
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("s", &["Built it"], 0.1, 3));
     engine.dispatch(Command::StartRun { card: id, repo: "/repo".into(), prompt: None }).unwrap();

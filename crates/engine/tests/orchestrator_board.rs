@@ -40,7 +40,7 @@ fn ready_card(fakes: &Fakes, id: u64) {
 fn engine_on(fakes: &Fakes, limits: &str) -> Engine {
     fakes.repo.put("factory.toml", &format!("[repo]\nbase_branch = \"main\"\n\n[limits]\n{limits}\n"));
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
-    engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: true }).unwrap();
+    engine.dispatch(Command::ConnectFolder { folder: "/repo".into() }).unwrap();
     engine
 }
 
@@ -136,26 +136,19 @@ fn a_card_can_be_held_back_behind_a_running_one_with_the_reason_on_its_timeline(
 }
 
 #[test]
-fn a_lesson_is_kept_on_the_board_and_reaches_later_turns_and_briefs() {
+fn its_notes_are_one_page_it_rewrites_and_is_given_in_every_turn_also_after_a_restart() {
     let fakes = Fakes::new();
     ready_card(&fakes, 1);
-    ready_card(&fakes, 2);
     let mut engine = engine_on(&fakes, "");
+    let keep = |text: &str| tool("keep_notes", json!({ "notes": text }));
 
-    let answers = turn(
-        &fakes,
-        &mut engine,
-        vec![tool("record_lesson", json!({"lesson": "Run cargo fmt before finishing.", "card": 1})), tool("record_lesson", json!({"lesson": " "}))],
-    );
+    let answers = turn(&fakes, &mut engine, vec![keep("Watching card 1."), keep(&"long ".repeat(1000))]);
     assert!(!answers[0].1 && answers[1].1, "{answers:?}");
-    let lessons = engine.orchestrator_lessons();
-    assert_eq!(lessons.len(), 1);
-    assert_eq!(lessons[0].text, "Run cargo fmt before finishing.");
 
-    // A later turn, as a fresh session would be, is told, and so is the Worker it starts.
-    turn(&fakes, &mut engine, vec![start(1)]);
+    let mut engine = Engine::new(fakes.ports(200)).unwrap();
+    turn(&fakes, &mut engine, vec![keep("Card 1 is settled.")]);
+    turn(&fakes, &mut engine, vec![tool("read_board", json!({}))]);
     let requests = fakes.agent.requests.lock().unwrap();
-    assert!(requests[1].prompt.contains("Run cargo fmt before finishing."), "{}", requests[1].prompt);
-    let worker = requests.iter().find(|r| r.card == 1).unwrap();
-    assert!(worker.prompt.contains("Run cargo fmt before finishing."), "{}", worker.prompt);
+    assert!(requests[1].prompt.contains("Watching card 1."), "{}", requests[1].prompt);
+    assert!(requests[2].prompt.contains("Card 1 is settled.") && !requests[2].prompt.contains("Watching card 1."));
 }

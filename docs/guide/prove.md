@@ -42,6 +42,6 @@ The builder is told these rules before it starts. When a card comes back for ano
 
 ## When you disagree
 
-You can overrule the reviewer or the criteria check. Press **Override**, write why, and press **Override with note**. Your note is kept on the card.
+You can overrule the reviewer or the criteria check. Press **Override**, write why, and press **Override with note**. Your note is kept on the card. Once nothing else is open, the card goes on as if the check had passed.
 
 Press **Send to review** when you are satisfied. If some criteria are not proved, the button says **Send to review anyway**, and the pull request lists what was not proved.

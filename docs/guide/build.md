@@ -7,7 +7,7 @@ Each card is built in its own copy of your project, so cards do not get in each 
 
 ## Start and stop
 
-Press **Start** on a card, or **Run builder** in Morning review to work through the cards that are ready. The card shows what the agent is doing, how many turns it has taken and what it has cost.
+Approving a plan is enough: the build starts by itself, as soon as there is room for it. A card you have not approved or started waits for you. The card shows what the agent is doing, how many turns it has taken and what it has cost.
 
 - **Stop** ends the run and keeps the work so far.
 - **Resume** carries on from where it stopped.

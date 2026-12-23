@@ -147,10 +147,6 @@ export function CommandPalette() {
         </CommandGroup>
         {!sentence && addGroup}
         <CommandGroup heading="Actions">
-          <CommandItem value="toggle orchestrator on off" onSelect={done(() => orchestrator.set(!(orchestrator.status?.enabled ?? false)))}>
-            <Bot aria-hidden />
-            Toggle the Orchestrator (now {orchestrator.status?.enabled ? "on" : "off"})
-          </CommandItem>
           <CommandItem value="new factory create another factory board" onSelect={done(() => navigate("new-factory"))}>
             <Plus aria-hidden />
             New factory
@@ -159,10 +155,6 @@ export function CommandPalette() {
             <ChartColumnBig aria-hidden />
             Show activity
             <CommandShortcut>g a</CommandShortcut>
-          </CommandItem>
-          <CommandItem value="run builder" onSelect={done(() => void actions.runBuilder())}>
-            <Hammer aria-hidden />
-            Run builder
           </CommandItem>
           <CommandItem value="run retro now" onSelect={done(() => void actions.runRetro())}>
             <Play aria-hidden />

@@ -139,6 +139,8 @@ export interface MorningReview {
   ready: Card[];
   running: Card[];
   in_review: Card[];
+  /** Why a listed card has nothing running on it, in one line. */
+  why?: Record<number, string>;
   /** Questions the Orchestrator asked you that nobody has answered. */
   questions: Question[];
 }
@@ -1034,7 +1036,6 @@ const tauriEngine = {
   moveInReady: (card: number, direction: "up" | "down") =>
     invoke("dispatch", { command: { type: "move_in_ready", card, direction } }),
   /** Start Building on the top Ready cards with closed blockers, up to the concurrency limit. */
-  runBuilder: (repo: string) => invoke<number[]>("run_builder", { repo }),
   /** Run the Checks and Proof for a card in Proving (background). The result arrives on `run-event`. */
   runProving: (card: number, repo: string) => invoke("run_proving", { card, repo }),
   /** Send a Proving card to Review. Unproved criteria need `approveUnproved`, recorded on the timeline. */
@@ -1206,7 +1207,6 @@ const tauriEngine = {
   promoteToTicket: (card: number, criteria: string[]) =>
     invoke("dispatch", { command: { type: "promote_to_ticket", card, criteria } }),
   /** "Do this": the idea goes on from the Inbox with no criteria to write first. */
-  orchestratorEnabled: (): Promise<boolean> => orchestrator.status().then((s) => s.enabled),
   takeOn: (card: number) => invoke("dispatch", { command: { type: "take_on", card } }),
   /** Replace a card's text (its issue body on GitHub, when it has one). */
   setBody: (card: number, body: string) => invoke("dispatch", { command: { type: "set_body", card, body } }),
@@ -1350,11 +1350,10 @@ export interface OrchestratorMessage {
   card?: number | null;
 }
 
-/** The Orchestrator's switch and how its last turn went. */
+/** The Orchestrator: how its last turn went, and what was said. */
 export interface OrchestratorState {
   /** The agent and model chosen in Settings. App-level; no agent can change it. */
   settings: OrchestratorSettings;
-  enabled: boolean;
   repo: string | null;
   working: boolean;
   /** Why the last turn failed and what to do. */
@@ -1371,12 +1370,10 @@ export interface OrchestratorState {
 const ORCHESTRATOR_RUN = 0;
 
 export const orchestrator = {
-  set: (repo: string, enabled: boolean): Promise<OrchestratorState> =>
-    mock ? mock.orchestrator.set(repo, enabled) : invoke<OrchestratorState>("set_orchestrator", { repo, enabled }),
   wake: (): Promise<OrchestratorState> => (mock ? mock.orchestrator.wake() : invoke<OrchestratorState>("wake_orchestrator")),
   status: (): Promise<OrchestratorState> => (mock ? mock.orchestrator.status() : invoke<OrchestratorState>("orchestrator_status")),
   agents: (): Promise<AgentChoice[]> => (mock ? mock.orchestrator.agents() : invoke<AgentChoice[]>("orchestrator_agents")),
-  /** Write in the chat, about `card` if you are looking at one. It is answered also while the Orchestrator is off. */
+  /** Write in the chat, about `card` if you are looking at one. */
   send: async (text: string, card: number | null): Promise<OrchestratorState> => {
     if (mock) return mock.orchestrator.send(text, card);
     await invoke("dispatch", { command: { type: "send_message", text, card } });

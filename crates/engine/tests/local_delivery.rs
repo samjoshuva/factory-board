@@ -1,6 +1,8 @@
 //! Delivery with no GitHub repo: the founder's approval merges the card's branch into the local
 //! base branch. Through `dispatch`, with fake worktrees.
 
+mod support;
+
 use factory_board_engine::fakes::{Attempt, Fakes, ScriptedRun};
 use serde_json::json;
 use factory_board_engine::{
@@ -8,6 +10,7 @@ use factory_board_engine::{
     Card, CardKind, Command, Engine, EngineError, Event, IssueMirror, Mover, Phase, Plan, PlanState, Status,
     ProofKind, TimelineKind, LOCAL_ID_BASE,
 };
+use support::run_on;
 
 const CARD: u64 = LOCAL_ID_BASE + 1;
 
@@ -158,7 +161,7 @@ fn promoting_an_idea_that_is_being_planned_leaves_it_there() {
 }
 
 /// The Orchestrator builds the local ticket and runs Proving, with `verdict` on its one criterion.
-fn proved_by_the_orchestrator(verdict: Verdict) -> (Fakes, Engine) {
+fn proved_by_the_board(verdict: Verdict) -> (Fakes, Engine) {
     let fakes = Fakes::new();
     board(&fakes, "squash");
     fakes.repo.put(
@@ -174,26 +177,19 @@ fn proved_by_the_orchestrator(verdict: Verdict) -> (Fakes, Engine) {
         plan.criteria = vec![CriterionPlan { number: 1, proof: ProofKind::BehaviourOrData, recipe: None, page: None }];
     }
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
-    engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: true }).unwrap();
+    engine.dispatch(Command::ConnectFolder { folder: "/repo".into() }).unwrap();
     {
         let mut scripted = fakes.agent.scripted.lock().unwrap();
-        scripted.push(ScriptedRun::attempting("orch", vec![Attempt::board("start_worker", json!({"card": CARD, "brief": "Build it."}))]));
         scripted.push(ScriptedRun::clean("w", &["Built it"], 0.1, 2));
-        scripted.push(ScriptedRun::attempting("orch", vec![Attempt::board("run_proving", json!({"card": CARD}))]));
         scripted.push(ScriptedRun::judging(&[(1, verdict, "seen")], 0.0));
     }
-    for _ in 0..4 {
-        engine.dispatch(Command::WakeOrchestrator { repo: "/repo".into() }).unwrap();
-        if !engine.orchestrator_wanted() {
-            break;
-        }
-    }
+    run_on(&mut engine);
     (fakes, engine)
 }
 
 #[test]
 fn without_github_a_fully_proved_card_goes_to_review_by_itself() {
-    let (fakes, engine) = proved_by_the_orchestrator(Verdict::Shows);
+    let (fakes, engine) = proved_by_the_board(Verdict::Shows);
 
     let card = &engine.state().cards[0];
     assert_eq!((card.phase.clone(), card.status), (Phase::new("Review"), Status::Idle));
@@ -204,7 +200,7 @@ fn without_github_a_fully_proved_card_goes_to_review_by_itself() {
 
 #[test]
 fn without_github_a_card_with_an_unproved_criterion_still_waits_for_the_founder() {
-    let (_, engine) = proved_by_the_orchestrator(Verdict::CannotTell);
+    let (_, engine) = proved_by_the_board(Verdict::CannotTell);
 
     let card = &engine.state().cards[0];
     assert_eq!((card.phase.clone(), card.status), (Phase::new("Checks"), Status::NeedsYou));

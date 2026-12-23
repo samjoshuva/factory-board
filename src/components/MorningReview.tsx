@@ -1,7 +1,6 @@
 import { cardRef } from "@/lib/engine";
 import { BuildAsWritten } from "@/components/BuildAsWritten";
 import { Fragment, useEffect, useMemo, useState } from "react";
-import { Hammer } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, Tray, TrayFooter, TrayHeader } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -174,11 +173,6 @@ export function MorningReview() {
                     <h2>{band.label}</h2>
                     <span className="flex items-center gap-3">
                       {isReady && <BuildAsWritten />}
-                      {isReady && (
-                        <Button size="sm" variant="outline" className="h-7 font-sans normal-case tracking-normal" onClick={() => void actions.runBuilder()}>
-                          <Hammer /> Run builder
-                        </Button>
-                      )}
                       {cards.length}
                     </span>
                   </TrayHeader>
@@ -191,6 +185,7 @@ export function MorningReview() {
                           since={review.since[c.id]}
                           band={band.key}
                           waits={waiting.get(c.id)}
+                          why={review.why?.[c.id]}
                           ready={
                             isReady
                               ? {

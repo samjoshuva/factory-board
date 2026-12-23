@@ -657,15 +657,7 @@ impl Engine {
         };
         let mut next = self.state.clone();
         self.readiness_running = false;
-        // The Orchestrator hears once that the Project became ready, since it was refused while it was not.
-        // A result that no longer held refused starts too, however ready it had been.
-        let was_not_ready = self.readiness_in(&self.state, &readiness.repo).is_none_or(|v| !v.ready || !v.trusted);
-        let waiters = self.state.usage.held.values().any(|h| !h.waits.is_empty());
-        let now_ready = readiness.ready();
         next.keep_readiness(readiness);
-        if now_ready && (was_not_ready || waiters) {
-            self.wake_for(&mut next, "The Project is ready: what Cards were waiting for works now.".into(), false);
-        }
         self.commit(next)?;
         Ok(vec![event])
     }

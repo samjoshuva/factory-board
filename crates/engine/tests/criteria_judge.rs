@@ -2,7 +2,10 @@
 //! evidence claimed for each criterion shows it. Through `dispatch` and the read accessors, with
 //! the agent scripted.
 
+mod support;
+
 use std::sync::Arc;
+use support::run_on;
 
 use factory_board_engine::fakes::{Attempt, Fakes, ScriptedRun};
 use factory_board_engine::ports::RunOutcome;
@@ -141,7 +144,7 @@ fn shows_proves_the_criterion_and_the_run_passes() {
     assert_eq!(state_of(&engine, 1), CriterionState::Proved);
     assert_eq!(state_of(&engine, 2), CriterionState::Proved);
     assert_eq!(page(&engine).criteria[0].evidence.as_deref(), Some("proof/card-7/run-1/ui/a.txt"));
-    assert_eq!(card_at(&engine), (Phase::new("Checks"), Status::Idle));
+    assert_eq!(card_at(&engine), (Phase::new("Checks"), Status::NeedsYou));
 }
 
 #[test]
@@ -439,17 +442,7 @@ fn board(tool: &str) -> Attempt {
     Attempt::board(tool, json!({ "card": 7 }))
 }
 
-fn wake(engine: &mut Engine) {
-    engine.dispatch(Command::WakeOrchestrator { repo: "/repo".into() }).unwrap();
-    for _ in 0..12 {
-        if !engine.orchestrator_wanted() {
-            break;
-        }
-        engine.dispatch(Command::WakeOrchestrator { repo: "/repo".into() }).unwrap();
-    }
-}
-
-/// The Orchestrator starts a Worker on card 7, proves it (the judge answers `verdicts`) and asks to open the pull request.
+/// The board builds card 7 and runs its Checks (the judge answers `verdicts`), in a project that lets it open the pull request.
 fn delivered_with(verdicts: &[(u32, Verdict, &str)]) -> (Fakes, Engine) {
     let fakes = Fakes::new();
     fakes.repo.put("factory.toml", &toml(OPEN_PR));
@@ -463,18 +456,15 @@ fn delivered_with(verdicts: &[(u32, Verdict, &str)]) -> (Fakes, Engine) {
     }
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
     engine.register_proof_runner(Arc::new(Shots));
-    engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: true }).unwrap();
-    orch(&fakes, vec![Attempt::board("start_worker", json!({"card": 7, "brief": "Add the export."}))]);
+    engine.dispatch(Command::ConnectFolder { folder: "/repo".into() }).unwrap();
     script(&fakes, ScriptedRun::clean("w", &["Working"], 0.1, 2));
-    orch(&fakes, vec![Attempt::board("read_board", json!({})), board("run_proving")]);
     script(&fakes, judging(verdicts));
-    orch(&fakes, vec![board("open_pull_request")]);
-    wake(&mut engine);
+    run_on(&mut engine);
     (fakes, engine)
 }
 
 #[test]
-fn the_orchestrator_opens_the_pull_request_when_the_judge_showed_every_criterion() {
+fn the_board_opens_the_pull_request_when_the_judge_showed_every_criterion() {
     let (fakes, engine) = delivered_with(&[(1, Verdict::Shows, "ok")]);
 
     assert_eq!(fakes.github.pull_requests().len(), 1);
@@ -482,13 +472,12 @@ fn the_orchestrator_opens_the_pull_request_when_the_judge_showed_every_criterion
 }
 
 #[test]
-fn the_orchestrator_does_not_open_the_pull_request_while_a_criterion_is_unproved() {
+fn the_board_does_not_open_the_pull_request_while_a_criterion_is_unproved() {
     let (fakes, engine) = delivered_with(&[(1, Verdict::CannotTell, "Too thin")]);
 
     assert!(fakes.github.pull_requests().is_empty());
     assert_eq!(card_at(&engine).0, Phase::new("Checks"));
-    let refused = engine.timeline(7).iter().any(|e| matches!(&e.kind, TimelineKind::ToolRefused { tool, .. } if tool == "open_pull_request"));
-    assert!(refused, "the refusal is on the timeline");
+    assert!(engine.timeline(7).iter().any(|e| e.text.contains("not proved by the criteria judge")));
 }
 
 /// A Proof runner whose evidence for criterion 1 is an image (bytes that are not text).

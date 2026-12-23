@@ -113,7 +113,6 @@ interface LedgerEntry {
 
 const DAY = 86400;
 const CONCURRENCY = 2;
-const BUILD_TICKS = 3;
 
 /**
  * The in-browser stand-in for the Tauri engine, over a seeded in-memory board. It implements the
@@ -415,8 +414,6 @@ export function createMock() {
         { card: 20, at: ago(0, 4), kind: "build", cost: 0.31, turns: 12, secs: 800 },
       ];
 
-  // The Orchestrator's switch drives the simulated board; its tick lives further down.
-  const ap = { enabled: false };
   const needsListeners = new Set<(n: NeedsYou) => void>();
 
   /** Files the demo "saved", by destination folder, so a second save to the same place asks first. */
@@ -518,8 +515,6 @@ export function createMock() {
   setInterval(() => {
     for (const r of recs.values()) {
       if (r.card.status !== "running" || ph(r.card) !== "building") continue;
-      // While the Orchestrator drives the board its own tick reports progress.
-      if (ap.enabled) continue;
       log(r, { type: "run_progress" }, progress[tick % progress.length]);
     }
     tick += 1;
@@ -552,8 +547,6 @@ export function createMock() {
   const unprovedOf = (r: Rec) => r.criteria.filter((c) => c.state === "pending" || c.state === "unproved");
 
   // --- The Orchestrator (simulated) ---
-  const buildTicks = new Map<number, number>();
-  const progressNow = (r: Rec) => progress[(buildTicks.get(r.card.id) ?? 0) % progress.length];
   const notice = (r: Rec, reason: string) => needsListeners.forEach((l) => l({ card: r.card.id, reason }));
   /** What the Orchestrator decided on a card, on that card's timeline. */
   const did = (r: Rec, text: string) => log(r, { type: "decision" }, text);
@@ -623,86 +616,9 @@ export function createMock() {
 
   const activeSlots = () => cards().filter((c) => c.status === "running" && (ph(c) === "building" || ph(c) === "proving")).length;
 
-  /** One turn: each card gets at most one step, and nothing ever passes a founder gate. */
-  const orchestratorTick = () => {
-    if (!ap.enabled) return;
-    const touched = new Set<number>();
-    const all = [...recs.values()];
-
-    // Proving that was running finishes; the card then waits for the founder to send it to review.
-    for (const r of all.filter((x) => ph(x.card) === "proving" && x.card.status === "running")) {
-      touched.add(r.card.id);
-      if (!proveNow(r)) continue;
-      did(r, "Checks passed and the project file does not let the Orchestrator open the pull request: ready to send to review. Sending it is yours.");
-      notice(r, "Ready to send to review.");
-    }
-
-    // Building cards report progress, and a clean finished build moves to Proving (the agent edge).
-    for (const r of all.filter((x) => ph(x.card) === "building" && x.card.status === "running" && !touched.has(x.card.id))) {
-      const n = (buildTicks.get(r.card.id) ?? 0) + 1;
-      buildTicks.set(r.card.id, n);
-      if (n < BUILD_TICKS) {
-        log(r, { type: "run_progress" }, progressNow(r));
-        continue;
-      }
-      buildTicks.delete(r.card.id);
-      const started = [...r.timeline].reverse().find((e) => e.kind.type === "run_started")?.at ?? nowSec() - 60;
-      ledger.push({ card: r.card.id, at: nowSec(), kind: "build", cost: 0.4 + 0.07 * n, turns: 14 + 3 * n, secs: Math.max(1, nowSec() - started) });
-      log(r, { type: "run_ended" }, "The build finished cleanly.");
-      place(r, "proving", "idle");
-      log(r, { type: "moved", from: nm("building"), to: nm("proving"), by: "agent" }, `Moved from ${nm("building")} to ${nm("proving")} by the agent.`);
-      did(r, "The Orchestrator moved this to Checks because the build finished cleanly.");
-      touched.add(r.card.id);
-    }
-
-    // Proving starts for builds that have not been proved yet.
-    for (const r of all.filter((x) => ph(x.card) === "proving" && x.card.status === "idle" && !touched.has(x.card.id))) {
-      if (activeSlots() >= CONCURRENCY) break;
-      r.card.status = "running";
-      log(r, { type: "proving_started" }, "Checks started: running the Checks.");
-      did(r, "The Orchestrator ran the Checks on the finished build.");
-      touched.add(r.card.id);
-    }
-
-    // Ready cards start building in the founder's order while a slot is free.
-    for (const id of [...readyOrder]) {
-      if (activeSlots() >= CONCURRENCY) break;
-      const r = get(id);
-      if (r.card.kind !== "ticket" || touched.has(id)) continue;
-      place(r, "building", "running");
-      log(r, { type: "moved", from: nm("building"), to: nm("building"), by: "agent" }, `Started in ${nm("building")} by the agent.`);
-      buildTicks.set(id, 0);
-      log(r, { type: "run_started" }, `Building started in worktree card-${id}.`);
-      log(r, { type: "run_progress" }, "Reading the plan and the affected files.");
-      did(r, "The Orchestrator started a Worker on this card.");
-      touched.add(id);
-    }
-
-    // A Ticket in Planning with no plan gets one drafted; approving it stays with the founder.
-    for (const r of all.filter((x) => ph(x.card) === "planning" && x.card.kind === "ticket" && x.card.status === "idle" && !x.plan)) {
-      r.plan = {
-        summary: "Read the affected modules, change them in two steps, and add a test for each criterion.",
-        proof_kinds: ["behaviour_or_data"],
-        pr_group: [r.card.id],
-        state: "proposed",
-        notes: [],
-        approved_at: null,
-      };
-      r.card.status = "needs_you";
-      log(r, { type: "plan_drafted" }, "The planning agent drafted a plan.");
-      did(r, "The Orchestrator drafted a plan. Approving it is yours.");
-      notice(r, "A plan is ready for your approval.");
-    }
-
-  };
-
-  let apTimer: ReturnType<typeof setInterval> | null = null;
-  let apKick: ReturnType<typeof setTimeout> | null = null;
-  const stopTimers = () => {
-    if (apTimer) clearInterval(apTimer);
-    if (apKick) clearTimeout(apKick);
-    apTimer = null;
-    apKick = null;
+  /** As the engine does: an approved, waiting card starts while a slot is free. */
+  const startApproved = () => {
+    for (const id of [...readyOrder]) if (activeSlots() < CONCURRENCY) void engine.startRun(id, "", null, false).catch(() => {});
   };
 
   // --- Activity, derived from the demo board and its ledger ---
@@ -940,7 +856,7 @@ export function createMock() {
       if (!resume && here?.problems?.some((x) => x.startsWith("the skill "))) {
         throw new Error(`the step "${here.step.name}" cannot run: ${here.problems.filter((x) => x.startsWith("the skill ")).join(" ")}`);
       }
-      r.card.status = "running";
+      place(r, "building", "running");
       const run: RunSummary = { state: "running", resumable: true, has_worktree: true, discardable: false, reason: null, brief: null, skills: given };
       r.run = run;
       log(r, { type: "run_started" }, resume ? "Resumed from the stored session." : "Started a fresh run.");
@@ -957,6 +873,8 @@ export function createMock() {
         }
         place(r, "proving", "idle");
         log(r, { type: "moved", from: nm("building"), to: nm("proving"), by: "agent" }, `Moved from ${nm("building")} to ${nm("proving")} by the agent.`);
+        // The Checks follow the build by themselves.
+        void engine.runProving(card, "");
       }, 4000);
       return delay(undefined);
     },
@@ -1054,6 +972,7 @@ export function createMock() {
       r.plan.approved_at = nowSec();
       place(r, "ready", "idle");
       log(r, { type: "plan_approved" }, `You approved the plan. The card is waiting in ${nm("building")}.`);
+      startApproved();
       return delay(undefined);
     },
     completeTask: async (card) => {
@@ -1100,6 +1019,7 @@ export function createMock() {
       };
       place(r, "ready", "idle");
       log(r, { type: "plan_approved" }, "You approved the ticket as written, with no plan.");
+      startApproved();
       return delay(undefined);
     },
     requestChanges: async (card, note) => {
@@ -1110,6 +1030,7 @@ export function createMock() {
       place(lead, "building", "idle");
       log(r, { type: "changes_requested" }, `You asked for changes: ${note}`);
       log(lead, { type: "changes_requested" }, `You asked for changes: ${note}`);
+      void engine.startRun(lead.card.id, "", null, true);
       return delay(undefined);
     },
     codebases: async () => delay(clone(codebaseList), 40),
@@ -1146,24 +1067,14 @@ export function createMock() {
       [readyOrder[i], readyOrder[j]] = [readyOrder[j], readyOrder[i]];
       return delay(undefined, 40);
     },
-    runBuilder: async () => {
-      const started: number[] = [];
-      for (const id of [...readyOrder]) {
-        if (started.length >= 2) break;
-        const r = get(id);
-        place(r, "building", "running");
-        log(r, { type: "moved", from: nm("building"), to: nm("building"), by: "agent" }, `Started in ${nm("building")} by the agent.`);
-        log(r, { type: "run_started" }, `Building started in worktree card-${id}.`);
-        log(r, { type: "run_progress" }, "Reading the plan and the affected files.");
-        started.push(id);
-      }
-      return delay(started, 200);
-    },
     runProving: async (card) => {
       const r = get(card);
       r.card.status = "running";
       log(r, { type: "proving_started" }, "Checks started: running the Checks.");
-      setTimeout(() => proveNow(r), 1500);
+      setTimeout(() => {
+        if (!proveNow(r)) void engine.startRun(card, "", null, true);
+        startApproved();
+      }, 1500);
       return delay(undefined);
     },
     sendToReview: async (card, approveUnproved) => {
@@ -1940,14 +1851,15 @@ export function createMock() {
       place(r, "planning", "idle");
       r.criteria = criteria.map((text, i) => ({ number: i + 1, text, state: "pending", evidence: null }));
       log(r, { type: "promoted" }, `Promoted to a ticket with ${criteria.length} criteria.`);
+      await engine.planCard(card, "");
       return delay(undefined);
     },
-    orchestratorEnabled: async () => false,
     takeOn: async (card) => {
       const r = get(card);
       r.card.kind = "ticket";
       place(r, "planning", "idle");
       log(r, { type: "promoted" }, "Promoted to a ticket");
+      await engine.planCard(card, "");
       return delay(undefined);
     },
     setBody: async (card, body) => {
@@ -2407,19 +2319,7 @@ export function createMock() {
     specRuns,
     githubAuth,
     repos,
-    orchestrator: {
-      ...orchestrator,
-      // The switch also drives the simulated board: turns come every few seconds while it is on.
-      set: (repo: string, enabled: boolean) => {
-        stopTimers();
-        ap.enabled = enabled;
-        if (enabled) {
-          apKick = setTimeout(orchestratorTick, 1200);
-          apTimer = setInterval(orchestratorTick, 8000);
-        }
-        return orchestrator.set(repo, enabled);
-      },
-    },
+    orchestrator,
     activity: async () => (broken ? fail() : delay(activityNow(), 80)),
     deliveryFigures: async (days: number | null) => (broken ? fail() : delay(deliveryNow(days), 80)),
     onNeedsYou: (cb: (n: NeedsYou) => void) => {

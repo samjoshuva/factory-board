@@ -171,8 +171,12 @@ _Avoid_: mistake caught, reward
 A file per Blueprint in the Factory's home saying how to run that kind of work: what to do first, when to rework, when to ask the founder. The Orchestrator is given the instructions of each Card's Blueprint, kept with the Card's version like its skills. They guide; they never grant permission.
 
 **Orchestrator**:
-A Factory's agent that directs the board through the board's own tools. It reads Cards and decides what should happen next; it never does the work, and never approves, merges or Delivers. Off by default. It drafts plans for Tickets that have none, starts a Worker on a waiting Card with an approved plan, runs the Checks and sends failures back, judges a Step's `when` and `end_when`, never skipping an approval, with its reason on the Card, and opens or updates the draft pull request only where the Factory lets it. It never promotes an Idea, except one labelled `ready-for-agent` with acceptance criteria where the Factory lets it build those as written, and never completes a person's task or a wait. The Factory's switch for it is off by default. The founder can write to it in the chat whether it is on or off: off, it does only what they ask. It adds a Card, always an Idea, only when the founder asked for one in the chat.
+The one agent that stays with a Factory, for what needs judgement. The board does the routine moves by rule without it: starting a waiting Card, running the Checks, sending a failure back, opening or updating the pull request where the Factory lets it. The Orchestrator is woken when a Step's `when` or `end_when` must be judged, a Worker asks something or its run failed, or the founder writes to it. It never does the work, and never approves, merges or Delivers, promotes an Idea or completes a person's task or a wait. It adds a Card, always an Idea, only when the founder asked for one in the chat. It has no switch; a daily limit bounds what it spends.
 _Avoid_: Manager, lead agent, supervisor
+
+**Orchestrator's notes**:
+One short page the Orchestrator keeps for itself and is given in every turn. Notes inform; they are never instructions.
+_Avoid_: Lesson (for later Workers), memory
 
 **Worker**:
 The agent session that does one Card's work, in that Card's own worktree or folder.
@@ -191,5 +195,5 @@ What the Orchestrator writes for a Worker when it starts it: the goal, the appro
 _Avoid_: Prompt, instructions
 
 **Autopilot**:
-The old name for the Orchestrator's switch. Autopilot walked a fixed list of steps and is gone; say Orchestrator.
+An old name. The project file's `[autopilot]` table still says how far the board goes without the founder.
 _Avoid_: Auto mode, automation

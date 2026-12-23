@@ -1,11 +1,14 @@
 //! What a step is comes from where it stands, not from its name: a Blueprint that names its steps
 //! differently behaves like the built-in one.
 
+mod support;
+
 use factory_board_engine::fakes::{Attempt, Fakes, ScriptedRun};
 use factory_board_engine::blueprint::StepType;
 use factory_board_engine::{
     Command, CriterionPlan, Engine, Event, Mover, Phase, PlanDraft, ProofKind, Status, TimelineKind,
 };
+use support::run_on;
 
 const FACTORY_TOML: &str = r#"
 [repo]
@@ -125,22 +128,14 @@ fn a_failed_proof_returns_the_card_to_the_agent_phase_and_the_retry_limit_stops_
 }
 
 #[test]
-fn the_orchestrator_builds_and_proves_in_renamed_phases_and_stops_at_the_approval_step() {
+fn the_board_builds_and_proves_in_renamed_phases_and_stops_at_the_approval_step() {
     let (fakes, mut engine) = renamed_board();
     plan(&mut engine, &fakes);
     engine.dispatch(Command::ApprovePlan { card: 1 }).unwrap();
-    engine.dispatch(Command::SetOrchestrator { repo: REPO.into(), enabled: true }).unwrap();
-    let turn = |calls: Vec<Attempt>| fakes.agent.scripted.lock().unwrap().push(ScriptedRun::attempting("orch", calls));
-    turn(vec![Attempt::board("start_worker", serde_json::json!({"card": 1, "brief": "Build it."}))]);
+    engine.dispatch(Command::ConnectFolder { folder: REPO.into() }).unwrap();
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("build", &["Built"], 0.1, 3));
-    turn(vec![Attempt::board("run_proving", serde_json::json!({"card": 1}))]);
-    turn(vec![Attempt::board("read_board", serde_json::json!({}))]);
 
-    for _ in 0..4 {
-        if engine.dispatch(Command::WakeOrchestrator { repo: REPO.into() }).is_err() || !engine.orchestrator_wanted() {
-            break;
-        }
-    }
+    run_on(&mut engine);
 
     // It built and proved the card, and left the approval step to the founder.
     assert_eq!(where_is(&engine), (Phase::new("Checks"), "Checks".into(), Some(StepType::Checks)));
@@ -155,7 +150,7 @@ fn a_blocked_card_is_not_started_in_a_renamed_blueprint() {
     fakes.github.block(1, 40);
     engine.dispatch(Command::Sync).unwrap();
     let before = prompts(&fakes).len();
-    engine.dispatch(Command::SetOrchestrator { repo: REPO.into(), enabled: true }).unwrap();
+    engine.dispatch(Command::ConnectFolder { folder: REPO.into() }).unwrap();
     let calls = vec![Attempt::board("start_worker", serde_json::json!({"card": 1, "brief": "Build it."}))];
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::attempting("orch", calls));
 

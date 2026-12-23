@@ -248,17 +248,29 @@ fn blocked_by(fakes: &Fakes, engine: &mut Engine, card: CardId, blocker: CardId,
     *engine = Engine::new(fakes.ports(100)).unwrap();
 }
 
-fn build() -> Command {
-    Command::RunBuilder { repo: "/repo".into() }
+/// A board of cards with approved plans, in an open Project.
+fn approved(cards: Vec<Card>) -> (Fakes, Engine) {
+    let (fakes, _) = board(cards);
+    {
+        let mut state = fakes.store.saved.lock().unwrap();
+        for id in state.cards.iter().map(|c| c.id).collect::<Vec<_>>() {
+            let plan = factory_board_engine::Plan { summary: "Do it".into(), proof_kinds: vec![ProofKind::None], criteria: vec![], split: vec![], pr_group: vec![], state: PlanState::Approved, notes: vec![], approved_at: Some(1) };
+            state.plans.insert(id, plan);
+        }
+    }
+    let mut engine = Engine::new(fakes.ports(100)).unwrap();
+    engine.dispatch(Command::ConnectFolder { folder: "/repo".into() }).unwrap();
+    (fakes, engine)
 }
 
-fn started(events: &[Event]) -> Vec<CardId> {
-    events.iter().filter_map(|e| if let Event::RunStarted { card, .. } = e { Some(*card) } else { None }).collect()
+/// The cards the board starts by itself now.
+fn started(engine: &mut Engine) -> Vec<CardId> {
+    engine.take_ready_jobs().jobs.iter().filter_map(|j| j.card()).collect()
 }
 
 #[test]
-fn the_builder_takes_the_top_ready_cards_up_to_the_concurrency_limit() {
-    let (_f, mut engine) = board(vec![
+fn the_top_ready_cards_start_by_themselves_up_to_the_concurrency_limit() {
+    let (_f, mut engine) = approved(vec![
         card(1, Phase::new("Ready"), Status::Idle),
         card(2, Phase::new("Ready"), Status::Idle),
         card(3, Phase::new("Ready"), Status::Idle),
@@ -266,71 +278,31 @@ fn the_builder_takes_the_top_ready_cards_up_to_the_concurrency_limit() {
     engine.dispatch(Command::MoveInReady { card: 3, direction: Direction::Up }).unwrap();
     engine.dispatch(Command::MoveInReady { card: 3, direction: Direction::Up }).unwrap();
 
-    let events = engine.dispatch(build()).unwrap();
-
     // concurrency = 2: the top two of [3, 1, 2].
-    assert_eq!(started(&events), vec![3, 1]);
-    assert!(events.contains(&Event::BuilderPicked { cards: vec![3, 1] }));
-    assert_eq!(phase_of(&engine, 3), Phase::new("Build"));
-    assert_eq!(phase_of(&engine, 1), Phase::new("Build"));
+    assert_eq!(started(&mut engine), vec![3, 1]);
     assert_eq!(phase_of(&engine, 2), Phase::new("Ready"));
-    assert_eq!(engine.state().runs[&3].state, RunState::Completed);
+    assert!(started(&mut engine).is_empty(), "the limit is full");
 }
 
 #[test]
-fn the_builder_counts_runs_already_going_against_the_limit() {
-    let (_f, mut engine) = board(vec![
-        card(1, Phase::new("Build"), Status::Idle),
-        card(2, Phase::new("Ready"), Status::Idle),
-        card(3, Phase::new("Ready"), Status::Idle),
-    ]);
-    // Card 1's run is going (a card found Running at start-up would be recovered as lost).
-    let _going = engine.start_build(1, "/repo", None, false).unwrap();
-
-    let events = engine.dispatch(build()).unwrap();
-
-    assert_eq!(started(&events), vec![2]);
-    assert_eq!(phase_of(&engine, 3), Phase::new("Ready"));
-
-    // At the limit, it starts nothing.
-    let (_f, mut full) = board(vec![
-        card(1, Phase::new("Build"), Status::Idle),
-        card(2, Phase::new("Build"), Status::Idle),
-        card(3, Phase::new("Ready"), Status::Idle),
-    ]);
-    let _going = (full.start_build(1, "/repo", None, false).unwrap(), full.start_build(2, "/repo", None, false).unwrap());
-    assert!(started(&full.dispatch(build()).unwrap()).is_empty());
-    assert_eq!(phase_of(&full, 3), Phase::new("Ready"));
-}
-
-#[test]
-fn the_builder_skips_cards_with_open_blockers_and_takes_them_once_closed() {
-    let (fakes, mut engine) = board(vec![
+fn cards_with_open_blockers_wait_and_start_once_they_close() {
+    let (fakes, mut engine) = approved(vec![
         card(1, Phase::new("Ready"), Status::Idle),
         card(2, Phase::new("Ready"), Status::Idle),
         card(3, Phase::new("Ready"), Status::Idle),
     ]);
     blocked_by(&fakes, &mut engine, 1, 90, IssueState::Open);
+    assert_eq!(started(&mut engine), vec![2, 3], "card 1 is blocked and skipped, the next two go");
 
-    let events = engine.dispatch(build()).unwrap();
-    assert_eq!(started(&events), vec![2, 3], "card 1 is blocked and skipped, the next two go");
-    assert_eq!(phase_of(&engine, 1), Phase::new("Ready"));
-
-    let (fakes, mut engine) = board(vec![card(1, Phase::new("Ready"), Status::Idle)]);
+    let (fakes, mut engine) = approved(vec![card(1, Phase::new("Ready"), Status::Idle)]);
     blocked_by(&fakes, &mut engine, 1, 90, IssueState::Closed);
-    assert_eq!(started(&engine.dispatch(build()).unwrap()), vec![1]);
+    assert_eq!(started(&mut engine), vec![1]);
 }
 
 #[test]
-fn the_builder_leaves_cards_outside_ready_alone() {
-    let (_f, mut engine) = board(vec![
-        card(1, Phase::new("Plan"), Status::Idle),
-        card(2, Phase::inbox(), Status::Idle),
-        card(3, Phase::new("Ready"), Status::Failed),
-    ]);
-    let events = engine.dispatch(build()).unwrap();
-    assert!(started(&events).is_empty());
-    assert!(!events.iter().any(|e| matches!(e, Event::BuilderPicked { .. })));
+fn a_card_that_failed_is_not_started_again_by_itself() {
+    let (_f, mut engine) = approved(vec![card(3, Phase::new("Ready"), Status::Failed)]);
+    assert!(started(&mut engine).is_empty());
 }
 
 fn moves(e: &Engine, id: CardId) -> Vec<(String, Vec<String>)> {

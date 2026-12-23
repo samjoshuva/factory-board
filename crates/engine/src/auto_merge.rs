@@ -166,8 +166,7 @@ impl BoardState {
 
 impl Engine {
     fn merges_by_rule(&self) -> Option<String> {
-        let o = &self.state.orchestrator;
-        o.repo.clone().filter(|repo| o.enabled && self.orchestrator_permissions(repo).merge_when_proved)
+        self.home_folder(&self.state).filter(|repo| self.orchestrator_permissions(repo).merge_when_proved)
     }
 
     fn repo_of(&self, card: CardId, home: &str) -> String {

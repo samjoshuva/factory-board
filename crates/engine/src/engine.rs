@@ -107,6 +107,7 @@ impl Engine {
         // written back with the next change.
         let mut migrated = engine.state.clone();
         migrated.settle_origins();
+        migrated.orchestrator.drop_switch();
         engine.migrate(&mut migrated);
         engine.place_cards(&mut migrated);
         engine.state = migrated;
@@ -384,8 +385,18 @@ impl Engine {
                 (Status::Failed, _) => &mut review.failed,
                 (Status::Running, _) => &mut review.running,
                 (Status::Idle, Stage::Inbox) => &mut review.inbox_ideas,
-                (Status::Idle, Stage::Queued) => &mut review.ready,
+                (Status::Idle, Stage::Queued) => {
+                    if self.card_refusal(&self.state, card, &[]).is_none() {
+                        review.why.insert(card.id, "Starts by itself when a slot is free.".to_string());
+                    }
+                    &mut review.ready
+                }
                 (Status::Idle, Stage::Review) => &mut review.in_review,
+                (Status::Idle, stage @ (Stage::Plan | Stage::Build | Stage::Prove)) => {
+                    let (comes, why) = self.why_idle(card, stage);
+                    review.why.insert(card.id, why.to_string());
+                    if comes { &mut review.ready } else { &mut review.needs_you }
+                }
                 _ => continue,
             };
             group.push(card.clone());
@@ -396,6 +407,33 @@ impl Engine {
         review.questions = self.founder_questions();
         review.ready.sort_by_key(|c| order.iter().position(|id| *id == c.id).unwrap_or(usize::MAX));
         review
+    }
+
+    /// Why a started card has nothing running on it, and whether something will start it.
+    fn why_idle(&self, card: &Card, stage: Stage) -> (bool, &'static str) {
+        if let Some(held) = self.state.usage.held.get(&card.id) {
+            let why = if !held.waits.is_empty() {
+                "Waits for the Project, then starts by itself."
+            } else if self.usage_paused() {
+                "Waits for Claude's usage limit to reset, then starts by itself."
+            } else {
+                "Starts by itself when its turn comes."
+            };
+            return (true, why);
+        }
+        if self.state.has_choice(card) {
+            return (true, "The Orchestrator chooses where it goes next.");
+        }
+        if self.state.spec_of(card.id).is_some_and(|(spec, _)| self.state.spec_runs.contains_key(&spec)) {
+            return (true, "Waits for its turn in its Spec.");
+        }
+        let why = match stage {
+            Stage::Plan if self.state.plans.contains_key(&card.id) => "Its plan step has nothing running. Open it to go on.",
+            Stage::Plan => "No plan is being drafted. Start it.",
+            Stage::Prove => "Its Checks are not running. Open it to run them.",
+            _ => "Its build is not running. Open it to start or resume it.",
+        };
+        (false, why)
     }
 
     /// The Kanban view: Inbox, the Blueprint's phases, then Done. A card waiting to start is in
@@ -818,9 +856,6 @@ impl Engine {
             Command::PlanCard { card, repo } => {
                 return self.plan_blocking(card, &repo, emit);
             }
-            Command::RunBuilder { repo } => {
-                return self.run_builder(&repo, emit);
-            }
             Command::RunSpecs { repo } => {
                 return self.run_specs(&repo, emit);
             }
@@ -1130,10 +1165,8 @@ impl Engine {
             | Command::Sync
             | Command::Exchange
             | Command::WakeOrchestrator { .. }
-            | Command::RunBuilder { .. }
             | Command::TryProject { .. }
             | Command::RunSpecs { .. } => unreachable!("handled in dispatch_with"),
-            Command::SetOrchestrator { repo, enabled } => self.set_orchestrator(next, &repo, enabled),
             Command::SetLater { card, later } => self.set_later(next, card, later),
             Command::StartAnyway { card, note } => self.start_anyway(next, card, &note),
             Command::MakeRepairTicket { repo, item } => self.make_repair_ticket(next, &repo, &item),
@@ -1210,19 +1243,24 @@ impl Engine {
             Command::EndUsagePause => Ok(self.end_usage_pause(next)),
             Command::CheckBoard => {
                 self.check_project_file(next);
-                self.tell_unproved(next);
-                self.tell_idle(next);
                 Ok(vec![])
             }
             Command::ApprovePlan { card } => {
                 let events = self.approve_plan(next, card)?;
-                // An approved plan makes the Card ready to start: the Orchestrator hears of it.
-                self.wake_for(next, format!("The founder approved the plan on card #{card}: it can start."), true);
+                self.go_on(next, card);
+                // With one way on it starts by itself; choosing between several is the Orchestrator's.
+                if next.cards.iter().any(|c| c.id == card && next.has_choice(c)) {
+                    self.wake_for(next, format!("The founder approved the plan on card #{card}, and where it goes next depends: read_card, then take_path, or ask_founder if none fits."), true);
+                }
                 Ok(events)
             }
             Command::UseCurrentBlueprint { card } => self.use_current_blueprint(next, card),
             Command::DenyPlan { card, note } => self.deny_plan(next, card, &note),
-            Command::ApproveAsWritten { card, proof_kinds } => self.approve_as_written(next, card, proof_kinds, Mover::Founder),
+            Command::ApproveAsWritten { card, proof_kinds } => {
+                let events = self.approve_as_written(next, card, proof_kinds, Mover::Founder)?;
+                self.go_on(next, card);
+                Ok(events)
+            }
             Command::MoveInReady { card, direction } => Self::move_in_waiting(next, card, direction),
             Command::CaptureIdea { title } => self.capture(next, &title, false),
             Command::CaptureAsNew { title } => self.capture(next, &title, true),
@@ -1520,8 +1558,7 @@ impl Engine {
             !next.plans.contains_key(&card)
         };
         if entered {
-            // A Ticket with no plan is the Orchestrator's to draft one for.
-            self.wake_for(next, format!("The founder promoted card #{card} to a Ticket: it has no plan yet."), true);
+            self.draft_missing_plan(next, card);
         }
     }
 

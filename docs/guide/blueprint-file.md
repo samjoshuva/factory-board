@@ -42,7 +42,7 @@ Only `name` is required.
 | `tools` | Connected tools the agent may use |
 | `provider`, `model` | The agent that does the step, and its model |
 
-The Orchestrator judges `when` and `end_when`. With it off, a step is never skipped and a card does not end early.
+The Orchestrator judges `when` and `end_when`. If it has reached its daily limit, the card waits until the next day.
 
 Name your steps whatever you like, except `Inbox`, `Checks`, `Review` and `Done`, which the board keeps.
 

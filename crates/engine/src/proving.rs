@@ -1185,48 +1185,8 @@ impl Engine {
             // A review that failed or never ran leaves the card unchecked, whatever passed before.
             next.unchecked.insert(card);
         }
-        let mut sent_on = false;
-        if next.runs.get(&card).is_some_and(|r| r.brief.is_some()) {
-            // With no GitHub there is no pull request to hold back: reaching Review publishes
-            // nothing, and the merge stays the founder's.
-            if run.passed && next.orchestrator.enabled {
-                if let Some(event) = self.send_proved_local_card(&mut next, card) {
-                    events.push(event);
-                    sent_on = true;
-                }
-            }
-            // Where the project file does not let the Orchestrator open the pull request, a pass
-            // ends here: the card waits as ready to send to review, and that is the founder's call.
-            let to_gate = next.cards.iter().find(|c| c.id == card).is_some_and(|c| {
-                next.next_dest(c).is_some_and(|to| {
-                    to.phase.is_done() || to.phase == crate::blueprint::REVIEW
-                })
-            });
-            // A next phase that is not a gate is the Orchestrator's to move on (take_path).
-            let may_open_pr = self.orchestrator_permissions(&prepared.repo).open_pull_request;
-            if run.passed && !sent_on && next.orchestrator.enabled && to_gate && !may_open_pr {
-                let open = unproved_criteria(&next, card);
-                let text = if open.is_empty() {
-                    "Checks passed and every criterion is proved: ready to send to review. The project file does not let the Orchestrator open the pull request, so sending it is your call.".to_string()
-                } else {
-                    format!(
-                        "Checks passed, but criteria {} are not proved: ready to send to review with your approval of those. The project file does not let the Orchestrator open the pull request, so sending it is your call.",
-                        open.iter().map(u32::to_string).collect::<Vec<_>>().join(", ")
-                    )
-                };
-                if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
-                    c.status = Status::NeedsYou;
-                }
-                self.record(&mut next, card, TimelineKind::Decision, text);
-            }
-            // By the rules a failure is already on its way back to the Worker, and a pass is news
-            // only where the Orchestrator may open the pull request.
-            if !self.routine_by_rules() || (run.passed && may_open_pr) {
-                self.wake_for(&mut next, format!("Card #{card}: Checks finished."), false);
-            }
-        }
-        if run.passed && !sent_on {
-            events.extend(self.leave_finished_phase(&mut next, card));
+        if run.passed {
+            events.extend(self.go_on_after_pass(&mut next, card));
         }
         // The original record of the run, next to its logs. Best effort: the board state is
         // the source for the card page.
@@ -1238,6 +1198,39 @@ impl Engine {
         self.commit(next)?;
         events.extend(self.notices());
         Ok(events)
+    }
+
+    /// The Checks passed, by themselves or with a person's override: the Card goes on as far as the
+    /// project file lets the board take it, and otherwise says that sending it on is the founder's.
+    pub(crate) fn go_on_after_pass(&self, next: &mut BoardState, card: CardId) -> Vec<Event> {
+        let running_spec = next.spec_of(card).is_some_and(|(spec, _)| next.spec_runs.contains_key(&spec));
+        let Some(c) = next.cards.iter().find(|c| c.id == card).filter(|c| !running_spec && next.stage_of(c) == Stage::Prove) else {
+            return self.leave_finished_phase(next, card);
+        };
+        let to_review = next.next_dest(c).is_some_and(|to| to.phase.is_done() || to.phase == crate::blueprint::REVIEW);
+        // With no GitHub there is no pull request to hold back: reaching Review publishes nothing,
+        // and the merge stays the founder's.
+        if let Some(event) = self.send_proved_local_card(next, card) {
+            return vec![event];
+        }
+        if to_review {
+            if let Err(why) = self.send_pull_request(next, card) {
+                let open = unproved_criteria(next, card);
+                let text = if open.is_empty() {
+                    format!("Checks passed: ready to send to review, which is your call. {why}")
+                } else {
+                    format!(
+                        "Checks passed, but criteria {} are not proved: ready to send to review with your approval of those. {why}",
+                        open.iter().map(u32::to_string).collect::<Vec<_>>().join(", ")
+                    )
+                };
+                if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
+                    c.status = Status::NeedsYou;
+                }
+                self.record(next, card, TimelineKind::Decision, text);
+            }
+        }
+        self.leave_finished_phase(next, card)
     }
 
     /// Move a local Card with every criterion proved on to its approval phase, when that is the
@@ -1275,7 +1268,11 @@ impl Engine {
         repo: &str,
         emit: &mut dyn FnMut(&Event),
     ) -> Result<Vec<Event>, EngineError> {
-        let prepared = self.prepare_proving(card, repo)?;
+        // A finished build moves to its checks first.
+        let prepared = match self.prepare_follow_up(card, repo)? {
+            Some(prepared) => prepared,
+            None => self.prepare_proving(card, repo)?,
+        };
         self.drive(crate::job::Job::new(prepared, repo), false, emit)
     }
 

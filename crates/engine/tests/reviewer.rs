@@ -2,7 +2,10 @@
 //! the diff against what was asked. Through `dispatch` and the read accessors, with the agent
 //! scripted.
 
+mod support;
+
 use std::sync::Arc;
+use support::run_on;
 
 use factory_board_engine::fakes::{Attempt, FakeAgentRunner, Fakes, ScriptedRun};
 use factory_board_engine::ports::{AgentInfo, AgentMessage, AgentRunner, AgentStatus, RunOutcome, RunRequest, RunResult};
@@ -471,19 +474,17 @@ fn the_orchestrator_cannot_retry_a_stopped_review_and_reads_why() {
     script(&fakes, ScriptedRun::attempting("review", vec![]));
     prove(&mut engine);
     let stopped = page(&engine).proving.unwrap().stopped.unwrap();
-    engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: true }).unwrap();
+    engine.dispatch(Command::ConnectFolder { folder: "/repo".into() }).unwrap();
     let before = requests(&fakes);
 
     let call = |tool: &str| Attempt::board(tool, serde_json::json!({ "card": 7, "feedback": "Try again." }));
     let read = Attempt::board("read_stuck", serde_json::json!({}));
-    script(&fakes, ScriptedRun::attempting("orch", vec![call("run_proving"), call("resume_worker"), call("open_pull_request"), read]));
+    script(&fakes, ScriptedRun::attempting("orch", vec![call("resume_worker"), read]));
     engine.dispatch(Command::WakeOrchestrator { repo: "/repo".into() }).unwrap();
 
     let replies = fakes.agent.replies();
-    let [run_proving, resume_worker, _, stuck] = &replies[..] else { panic!("{replies:#?}") };
-    for reply in [run_proving, resume_worker] {
-        assert!(reply.is_error && reply.text.contains(&stopped), "{}", reply.text);
-    }
+    let [resume_worker, stuck] = &replies[..] else { panic!("{replies:#?}") };
+    assert!(resume_worker.is_error && resume_worker.text.contains(&stopped), "{}", resume_worker.text);
     let reason = "The reviewer finished without a factory-review block. Fix: ";
     assert!(!stuck.is_error && stuck.text.contains(reason), "{}", stuck.text);
     assert_eq!(requests(&fakes), before + 1, "only the Orchestrator's own turn");
@@ -690,7 +691,7 @@ fn the_block_is_read_strictly_and_the_last_one_wins() {
 }
 
 #[test]
-fn after_a_review_is_cut_off_the_orchestrator_proves_again_and_cannot_send_the_old_pass() {
+fn after_a_review_is_cut_off_the_old_pass_is_not_sent_and_it_is_proved_again() {
     let fakes = Fakes::new();
     fakes.repo.put("factory.toml", &format!("{TOML}\n[autopilot]\nopen_pull_request = true\n"));
     fakes.repo.put("blueprint.toml", &reviewing_blueprint());
@@ -707,17 +708,14 @@ fn after_a_review_is_cut_off_the_orchestrator_proves_again_and_cannot_send_the_o
     drop(engine);
     let mut engine = Engine::new(fakes.ports(200)).unwrap();
     engine.register_proof_runner(Arc::new(Shots));
-    engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: true }).unwrap();
+    engine.dispatch(Command::ConnectFolder { folder: "/repo".into() }).unwrap();
 
-    let call = |tool: &str| Attempt::board(tool, serde_json::json!({ "card": 7 }));
-    script(&fakes, ScriptedRun::attempting("orch", vec![call("open_pull_request")]));
-    engine.dispatch(Command::WakeOrchestrator { repo: "/repo".into() }).unwrap();
+    engine.take_ready_jobs();
     assert!(fakes.github.pull_requests().is_empty(), "the old pass does not count");
 
-    script(&fakes, ScriptedRun::attempting("orch", vec![call("run_proving")]));
     shows(&fakes);
     finds_a_problem(&fakes);
-    engine.dispatch(Command::WakeOrchestrator { repo: "/repo".into() }).unwrap();
+    prove(&mut engine);
 
     assert_eq!(page(&engine).proving.unwrap().runs.len(), 2, "{:#?}", timeline(&engine));
     assert_eq!(last_run(&engine).review.unwrap().status, ReviewStatus::Failed);
@@ -1031,7 +1029,7 @@ fn an_override_releases_a_card_the_retry_limit_stopped() {
 
     override_review(&mut engine, 1).unwrap();
 
-    assert_eq!(card_at(&engine).1, Status::Idle);
+    assert_eq!(card_at(&engine), (Phase::new("Checks"), Status::NeedsYou), "ready to send to review");
     assert_eq!(page(&engine).proving.unwrap().stopped, None);
     assert!(!refused_for_checks(&mut engine));
 }
@@ -1056,7 +1054,7 @@ fn a_new_proving_run_starts_without_the_override() {
 fn no_agent_can_override_a_review() {
     let fakes = Fakes::new();
     let mut engine = review_failed(&fakes);
-    engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: true }).unwrap();
+    engine.dispatch(Command::ConnectFolder { folder: "/repo".into() }).unwrap();
 
     for actor in [Actor::Orchestrator, Actor::Worker { card: 7 }] {
         let input = serde_json::json!({ "card": 7, "run": 1, "note": "fine" }).to_string();
@@ -1076,13 +1074,8 @@ const SENDS: &str = "\n[autopilot]\nopen_pull_request = true\n";
 fn built_to_send(fakes: &Fakes) -> Engine {
     let mut engine = built(fakes);
     fakes.repo.put("factory.toml", &format!("{TOML}{SENDS}"));
-    engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: true }).unwrap();
+    engine.dispatch(Command::ConnectFolder { folder: "/repo".into() }).unwrap();
     engine
-}
-
-fn orchestrator_calls(engine: &mut Engine, fakes: &Fakes, tool: &str) {
-    script(fakes, ScriptedRun::attempting("orch", vec![Attempt::board(tool, serde_json::json!({ "card": 7 }))]));
-    engine.dispatch(Command::WakeOrchestrator { repo: "/repo".into() }).unwrap();
 }
 
 fn pushes(fakes: &Fakes) -> usize {
@@ -1090,7 +1083,7 @@ fn pushes(fakes: &Fakes) -> usize {
 }
 
 #[test]
-fn the_orchestrator_opens_the_pull_request_only_once_a_failed_review_is_overridden() {
+fn the_pull_request_is_opened_only_once_a_failed_review_is_overridden() {
     let fakes = Fakes::new();
     let mut engine = built_to_send(&fakes);
     shows(&fakes);
@@ -1098,11 +1091,11 @@ fn the_orchestrator_opens_the_pull_request_only_once_a_failed_review_is_overridd
     prove(&mut engine);
     engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Checks"), by: Mover::Founder }).unwrap();
 
-    orchestrator_calls(&mut engine, &fakes, "open_pull_request");
+    run_on(&mut engine);
     assert!(fakes.github.pull_requests().is_empty(), "{:?}", timeline(&engine));
 
     override_review(&mut engine, 1).unwrap();
-    orchestrator_calls(&mut engine, &fakes, "open_pull_request");
+    run_on(&mut engine);
     assert_eq!(fakes.github.pull_requests().len(), 1, "{:?}", timeline(&engine));
 }
 
@@ -1111,24 +1104,24 @@ fn a_passed_review_does_not_block_the_orchestrators_pull_request() {
     let fakes = Fakes::new();
     let mut engine = built(&fakes);
     fakes.repo.put("factory.toml", &format!("{TOML}{SENDS}"));
-    engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: true }).unwrap();
+    engine.dispatch(Command::ConnectFolder { folder: "/repo".into() }).unwrap();
     shows(&fakes);
     nothing_found(&fakes);
     prove(&mut engine);
 
-    orchestrator_calls(&mut engine, &fakes, "open_pull_request");
+    run_on(&mut engine);
 
     assert_eq!(fakes.github.pull_requests().len(), 1, "{:?}", timeline(&engine));
 }
 
 #[test]
-fn the_orchestrator_updates_the_pull_request_only_once_a_failed_review_is_overridden() {
+fn the_pull_request_is_updated_only_once_a_failed_review_is_overridden() {
     let fakes = Fakes::new();
     let mut engine = built_to_send(&fakes);
     shows(&fakes);
     nothing_found(&fakes);
     prove(&mut engine);
-    orchestrator_calls(&mut engine, &fakes, "open_pull_request");
+    run_on(&mut engine);
     let review = fakes.github.pull_requests().len() as u64;
     assert_eq!(review, 1, "{:?}", timeline(&engine));
     let number = *engine.state().pull_requests.keys().next().unwrap();
@@ -1142,11 +1135,11 @@ fn the_orchestrator_updates_the_pull_request_only_once_a_failed_review_is_overri
     engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Checks"), by: Mover::Founder }).unwrap();
     let before = pushes(&fakes);
 
-    orchestrator_calls(&mut engine, &fakes, "update_pull_request");
+    run_on(&mut engine);
     assert_eq!(pushes(&fakes), before, "{:?}", timeline(&engine));
 
     override_review(&mut engine, 2).unwrap();
-    orchestrator_calls(&mut engine, &fakes, "update_pull_request");
+    run_on(&mut engine);
     assert_eq!(pushes(&fakes), before + 1, "{:?}", timeline(&engine));
 }
 

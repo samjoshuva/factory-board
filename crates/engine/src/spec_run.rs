@@ -341,7 +341,6 @@ impl Engine {
             c.status = Status::Idle;
         }
         self.record(next, child, TimelineKind::ChangesRequested, why);
-        self.wake_for(next, format!("{why} on card #{child}."), false);
     }
 
     /// Every child has landed or was left out by the founder: the parent is checked and approved.
@@ -640,8 +639,6 @@ impl Engine {
         } else {
             self.project_config(repo).map(|c| c.limits.concurrency as usize).unwrap_or(1)
         };
-        // The Orchestrator, when on, directs the children itself.
-        let directing = self.state.orchestrator.enabled;
         let mut ordered: Vec<CardId> = self.state.waiting_order.clone();
         let specs: Vec<CardId> = self.state.spec_runs.keys().copied().collect();
         for spec in specs {
@@ -654,9 +651,6 @@ impl Engine {
                         Err(e) => self.stall(spec, &format!("the Spec could not start it: {e}")),
                     }
                 }
-                continue;
-            }
-            if directing {
                 continue;
             }
             let mut members: Vec<CardId> = run.members.iter().copied().collect();

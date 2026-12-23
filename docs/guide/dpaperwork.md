@@ -61,10 +61,9 @@ A Task you take normally waits for you: you promote it and approve its plan. To 
 
 1. Open [Project settings](/docs/project-settings#the-orchestrator) and turn on **Build ready issues as written**.
 2. Under **Ready label**, keep `ready-for-agent` or type your own, such as `go`.
-3. Turn the Orchestrator on.
-4. In dpaperwork, give a Task with acceptance criteria that label, as well as the one that brings it in.
+3. In dpaperwork, give a Task with acceptance criteria that label, as well as the one that brings it in.
 
-At the next sync the Orchestrator starts it as written, with no plan to approve. A Task with the label but no criteria is left for you.
+After the next sync Factory starts it as written, with no plan to approve. A Task with the label but no criteria is left for you.
 
 ## Bigger work
 
