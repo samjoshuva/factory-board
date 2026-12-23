@@ -93,11 +93,11 @@ pub struct Step {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub approve: bool,
     /// When a card goes through this step, in plain words. Absent: always. The Orchestrator
-    /// judges it; with that off the step is never skipped.
+    /// judges it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub when: Option<String>,
     /// When the card ends after this step with nothing delivered, in plain words. The
-    /// Orchestrator judges it; with that off the card goes on.
+    /// Orchestrator judges it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end_when: Option<String>,
     /// Who does it: an agent, or `"you"`.
