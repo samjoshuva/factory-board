@@ -150,7 +150,8 @@ pub(crate) fn command_env(config: &ProjectConfig, card: CardId, database: &str) 
     env.vars.push(("GH_CONFIG_DIR".into(), crate::pr::AGENT_GH_CONFIG_DIR.into()));
     env.time_limit = Some(config.limits.command_time());
     let settings = &config.sandbox;
-    env.sandbox = Some(Sandbox {
+    // Only a project that chose a sandbox is held to one (ADR 0022).
+    env.sandbox = settings.agent.map(|_| Sandbox {
         domains: settings.domains.clone(),
         write: settings.write.clone(),
         unix_sockets: settings.unix_sockets.clone(),

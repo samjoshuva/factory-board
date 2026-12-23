@@ -703,8 +703,8 @@ Checks, Proof and review run as usual. A run that cannot be sandboxed does not s
 
 - `sbx` installed, `sbx login`, a global network policy (`sbx policy init balanced`), and one `/login` to Claude inside
   a sandbox (`sbx run`). `api_key_switch` does not work there; use `sbx secret set anthropic`.
-- The Linux gate hook, which the app does not ship yet: build it as below and start the app with
-  `FACTORY_BOARD_SANDBOX_HOOK` set to the file.
+- The Linux gate hook. A release for Apple silicon carries it (`src-tauri/tauri.sandbox.conf.json`); for `pnpm tauri dev`,
+  build it as below and start the app with `FACTORY_BOARD_SANDBOX_HOOK` set to the file.
 - A Git project.
 
 The agent's clone has nothing installed, so the setup commands also run inside the sandbox, once, before its first agent.
@@ -1209,7 +1209,7 @@ The Orchestrator takes no step on a card whose GitHub issue is closed; the next 
 
 `Command::TryProject { repo }` tries the Project on a throwaway checkout of its base branch with no Card and no agent (docs/specs/project-readiness.md). `prepare_readiness`, `PreparedReadiness::execute(&stop)` and `finish_readiness` are the three steps for a shell that must not hold the engine while commands run; the command does all three. The result is kept in `BoardState.readiness` and read with `Engine::readiness(repo)` (items, base commit, when, `ready`, `trusted`).
 
-- Items, in order: Project file, Agent, Command sandbox, each service, Setup, each Check (all of them, none stops the others), commands of a checks phase (only approved ones run), each screenshot recipe (its first theme, once), Behaviour proof (`test` on one existing file matching `test_paths`), Performance proof (`build`, then `run` once, which must print a number), delivery secrets (only whether each name is stored). Each has a state: `ready`, `not_ready` (carrying what was run, what it printed and the fix), `not_set_up` (no such section) or `not_tried` (naming the item it waits for, or why).
+- Items, in order: Project file, Agent, Commands (Command sandbox when one is chosen), each service, Setup, each Check (all of them, none stops the others), commands of a checks phase (only approved ones run), each screenshot recipe (its first theme, once), Behaviour proof (`test` on one existing file matching `test_paths`), Performance proof (`build`, then `run` once, which must print a number), delivery secrets (only whether each name is stored). Each has a state: `ready`, `not_ready` (carrying what was run, what it printed and the fix), `not_set_up` (no such section) or `not_tried` (naming the item it waits for, or why).
 - Commands get a Card's environment and sandbox, with the database `factory_readiness` and port 49100, which no Card has. `[worktree] teardown` runs before setup and again at the end; the checkout is always removed. A stop leaves what is left `not_tried`.
 - Never run: a delivery command, the `[review] e2e` suite, a phase command nobody approved. No secret value is read.
 - A folder without Git is tried for the project file, agent, sandbox, services and secrets; the items that need a Card's files are `not_tried`, and a missing `factory.toml` there is no failure.
@@ -1331,7 +1331,8 @@ inherit a base list (`PATH`, `HOME`, `LANG`, toolchain folders and the like) plu
 board's `gh` login or the Claude credentials, and get the card's variables. All but delivery also have `gh` signed
 out. Delivery commands add their secrets.
 
-All of these but delivery also carry a `Sandbox`, which the shell enforces with
+They run directly on the machine unless the project chose a sandbox (`[sandbox] agent`, ADR 0022). Then all of them but
+delivery also carry a `Sandbox`, which the shell enforces with
 [`sandbox-runtime`](https://github.com/anthropics/sandbox-runtime) (`npm install -g
 @anthropic-ai/sandbox-runtime@0.0.83`, or `FACTORY_BOARD_SRT=<path to srt>`). A command writes only its own folder, a
 temporary folder of its own and `[sandbox] write`; reaches localhost and `[sandbox] domains`; reaches only the

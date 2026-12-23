@@ -58,7 +58,7 @@ fn a_project_that_works_is_ready_and_each_item_says_so() {
     let (_, mut engine) = engine(FILE);
     let items = try_it(&mut engine);
 
-    for name in ["Project file", "Agent", "Command sandbox", "Service db", "Setup", "Check lint", "Check tests"] {
+    for name in ["Project file", "Agent", "Commands", "Service db", "Setup", "Check lint", "Check tests"] {
         assert_eq!(item(&items, name).state, ReadyState::Ready, "{name}");
     }
     let view = engine.readiness(DIR).unwrap();
@@ -131,7 +131,7 @@ fn commands_run_in_a_checkout_of_the_base_branch_with_a_database_and_port_no_car
     assert_eq!(var("FACTORY_DB_NAME").as_deref(), Some("factory_readiness"));
     let port: u64 = var("FACTORY_PORT").unwrap().parse().unwrap();
     assert!(!(42_000..=48_999).contains(&port), "{port} is in the Cards' range");
-    assert!(env.sandbox.is_some(), "the sandbox of a Card's commands");
+    assert!(env.sandbox.is_none(), "commands run directly on this machine unless a sandbox is chosen");
     assert!(fakes.worktrees.commands().iter().all(|c| c.starts_with("/fake/checkouts/") || c.starts_with(DIR) || c.contains("service")), "{:?}", fakes.worktrees.commands());
 }
 
@@ -198,6 +198,7 @@ name = "Build"
     assert!(!ran.contains("agentic suite"), "the end-to-end suite is never run");
     assert_eq!(item(&items, "End-to-end suite").state, ReadyState::NotTried);
     assert_eq!(item(&items, "Agent sandbox").state, ReadyState::NotTried);
+    assert_eq!(item(&items, "Command sandbox").state, ReadyState::Ready);
     assert_eq!(item(&items, "Delivery secret DEPLOY_TOKEN").state, ReadyState::Ready, "stored, and only its name is looked at");
     let kept = serde_json::to_string(&engine.state().readiness).unwrap();
     assert!(!kept.contains("super-secret-value"));
@@ -243,7 +244,7 @@ fn a_folder_without_git_is_tried_for_what_applies_and_not_reported_broken_for_th
 
     assert_eq!(item(&items, "Project file").state, ReadyState::Ready);
     assert_eq!(item(&items, "Agent").state, ReadyState::Ready);
-    assert_eq!(item(&items, "Command sandbox").state, ReadyState::Ready);
+    assert_eq!(item(&items, "Commands").state, ReadyState::Ready);
     assert!(engine.readiness(DIR).unwrap().ready);
     assert!(fakes.worktrees.open_checkouts().is_empty() && fakes.worktrees.checkouts().is_empty(), "no checkout without Git");
 }

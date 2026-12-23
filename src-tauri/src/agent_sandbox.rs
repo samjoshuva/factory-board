@@ -37,11 +37,11 @@ impl DockerSandbox {
 
     /// The sandboxes under `root`, with `sbx` and the hook found as the app finds them:
     /// `FACTORY_BOARD_SBX` and `FACTORY_BOARD_SANDBOX_HOOK`, else `sbx` on the PATH and
-    /// `factory-gate-hook-linux` beside the app's own program.
-    pub fn from_env(root: PathBuf) -> Self {
+    /// `factory-gate-hook-linux` among the app's `resources`, where a release puts it.
+    pub fn from_env(root: PathBuf, resources: Option<PathBuf>) -> Self {
         let sbx = std::env::var_os("FACTORY_BOARD_SBX").unwrap_or_else(|| "sbx".into());
-        let beside = || std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("factory-gate-hook-linux")));
-        let hook = std::env::var_os("FACTORY_BOARD_SANDBOX_HOOK").map(PathBuf::from).or_else(beside);
+        let shipped = || resources.map(|d| d.join("factory-gate-hook-linux"));
+        let hook = std::env::var_os("FACTORY_BOARD_SANDBOX_HOOK").map(PathBuf::from).or_else(shipped);
         Self::new(sbx, root, hook.unwrap_or_else(|| "factory-gate-hook-linux".into()))
     }
 

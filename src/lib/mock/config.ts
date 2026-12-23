@@ -26,6 +26,7 @@ export function configOutline(text: string): ConfigOutline {
     instructions: { files: [] },
     autopilot: { build_ready_issues: false, open_pull_request: false, merge_when_proved: false },
     review: { e2e: null },
+    sandbox: { agent: null },
   };
   const set: string[] = [];
   const bag = values as unknown as Record<string, Record<string, unknown>>;

@@ -51,7 +51,6 @@
 <ul>
 <li>A Mac with Apple silicon.</li>
 <li><a href="https://code.claude.com/docs/en/setup">Claude Code</a>, installed and signed in with your own account.</li>
-<li><a href="https://nodejs.org">Node.js</a>, if you want Factory to run your project&#x27;s tests.</li>
 <li>Git and the <a href="https://cli.github.com">GitHub CLI</a>, only if your work is in a GitHub repo.</li>
 </ul>
 <h2 id="download-the-app">Download the app</h2>
@@ -77,11 +76,8 @@
 <pre><code class="language-bash">claude
 </code></pre>
 <p>Factory uses the Claude Code on your Mac, signed in as you. It never sells you model access, and it never sees your password.</p>
-<h2 id="add-the-sandbox">Add the sandbox</h2>
-<p>Factory runs your project&#x27;s tests inside a sandbox, which limits what they can read and reach. Without it, tests do not run. Install it once:</p>
-<pre><code class="language-bash">npm install -g @anthropic-ai/sandbox-runtime@0.0.83
-</code></pre>
-<p>You can skip this if your work has no tests to run, such as writing.</p>
+<h2 id="where-work-runs">Where work runs</h2>
+<p>Work runs directly on your computer, with your own access. There is nothing more to install. If you would rather keep agents apart from your files, you can <a href="/docs/project-settings#where-work-runs">use a Docker sandbox</a>.</p>
 <h2 id="sign-in-to-github">Sign in to GitHub</h2>
 <p>Skip this if you are not using a GitHub repo.</p>
 <pre><code class="language-bash">gh auth login
@@ -94,7 +90,7 @@
 <a class="next" href="/docs/set-up"><span>Next</span>Make your first Factory</a>
 </nav>
 </main>
-<nav class="toc" aria-label="On this page"><p class="cat">On this page</p><a href="#what-you-need">What you need</a><a href="#download-the-app">Download the app</a><a href="#open-it-the-first-time">Open it the first time</a><a href="#keep-factory-up-to-date">Keep Factory up to date</a><a href="#sign-in-to-claude-code">Sign in to Claude Code</a><a href="#add-the-sandbox">Add the sandbox</a><a href="#sign-in-to-github">Sign in to GitHub</a></nav>
+<nav class="toc" aria-label="On this page"><p class="cat">On this page</p><a href="#what-you-need">What you need</a><a href="#download-the-app">Download the app</a><a href="#open-it-the-first-time">Open it the first time</a><a href="#keep-factory-up-to-date">Keep Factory up to date</a><a href="#sign-in-to-claude-code">Sign in to Claude Code</a><a href="#where-work-runs">Where work runs</a><a href="#sign-in-to-github">Sign in to GitHub</a></nav>
 </div>
 <footer>
 <div class="wrap">

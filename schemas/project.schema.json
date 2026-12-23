@@ -511,7 +511,7 @@
     },
     "SandboxSection": {
       "additionalProperties": false,
-      "description": "What the project's commands may reach beyond the sandbox's defaults.",
+      "description": "Where a project's work runs. Left alone, it runs directly on this machine and only `agent`\nmatters; the lists widen what commands may reach once a sandbox is chosen.",
       "patternProperties": {
         "^x-": {}
       },
@@ -526,7 +526,7 @@
             }
           ],
           "default": null,
-          "description": "Where the agent's writing runs happen. Absent: on this machine. `\"docker\"`: in a Docker\nSandbox (ADR 0012)."
+          "description": "Where work runs. Absent: directly on this machine, with the person's own access (ADR 0022).\n`\"docker\"`: the agent writes in a Docker Sandbox (ADR 0012), and the project's commands\nrun on this machine inside the command sandbox."
         },
         "domains": {
           "default": [],

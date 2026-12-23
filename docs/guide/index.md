@@ -30,7 +30,7 @@ Factory is open source under Apache 2.0. [The code is on GitHub](https://github.
 
 ## What beta means
 
-Factory works, and some things will break or change between versions. It runs on Macs with Apple silicon and uses Claude Code today. Windows and other AI providers are coming soon.
+Factory works, and some things will break or change between versions. It runs on Macs with Apple silicon and uses Claude Code today. Windows, Ubuntu and other AI providers are coming soon.
 
 ## Where to start
 

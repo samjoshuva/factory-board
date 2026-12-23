@@ -173,13 +173,13 @@ pub fn draft(files: &dyn RepoFiles, repo: &str, branch: &str) -> Result<Draft, E
     t.push_str(&format!("[repo]\nbase_branch = {0}\n\n[repo.merge_method]\n{0} = \"squash\"\n\n", quote(branch)));
     t.push_str("[agent]\nagent = \"claude\"\napi_key_switch = false\nallowed_env = [\"PATH\", \"HOME\"]\n\n");
     t.push_str(&format!("[worktree]\nsetup = {}\nteardown = []\n\n", list(&setup)));
-    t.push_str("# What must be running before the commands below can work. The board starts what is down, outside the\n");
-    t.push_str("# sandbox, and leaves it running. `ready` succeeds only when it answers.\n");
+    t.push_str("# What must be running before the commands below can work. The board starts what is down and\n");
+    t.push_str("# leaves it running. `ready` succeeds only when it answers.\n");
     t.push_str("# [[services]]\n# name = \"postgres\"\n# ready = \"pg_isready -h localhost -p 5432\"\n# start = \"docker start my-postgres\"\n\n");
     for (name, command) in &checks {
         t.push_str(&format!("[[checks]]\nname = {}\ncommand = {}\n\n", quote(name), quote(command)));
     }
-    // Setup and checks run in a sandbox, so installing dependencies needs these named.
+    // Written even though nothing is sandboxed yet, so that choosing Docker later just works.
     let (mut domains, mut caches) = (Vec::new(), Vec::new());
     if files.exists(repo, "package.json")? {
         domains.push("registry.npmjs.org".to_string());
@@ -189,8 +189,9 @@ pub fn draft(files: &dyn RepoFiles, repo: &str, branch: &str) -> Result<Draft, E
         domains.extend(["index.crates.io", "static.crates.io"].map(String::from));
         caches.extend(["~/.cargo/registry", "~/.cargo/git"].map(String::from));
     }
-    t.push_str("# Setup and checks run sandboxed: they write only the card's folder and `write`, and reach\n");
-    t.push_str("# only localhost and `domains`. List a command in `unsandboxed` if it cannot work this way.\n");
+    t.push_str("# Work runs directly on this computer. Add `agent = \"docker\"` to have agents write in a Docker\n");
+    t.push_str("# sandbox. Only then do these lists apply: setup and checks write only the card's folder and\n");
+    t.push_str("# `write`, and reach only localhost and `domains`; `unsandboxed` names commands that cannot.\n");
     t.push_str(&format!("[sandbox]\ndomains = {}\nwrite = {}\nunsandboxed = []\n\n", list(&domains), list(&caches)));
     t.push_str("# How the board runs the app to prove a change. A plan names the pages to open; {port} is a port of the\n");
     t.push_str("# card's own.\n");

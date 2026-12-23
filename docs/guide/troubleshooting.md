@@ -11,7 +11,7 @@ Open **System Settings**, then **Privacy & Security**, and press **Open Anyway**
 
 ## No check will run
 
-The sandbox is probably missing. Install it, then press **Run the Checks again**:
+If you chose a Docker sandbox, the smaller sandbox your checks run in is probably missing. Install it, then press **Run the Checks again**:
 
 ```bash
 npm install -g @anthropic-ai/sandbox-runtime@0.0.83

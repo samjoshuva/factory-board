@@ -553,11 +553,11 @@ fn an_environment_problem_is_not_retried_and_neither_tool_sends_the_card_round_a
 }
 
 #[test]
-fn checks_inherit_only_listed_variables_and_run_sandboxed_unless_named() {
+fn with_a_sandbox_chosen_checks_inherit_only_listed_variables_and_run_in_it_unless_named() {
     let fakes = Fakes::new();
     ready_card(&fakes, 1);
     let file = toml(1, "")
-        + "[[checks]]\nname = \"image\"\ncommand = \"docker build .\"\n\n[sandbox]\ndomains = [\"index.crates.io\"]\nunsandboxed = [\"docker build .\"]\n\n[agent]\nagent = \"claude\"\nallowed_env = [\"DATABASE_URL\", \"GH_TOKEN\", \"ANTHROPIC_API_KEY\"]\n";
+        + "[[checks]]\nname = \"image\"\ncommand = \"docker build .\"\n\n[sandbox]\nagent = \"docker\"\ndomains = [\"index.crates.io\"]\nunsandboxed = [\"docker build .\"]\n\n[agent]\nagent = \"claude\"\nallowed_env = [\"DATABASE_URL\", \"GH_TOKEN\", \"ANTHROPIC_API_KEY\"]\n";
     let mut engine = engine_on(&fakes, &file);
     orch(&fakes, vec![start(1)]);
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::attempting("s1", vec![]));

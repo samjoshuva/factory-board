@@ -10,10 +10,12 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { SegmentedControl } from "@/components/ui/segmented";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -37,6 +39,7 @@ const drafts = new Map<string, { text: string; saved: string | null }>();
 const SECTIONS = [
   { id: "checks", title: "Checks" },
   { id: "limits", title: "Limits" },
+  { id: "sandbox", title: "Where work runs" },
   { id: "agent", title: "Agent and model" },
   { id: "repo", title: "Repository" },
   { id: "worktree", title: "Worktree commands" },
@@ -44,7 +47,7 @@ const SECTIONS = [
   { id: "gates", title: "Gates" },
   { id: "autopilot", title: "Orchestrator" },
   { id: "instructions", title: "Rules files" },
-  { id: "proof", title: "Proof and sandbox" },
+  { id: "proof", title: "Proof" },
 ] as const;
 type SectionId = (typeof SECTIONS)[number]["id"];
 /** What a person usually changes. The rest waits behind "More settings". */
@@ -276,6 +279,39 @@ function AgentModelSettings({ model, effort, onModel, onEffort }: { model: strin
   );
 }
 
+/** Sandboxes that are shown but cannot be chosen yet. */
+const COMING = ["E2B", "Daytona"];
+
+/** This computer, or a sandbox for the agent. */
+function WhereWorkRuns({ value, onChange }: { value: "docker" | null; onChange: (place: "docker" | null) => void }) {
+  const choice = (id: string, title: string, text: string) => (
+    <div className="flex items-start gap-3">
+      <RadioGroupItem value={id} id={`where-${id}`} />
+      <Label htmlFor={`where-${id}`} className="flex max-w-[65ch] flex-col gap-0.5 font-normal">
+        <span className="font-medium">{title}</span>
+        <span className="text-sm text-muted-foreground">{text}</span>
+      </Label>
+    </div>
+  );
+  return (
+    <Setting id="sandbox.agent" label="Run work" name="sandbox.agent" help="A sandbox keeps what an agent does away from the rest of your files. Docker, E2B and Daytona are sandboxes.">
+      <RadioGroup id="sandbox.agent" value={value ?? "machine"} onValueChange={(v) => onChange(v === "docker" ? "docker" : null)} aria-label="Where work runs" className="gap-3 pt-1">
+        {choice("machine", "On this computer (default)", "Nothing to set up. Agents and your project's commands run with your own access, so code an agent wrote can read what you can when it is tested.")}
+        {choice("docker", "In a Docker sandbox", "The agent writes in a small virtual machine with its own copy of the project. Your checks still run on this computer, limited to the card's folder. Needs a Git project, Docker Sandboxes (sbx) and sandbox-runtime (srt).")}
+        {COMING.map((name) => (
+          <div key={name} className="flex items-center gap-3 opacity-60" aria-disabled>
+            <RadioGroupItem value={name} id={`where-${name}`} disabled />
+            <Label htmlFor={`where-${name}`} className="flex items-center gap-2 font-medium">
+              {name}
+              <Badge variant="outline" className="font-normal text-muted-foreground">Coming soon</Badge>
+            </Label>
+          </div>
+        ))}
+      </RadioGroup>
+    </Setting>
+  );
+}
+
 /** The named done-checks, in the order they run. */
 function ChecksEditor({ checks, onChange }: { checks: ConfigCheck[]; onChange: (c: ConfigCheck[]) => void }) {
   const [rows, setRows] = useState(checks);
@@ -374,7 +410,7 @@ function Fields({ outline, apply, openText }: { outline: ConfigOutline & { value
   const v = outline.values;
   const isSet = (key: string) => outline.set.includes(key);
   const number = (key: string, n: number | null) => (isSet(key) && n !== null ? String(n) : "");
-  const of = (id: SectionId) => outline.problems.filter((p) => p.section === id || (id === "proof" && p.section === "sandbox")).map((p) => p.message);
+  const of = (id: SectionId) => outline.problems.filter((p) => p.section === id).map((p) => p.message);
   const optional = (section: string, key: string) => (text: string) => apply(section, key, text.trim() === "" ? null : text);
   const list = (section: string, key: string) => (items: string[]) => apply(section, key, items);
   const branches = [...new Set([v.repo.base_branch, ...Object.keys(v.repo.merge_method)])].filter(Boolean);
@@ -396,6 +432,10 @@ function Fields({ outline, apply, openText }: { outline: ConfigOutline & { value
         <NumberSetting id="limits.command_minutes" label="Command time limit (minutes)" help="A setup, check or proof command that runs longer is stopped, and the card needs you." whole value={number("limits.command_minutes", v.limits.command_minutes)} placeholder="30" onCommit={(n) => apply("limits", "command_minutes", n)} />
         <NumberSetting id="limits.cost_usd_per_card" label="Cost per card (US dollars)" help="A run stops when a card has cost this much." value={number("limits.cost_usd_per_card", v.limits.cost_usd_per_card)} placeholder="No cap" onCommit={(n) => apply("limits", "cost_usd_per_card", n)} />
         <NumberSetting id="limits.max_turns_per_card" label="Agent turns per card" help="A run stops when the agent has taken this many turns." whole value={number("limits.max_turns_per_card", v.limits.max_turns_per_card)} placeholder="200" onCommit={(n) => apply("limits", "max_turns_per_card", n)} />
+      </Section>
+
+      <Section {...section("sandbox", "Agents work directly on this computer unless you choose a sandbox.")}>
+        <WhereWorkRuns value={v.sandbox.agent} onChange={(place) => apply("sandbox", "agent", place)} />
       </Section>
 
       <Section {...section("agent", "Claude Code does the work. These settings say how it starts and what it may see.")}>
@@ -449,7 +489,7 @@ function Fields({ outline, apply, openText }: { outline: ConfigOutline & { value
         <ListSetting id="instructions.files" label="Files" help="Paths inside the repo." value={v.instructions.files} placeholder="For example: CLAUDE.md" onCommit={list("instructions", "files")} />
       </Section>
 
-      <Section {...section("proof", "How the board runs this project to prove work. [[services]] are started when they are down, proof recipes ([proof]) say how to capture screenshots, behaviour and performance, and [sandbox] widens what commands may reach. All are written as text.")}>
+      <Section {...section("proof", "How the board runs this project to prove work. [[services]] are started when they are down, and proof recipes ([proof]) say how to capture screenshots, behaviour and performance. Both are written as text.")}>
         <p className="font-mono text-xs tabular-nums text-muted-foreground">
           {v.services.length} {v.services.length === 1 ? "service" : "services"} / {v.proof.screenshot.length} screenshot {v.proof.screenshot.length === 1 ? "recipe" : "recipes"} / behaviour {v.proof.behaviour ? "set" : "not set"} / performance {v.proof.performance ? "set" : "not set"}
         </p>
@@ -668,7 +708,7 @@ export function ProjectSettingsView() {
           {view === "form" && readable && (
             <nav aria-label="Sections" className="hidden w-48 shrink-0 flex-col gap-0.5 overflow-y-auto border-r p-3 xl:flex">
               {SECTIONS.map((s) => {
-                const n = problems.filter((p) => p.section === s.id || (s.id === "proof" && p.section === "sandbox")).length;
+                const n = problems.filter((p) => p.section === s.id).length;
                 return (
                   <Button key={s.id} variant="ghost" size="sm" className="justify-between px-2 text-muted-foreground" onClick={() => jump(s.id)}>
                     <span className="flex items-center gap-2">
@@ -749,7 +789,7 @@ export function ProjectSettingsView() {
                       </div>
                       {query.trim() !== "" && shown === 0 && (
                         <p role="status" className="text-sm text-muted-foreground">
-                          No setting matches &ldquo;{query.trim()}&rdquo;. Proof recipes and sandbox are written as text.
+                          No setting matches &ldquo;{query.trim()}&rdquo;. Proof recipes and what a sandbox may reach are written as text.
                         </p>
                       )}
                       <Fields key={version} outline={readable} apply={apply} openText={() => setView("text")} />

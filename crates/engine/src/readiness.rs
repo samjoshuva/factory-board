@@ -337,22 +337,29 @@ impl PreparedReadiness {
             true
         };
 
-        // Command sandbox.
+        // Whether a command starts at all, in the sandbox when the project chose one.
+        let sandboxed = config.sandbox.agent.is_some();
+        let commands = if sandboxed { "Command sandbox" } else { "Commands" };
+        let fix = if sandboxed {
+            "Commands cannot start in the sandbox. Check that a shell is installed and [sandbox] in the Codebase file."
+        } else {
+            "Commands cannot start here. Check that a shell is installed."
+        };
         b.stop = stop.load(Ordering::SeqCst);
-        if !b.held_back("Command sandbox", blocker.as_deref()) {
+        if !b.held_back(commands, blocker.as_deref()) {
             match dir.as_deref() {
                 Some(dir) => match self.worktrees.run_check(dir, "true", &env) {
-                    Ok(out) if out.success => b.ready("Command sandbox", None),
+                    Ok(out) if out.success => b.ready(commands, None),
                     Ok(out) => {
-                        b.failed("Command sandbox", "true", &out.output, "Commands cannot start in the sandbox. Check [sandbox] in the Codebase file.");
-                        blocker.get_or_insert_with(|| "Command sandbox".into());
+                        b.failed(commands, "true", &out.output, fix);
+                        blocker.get_or_insert_with(|| commands.into());
                     }
                     Err(e) => {
-                        b.failed("Command sandbox", "true", &e.to_string(), "Commands cannot start here. Check that a shell is installed and [sandbox] in the Codebase file.");
-                        blocker.get_or_insert_with(|| "Command sandbox".into());
+                        b.failed(commands, "true", &e.to_string(), fix);
+                        blocker.get_or_insert_with(|| commands.into());
                     }
                 },
-                None => b.not_tried("Command sandbox", None, "There is no checkout to run it in."),
+                None => b.not_tried(commands, None, "There is no checkout to run it in."),
             }
         }
 

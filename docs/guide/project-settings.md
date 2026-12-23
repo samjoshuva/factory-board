@@ -117,17 +117,36 @@ outward_allow = ["registry.npmjs.org"]
 
 A change to the first two must be approved by you before it is merged. `outward_allow` lists sites an agent may reach without asking.
 
-## The sandbox
+## Where work runs
 
-Your checks can write only to the card's own folder and reach only this computer. Allow more when they need it:
+Work runs directly on your computer. Agents and your checks have the same access you do, so code an agent wrote can read your files when it is tested. To keep agents apart from the rest of your computer, open **Settings**, then **Codebase file**, and choose a sandbox under **Where work runs**.
+
+| Choice | What it means |
+| --- | --- |
+| On this computer | The default. Nothing to set up |
+| In a Docker sandbox | The agent writes in a small virtual machine with its own copy of the project |
+| E2B, Daytona | Coming soon |
+
+### Use Docker
+
+Your project must be in Git.
+
+1. Install [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/), then run `sbx login`.
+2. Run `sbx policy init balanced` to set what sandboxes may reach.
+3. Run `sbx run claude` once, type `/login`, and sign in to Claude.
+4. Install the sandbox your checks run in: `npm install -g @anthropic-ai/sandbox-runtime@0.0.83`.
+5. Choose **In a Docker sandbox** and save. In the file, that is:
 
 ```toml
 [sandbox]
+agent = "docker"
 domains = ["registry.npmjs.org"]
 write = ["~/.npm"]
 ```
 
-`unsandboxed` lists commands that cannot work in the sandbox, such as ones that use Docker.
+The agent works on Linux inside the sandbox, so it cannot build a project that needs a Mac. Your checks still run on your computer. With Docker chosen, they can write only to the card's folder and reach only this computer, plus the `domains` and `write` you list. `unsandboxed` lists commands that cannot work that way, such as ones that use Docker. These lists do nothing when work runs on this computer.
+
+If the sandbox cannot start, the work does not start either, and the card says why.
 
 ## Rules files
 

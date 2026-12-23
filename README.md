@@ -92,27 +92,13 @@ This is an early build, not a release: it does not update itself, and nobody has
 sudo apt install ./Factory_*.deb
 ```
 
-2. Install [Claude Code](https://claude.com/claude-code) and sign in, install `gh` if you use GitHub, and install the sandbox:
+2. Install [Claude Code](https://claude.com/claude-code) and sign in. Install `gh` too if you use GitHub.
 
-```bash
-npm install -g @anthropic-ai/sandbox-runtime@0.0.83
-```
+Known unknown: the screenshot browser may not start.
 
-3. Ubuntu 24.04 stops the sandbox from starting until its `bwrap` program is allowed to make user namespaces. This loosens that Ubuntu protection for `bwrap` only:
+## Where work runs
 
-```bash
-printf 'abi <abi/4.0>,\ninclude <tunables/global>\nprofile bwrap /usr/bin/bwrap flags=(unconfined) {\n  userns,\n}\n' | sudo tee /etc/apparmor.d/bwrap && sudo systemctl reload apparmor
-```
-
-Known unknowns: a database on `localhost` may be unreachable from inside the sandbox, and the screenshot browser may not start.
-
-## Sandbox for project commands
-
-Setup, checks and proof commands run inside [`sandbox-runtime`](https://github.com/anthropics/sandbox-runtime). Install it once, or no check will run:
-
-```bash
-npm install -g @anthropic-ai/sandbox-runtime@0.0.83
-```
+Agents and the project's commands run directly on this computer, with your own access. A Codebase can choose a Docker sandbox for its agents under Settings, Codebase file, **Where work runs**; the steps are in `docs/guide/project-settings.md`. E2B and Daytona are coming soon. The decision is [ADR 0022](docs/adr/0022-work-runs-on-this-machine-by-default.md).
 
 If the project needs something running, such as a database, say how to start it in its Codebase file (`project.toml`) and the board does so before a build and before proving. `ready` must succeed only when it answers:
 
@@ -123,7 +109,7 @@ ready = "pg_isready -h localhost -p 5432"
 start = "docker start app-postgres || docker run -d --name app-postgres -e POSTGRES_HOST_AUTH_METHOD=trust -p 127.0.0.1:5432:5432 postgres:17"
 ```
 
-What a project's commands may reach is set in `[sandbox]` in its Codebase file (`project.toml`); see `crates/engine/README.md`.
+What commands may reach once a sandbox is chosen is set in `[sandbox]` in the Codebase file (`project.toml`); see `crates/engine/README.md`.
 
 ## Licence
 

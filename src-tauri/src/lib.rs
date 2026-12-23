@@ -94,7 +94,7 @@ pub fn run() {
             ports.repo = Arc::new(repo_files::FsRepoFiles);
             ports.installed = Arc::new(installed_skills::FsInstalledSkills::new());
             ports.clock = Arc::new(SystemClock);
-            let runner = Arc::new(ClaudeRunner::with_sandbox(agent_sandbox::DockerSandbox::from_env(dir.join("sandboxes"))));
+            let runner = Arc::new(ClaudeRunner::with_sandbox(agent_sandbox::DockerSandbox::from_env(dir.join("sandboxes"), app.path().resource_dir().ok())));
             ports.agent = runner.clone();
             ports.worktrees = Arc::new(GitWorktrees);
             // Downloaded once into the app data folder; Settings shows and installs it.

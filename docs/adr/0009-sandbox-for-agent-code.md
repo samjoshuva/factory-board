@@ -1,6 +1,6 @@
 # 0009. An OS sandbox for everything that runs agent-written code
 
-Status: accepted. Steps 2 and 3 are built.
+Status: accepted, changed by [ADR 0022](0022-work-runs-on-this-machine-by-default.md): the sandbox applies only to a project that chooses one. Steps 2 and 3 are built.
 
 ## Problem
 

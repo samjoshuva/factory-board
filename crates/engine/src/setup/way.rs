@@ -100,19 +100,24 @@ fn reach(c: &ProjectConfig) -> Vec<String> {
         }
     };
     list("Agents may reach these sites without asking", &c.gates.outward_allow);
-    list("Commands may reach", &c.sandbox.domains);
-    list("Commands may write to", &c.sandbox.write);
-    list("Commands may connect to", &c.sandbox.unix_sockets);
-    list("These commands run outside the sandbox", &c.sandbox.unsandboxed);
+    let sandboxed = c.sandbox.agent.is_some();
+    if sandboxed {
+        list("Commands may reach", &c.sandbox.domains);
+        list("Commands may write to", &c.sandbox.write);
+        list("Commands may connect to", &c.sandbox.unix_sockets);
+        list("These commands run outside the sandbox", &c.sandbox.unsandboxed);
+    }
     let services: Vec<String> = c.services.iter().map(|s| format!("{} (`{}`)", s.name, s.start)).collect();
-    list("The board starts these on this machine when they are down, outside the sandbox", &services);
+    let outside = if sandboxed { ", outside the sandbox" } else { "" };
+    list(&format!("The board starts these on this machine when they are down{outside}"), &services);
     let env: Vec<String> = c.agent.allowed_env.iter().filter(|n| !matches!(n.as_str(), "PATH" | "HOME")).cloned().collect();
     list("Agents and commands can read these environment variables", &env);
     if c.agent.api_key_switch {
         out.push("Agents use an API key instead of your Claude sign-in.".into());
     }
-    if c.sandbox.agent == Some(AgentSandbox::Docker) {
-        out.push("Agents do their writing inside a Docker sandbox.".into());
-    }
+    out.push(match c.sandbox.agent {
+        Some(AgentSandbox::Docker) => "Agents do their writing inside a Docker sandbox.".into(),
+        None => "Agents and commands run directly on this machine, with your own access.".into(),
+    });
     out
 }

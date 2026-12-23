@@ -75,7 +75,8 @@ ready_url = "http://localhost:{port}/"
 test = "pnpm exec vitest run {files}"    # {files} is the Card's changed test files
 test_paths = ["src/**/*.test.ts"]
 
-[sandbox]                   # commands write only the Card's folder and reach only localhost, plus:
+[sandbox]                   # work runs directly on this machine; the lists below apply only with a sandbox
+# agent = "docker"          # agents write in a Docker sandbox; only when the person asks for it
 domains = ["registry.npmjs.org"]
 write = ["~/.npm"]
 unsandboxed = []            # commands that cannot work in the sandbox, exactly as written above
