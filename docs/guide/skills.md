@@ -11,7 +11,7 @@ A skill is a page of written instructions for one kind of job, such as how you w
 Open **Skills** in the sidebar to:
 
 - Write a new one.
-- Copy in one already installed on your Mac.
+- Copy in one already installed on your computer.
 - See which steps use it.
 
 Then name it in a step, with `skills = ["release-notes"]`, or ask for it in **Blueprint**. Each run is given the whole skill, so you do not depend on the agent finding it.

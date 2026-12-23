@@ -1,10 +1,10 @@
 ---
 title: What Factory is
-description: A Mac app that gets work done your way, and shows you proof before you accept it.
+description: A desktop app that gets work done your way, and shows you proof before you accept it.
 group: Getting started
 nav: Overview
 ---
-dpaperwork Factory is a Mac app for handing work to AI agents without losing track of it. You say what needs doing and how you like it done. An agent does the work, Factory checks the result, and it comes back to you with proof.
+dpaperwork Factory is a desktop app for handing work to AI agents without losing track of it. You say what needs doing and how you like it done. An agent does the work, Factory checks the result, and it comes back to you with proof.
 
 ![The Factory board, with a column for each step and a card for each piece of work.](/img/board-light.webp)
 
@@ -30,7 +30,7 @@ Factory is open source under Apache 2.0. [The code is on GitHub](https://github.
 
 ## What beta means
 
-Factory works, and some things will break or change between versions. It runs on Macs with Apple silicon and uses Claude Code today. Windows, Ubuntu and other AI providers are coming soon.
+Factory works, and some things will break or change between versions. It runs on Macs with Apple silicon, Windows 11 and Ubuntu 24.04 or later. The Windows and Ubuntu versions are new and less tried, so please [report what breaks](https://github.com/samjoshuva/factory-board/issues/new). It uses Claude Code today, and other AI providers are coming soon.
 
 ## Where to start
 

@@ -28,7 +28,7 @@ Nothing is written to your computer until the last step. If you close the app pa
    Or say how you work in your own words, under **Or say how you work in your own words**, and press **Draft it**. Claude Code reads every folder the Factory builds in (read-only, from a throwaway copy of each Git folder's base branch, or the folder itself without Git). It drafts the Blueprint, the instructions for the Orchestrator, and a Codebase file (`project.toml`) for each folder that has none. A Codebase file you already have is left alone. To change one, say so: "also run the e2e tests in the API". Skills it writes are copied into every folder. It takes about a minute, counts as one agent run, and writes nothing. If something is wrong, write it under **What is wrong with it?** and press **Draft again**; the draft is changed, not started over. Picking a Template instead drops the drafted one. You read every drafted file and command in full on the last step.
 5. **Source.** Choose where work comes from.
    - **GitHub issues.** Pick the repo of each Codebase from a searchable list of your repos; a Codebase that came from a GitHub repo already has it chosen. Issues are read from every one of those repos, and from one more repo that holds only issues if you choose it (choose **No repo** to leave it out). If you are signed out or the list cannot load, you type `owner/name` instead. Each card says which repo its issue is in, and changes to it go back to that repo.
-   - **dpaperwork.** Press **Sign in with dpaperwork**, let Factory in on the page that opens, pick a Project and press **Connect dpaperwork**. The sign-in is kept in your keychain and never saved in the draft.
+   - **dpaperwork.** Press **Sign in with dpaperwork**, let Factory in on the page that opens, pick a Project and press **Connect dpaperwork**. The sign-in is kept in your system's password store and never saved in the draft.
    - **None.** You write the work in on the board.
 
    Jira, Linear and GitHub Projects are listed but cannot be chosen yet. You can change the Source later in **Settings**.
@@ -83,7 +83,7 @@ To use a different folder later, open **Settings** and press **Choose a folder**
 1. Open **Settings** and press **Choose a repo**.
 2. Sign in. If you already ran `gh auth login`, Factory uses that.
 3. Pick a repo from the list. You need write access to it.
-4. Use a copy already on your Mac, press **Choose folder...** to find one, or let Factory make a new copy.
+4. Use a copy already on your computer, press **Choose folder...** to find one, or let Factory make a new copy.
 
 **Sign in with GitHub** is a second way to sign in, without the GitHub CLI login. It asks for a Client ID from an OAuth App you create on GitHub. In GitHub, go to **Settings**, **Developer settings**, **OAuth Apps**, make one, tick **Enable Device Flow**, and paste its Client ID into Factory. The GitHub CLI must still be installed.
 
