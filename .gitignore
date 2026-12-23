@@ -2,6 +2,8 @@ target
 node_modules
 dist
 src-tauri/gen
+# The Linux gate hook a release build bundles
+src-tauri/sandbox
 .DS_Store
 
 .env

@@ -3,3 +3,6 @@
 #   cargo build -p factory-board-gate-hook --release --target aarch64-unknown-linux-musl
 [target.aarch64-unknown-linux-musl]
 linker = "rust-lld"
+
+[target.x86_64-unknown-linux-musl]
+linker = "rust-lld"

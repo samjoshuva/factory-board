@@ -21,7 +21,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-24.04, windows-latest]
+        # An Intel Mac: GitHub often has no Apple silicon one free, and cancels the job after 15 minutes.
+        os: [macos-15-intel, ubuntu-24.04, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -43,13 +44,23 @@ jobs:
       - run: cargo test --test file_schemas
       # Every test target runs, so one failure does not hide the next.
       - run: cargo test --no-fail-fast
-      # An installer to try before there is a Linux release: download it from the run's page.
+      # Installers to try before a release: download them from the run's page. They hold no signature
+      # for updates, because a pull request never sees the key.
       - name: Build the Ubuntu package
         if: runner.os == 'Linux'
-        run: pnpm tauri build --bundles deb --config '{"bundle":{"createUpdaterArtifacts":false}}'
+        run: pnpm tauri build --bundles deb --config src-tauri/tauri.unsigned.conf.json
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Linux'
         with:
           name: factory-ubuntu-deb
           path: target/release/bundle/deb/*.deb
+          if-no-files-found: error
+      - name: Build the Windows installer
+        if: runner.os == 'Windows'
+        run: pnpm tauri build --bundles nsis --config src-tauri/tauri.unsigned.conf.json
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: factory-windows-installer
+          path: target/release/bundle/nsis/*-setup.exe
           if-no-files-found: error
