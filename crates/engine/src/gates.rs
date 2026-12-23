@@ -184,7 +184,22 @@ pub fn guard(policy: &GatePolicy, raw: &str) -> Verdict {
     let Some(tool) = value.get("tool_name").and_then(|v| v.as_str()) else {
         return Verdict::Fault { reason: "the tool call had no tool name".into() };
     };
-    let input = value.get("tool_input").cloned().unwrap_or(serde_json::Value::Null);
+    let mut input = value.get("tool_input").cloned().unwrap_or(serde_json::Value::Null);
+    let converted;
+    let policy = if on_windows(policy) {
+        converted = windows_policy(policy);
+        let keys: &[&str] = if tool == "Glob" { &["file_path", "notebook_path", "path", "pattern"] } else { &["file_path", "notebook_path", "path"] };
+        for key in keys {
+            if let Some(v) = input.get_mut(*key) {
+                if let Some(path) = v.as_str().filter(|p| !p.is_empty()) {
+                    *v = windows_path(path).into();
+                }
+            }
+        }
+        &converted
+    } else {
+        policy
+    };
     let text = |key: &str| input.get(key).and_then(|v| v.as_str()).unwrap_or("").to_string();
 
     // The board's own tools, by exact name for the actor that holds them; any other under the
@@ -262,17 +277,85 @@ pub fn guard(policy: &GatePolicy, raw: &str) -> Verdict {
     apply_decisions(policy, verdict)
 }
 
+/// `C:`, `C:/x`, `C:\x` and the `\\?\C:` form `canonicalize` gives on Windows.
+fn has_drive(path: &str) -> bool {
+    let path = path.strip_prefix(r"\\?\").or_else(|| path.strip_prefix("//?/")).unwrap_or(path);
+    matches!(path.as_bytes(), [d, b':', ..] if d.is_ascii_alphabetic())
+}
+
+fn is_absolute(path: &str) -> bool {
+    path.starts_with('/') || has_drive(path)
+}
+
+/// Whether paths are read as Windows ones: on Windows, or for a run whose folders are on a drive.
+fn on_windows(policy: &GatePolicy) -> bool {
+    cfg!(windows)
+        || [&policy.workspace, &policy.card_folder, &policy.proof_root, &policy.read_within]
+            .into_iter()
+            .flatten()
+            .any(|p| has_drive(p))
+}
+
+/// The one spelling of a Windows path the rules compare: `c:/...`, whether it came with `\`, with
+/// Git Bash's `/c/...` or with the `\\?\` prefix. Windows drops a trailing dot or space from a name
+/// and reads `name:stream` as the file `name`, so both are dropped here.
+fn windows_path(path: &str) -> String {
+    let path = path.replace('\\', "/");
+    let path = path.strip_prefix("//?/").unwrap_or(&path);
+    let path = match path.as_bytes() {
+        [b'/', d] if d.is_ascii_alphabetic() => format!("{}:/", *d as char),
+        [b'/', d, b'/', ..] if d.is_ascii_alphabetic() => format!("{}:{}", *d as char, &path[2..]),
+        _ => path.to_string(),
+    };
+    let drive = has_drive(&path);
+    path.split('/')
+        .enumerate()
+        .map(|(at, part)| match part {
+            _ if at == 0 && drive => part.to_ascii_lowercase(),
+            "." | ".." => part.to_string(),
+            _ => part.split(':').next().unwrap_or(part).trim_end_matches(['.', ' ']).to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+fn windows_policy(policy: &GatePolicy) -> GatePolicy {
+    let each = |p: &Option<String>| p.as_deref().map(windows_path);
+    GatePolicy {
+        workspace: each(&policy.workspace),
+        card_folder: each(&policy.card_folder),
+        cards_root: each(&policy.cards_root),
+        proof_root: each(&policy.proof_root),
+        read_within: each(&policy.read_within),
+        read_also: policy.read_also.iter().map(|p| windows_path(p)).collect(),
+        proof_readable: policy.proof_readable.iter().map(|p| windows_path(p)).collect(),
+        ..policy.clone()
+    }
+}
+
+/// Windows names files without regard to case.
+fn comparable(path: &str) -> std::borrow::Cow<'_, str> {
+    if has_drive(path) {
+        path.to_ascii_lowercase().into()
+    } else {
+        path.into()
+    }
+}
+
 /// Resolve `.` and `..` without touching the disk. A relative path is joined to `base` when there
 /// is one; with none, leading `..` stay so the caller can see it escapes.
 fn lexical_path(path: &str, base: Option<&str>) -> String {
-    let joined = if path.starts_with('/') || base.is_none_or(|b| b.is_empty()) { path.to_string() } else { format!("{}/{path}", base.unwrap_or("")) };
+    let joined = if is_absolute(path) || base.is_none_or(|b| b.is_empty()) { path.to_string() } else { format!("{}/{path}", base.unwrap_or("")) };
+    let drive = has_drive(&joined);
     let absolute = joined.starts_with('/');
     let mut parts: Vec<&str> = vec![];
     for part in joined.split('/') {
         match part {
             "" | "." => {}
             ".." => {
-                if parts.last().is_some_and(|p| *p != "..") {
+                if drive && parts.len() == 1 {
+                    // `..` at the top of a drive stays there.
+                } else if parts.last().is_some_and(|p| *p != "..") {
                     parts.pop();
                 } else if !absolute {
                     parts.push("..");
@@ -298,6 +381,7 @@ fn path_forms(path: &str, base: Option<&str>) -> Vec<String> {
                 full.push(t);
             }
             let full = full.to_string_lossy().to_string();
+            let full = if has_drive(&full) { windows_path(&full) } else { full };
             if !forms.contains(&full) {
                 forms.push(full);
             }
@@ -316,7 +400,8 @@ fn path_forms(path: &str, base: Option<&str>) -> Vec<String> {
 
 /// Whether `path` is `root` or inside it, by whole path components.
 fn path_within(path: &str, root: &str) -> bool {
-    path == root || path.strip_prefix(root).is_some_and(|rest| root.ends_with('/') || rest.starts_with('/'))
+    let (path, root) = (comparable(path), comparable(root));
+    path == root || path.strip_prefix(&*root).is_some_and(|rest| root.ends_with('/') || rest.starts_with('/'))
 }
 
 /// The part of a glob pattern before its first wildcard, cut back to a whole directory.
@@ -348,7 +433,7 @@ fn proof_folder_denial(policy: &GatePolicy, root: &str, tool: &str, input: &serd
             continue;
         }
         let target = if key == "pattern" { glob_base(&value).to_string() } else { value.clone() };
-        if key == "pattern" && !value.starts_with('/') && !value.contains("..") {
+        if key == "pattern" && !is_absolute(&value) && !value.contains("..") {
             continue;
         }
         let forms = path_forms(&target, base);
@@ -392,7 +477,7 @@ fn outside_folder_denial(policy: &GatePolicy, root: &str, tool: &str, input: &se
         if pattern.contains("..") || pattern.contains("{/") || pattern.contains(",/") || pattern.starts_with(['~', '$']) {
             return deny(&pattern);
         }
-        if pattern.starts_with('/') {
+        if is_absolute(&pattern) {
             targets.push(glob_base(&pattern).to_string());
         }
     }
@@ -495,18 +580,25 @@ fn apply_decisions(policy: &GatePolicy, verdict: Verdict) -> Verdict {
 
 /// Lexical path cleanup: a relative path is taken from `base`; `.` and `..` are resolved.
 fn normalise(base: &str, path: &str) -> String {
-    let joined = if path.starts_with('/') { path.to_string() } else { format!("{base}/{path}") };
+    let joined = if is_absolute(path) { path.to_string() } else { format!("{base}/{path}") };
+    let drive = has_drive(&joined);
     let mut parts: Vec<&str> = vec![];
     for part in joined.split('/') {
         match part {
             "" | "." => {}
             ".." => {
-                parts.pop();
+                if !(drive && parts.len() == 1) {
+                    parts.pop();
+                }
             }
             p => parts.push(p),
         }
     }
-    format!("/{}", parts.join("/"))
+    if drive {
+        parts.join("/")
+    } else {
+        format!("/{}", parts.join("/"))
+    }
 }
 
 fn own_folder_denied(action: String, folder: &str) -> Verdict {
@@ -520,7 +612,7 @@ fn own_folder_denied(action: String, folder: &str) -> Verdict {
 }
 
 fn within(root: &str, path: &str) -> bool {
-    path == root || path.starts_with(&format!("{root}/"))
+    path_within(path, root)
 }
 
 /// A Card of a Project without Git may only write inside its own folder.
@@ -544,8 +636,9 @@ fn outside_own_folder_bash(policy: &GatePolicy, command: &str) -> Verdict {
     let (own, root) = (normalise("/", folder), normalise("/", root));
     let reaches_out = command.split(|c: char| c.is_whitespace() || "\"'=<>;|&()".contains(c)).any(|word| {
         let climbs = word == ".." || word.starts_with("../");
-        let into_root = word.starts_with('/') && {
-            let abs = normalise("/", word);
+        let word = if on_windows(policy) { windows_path(word) } else { word.to_string() };
+        let into_root = is_absolute(&word) && {
+            let abs = normalise("/", &word);
             within(&root, &abs) && !within(&own, &abs)
         };
         climbs || into_root
@@ -561,7 +654,8 @@ fn classify_edit(path: &str) -> Verdict {
     if touches_credentials(&path.to_ascii_lowercase()) {
         return credentials_denied(&format!("Edit {path}"));
     }
-    let p = path.trim_start_matches("./");
+    // macOS and Windows open `.Git/config` as `.git/config`.
+    let p = path.trim_start_matches("./").to_ascii_lowercase();
     let guarded = p.starts_with(".claude/")
         || p.contains("/.claude/")
         || p.starts_with(".git/")
@@ -640,6 +734,15 @@ fn worse(a: Verdict, b: Verdict) -> Verdict {
     }
 }
 
+/// A target under the home folder, or another of the folders Windows names by a variable.
+fn names_home(target: &str) -> bool {
+    let lower = target.to_ascii_lowercase();
+    target.starts_with('~')
+        || ["$home", "${home}", "$userprofile", "$appdata", "$localappdata", "%userprofile%", "%appdata%", "%localappdata%"]
+            .iter()
+            .any(|v| lower.starts_with(v))
+}
+
 const NOT_YOURS: &str = "the agent may write only inside its own working folder and /tmp";
 
 /// Whether writing `target` (a path, relative ones taken from `cwd`) is allowed: inside the run's
@@ -653,7 +756,14 @@ fn judge_write(policy: &GatePolicy, cwd: &str, target: &str, action: &str) -> Ve
     if target.contains("factory-board-gates") {
         return deny("the agent may not change its own guard, settings or git internals");
     }
-    if target.starts_with('~') || target.starts_with("$HOME") || target.starts_with("${HOME}") {
+    let converted;
+    let (cwd, target) = if on_windows(policy) {
+        converted = (windows_path(cwd), windows_path(target));
+        (converted.0.as_str(), converted.1.as_str())
+    } else {
+        (cwd, target)
+    };
+    if names_home(target) {
         return if policy.workspace.is_some() { deny(NOT_YOURS) } else { Verdict::Allow };
     }
     if target.starts_with('$') {
@@ -735,8 +845,11 @@ fn outside_writes(policy: &GatePolicy, text: &str) -> Verdict {
         let words = command_words(&words, &known);
         if words.first().is_some_and(|w| w == "cd" || w == "pushd") {
             match words.get(1) {
-                Some(to) if to.starts_with('~') || to.starts_with("$HOME") => cwd = format!("/outside/{to}"),
-                Some(to) if !to.starts_with(['$', '-']) => cwd = normalise(&cwd, to),
+                Some(to) if names_home(to) => cwd = format!("/outside/{to}"),
+                Some(to) if !to.starts_with(['$', '-']) => {
+                    let to = if on_windows(policy) { windows_path(to) } else { to.to_string() };
+                    cwd = normalise(&cwd, &to);
+                }
                 _ => {}
             }
         }
@@ -760,7 +873,7 @@ fn classify_text(policy: &GatePolicy, text: &str, depth: u8) -> Verdict {
         };
     }
     let lower = text.to_ascii_lowercase();
-    if touches_credentials(&lower) {
+    if touches_credentials(&slashed(policy, &lower)) {
         return credentials_denied(text);
     }
     let mut worst = outside_writes(policy, text);
@@ -873,9 +986,18 @@ fn credentials_denied(action: &str) -> Verdict {
     Verdict::Deny { gate: None, action: action.into(), reason: NO_CREDENTIALS.into() }
 }
 
+/// Shell text with `\` read as a separator too, where paths are written that way.
+fn slashed<'a>(policy: &GatePolicy, lower: &'a str) -> std::borrow::Cow<'a, str> {
+    if on_windows(policy) {
+        lower.replace('\\', "/").into()
+    } else {
+        lower.into()
+    }
+}
+
 /// Folders and files under a home folder that hold logins or keys. Matched after a `/`, so
 /// `~/.ssh`, `$HOME/.ssh` and `/Users/x/.ssh` all hit. A fence: it cannot see a `cd ~` first.
-const CREDENTIAL_PATHS: [&str; 22] = [
+const CREDENTIAL_PATHS: [&str; 27] = [
     // The board's gate files and tool sockets: reaching them would borrow another run's tools.
     "/factory-board-gates",
     "/fb-tools-",
@@ -893,6 +1015,12 @@ const CREDENTIAL_PATHS: [&str; 22] = [
     "/.pgpass",
     "/.claude.json",
     "/library/keychains",
+    // Windows: what `gh`, `gcloud` and Credential Manager keep under `AppData`.
+    "/github cli",
+    "/roaming/gcloud",
+    "/microsoft/credentials",
+    "/microsoft/protect",
+    "/roaming/app.factoryboard.desktop",
     "/.local/share/keyrings",
     "/.local/share/kwalletd",
     "secret-tool lookup",
@@ -912,12 +1040,17 @@ fn touches_credentials(lower: &str) -> bool {
 }
 
 fn home_prefixed(before: &str) -> bool {
-    if before.ends_with('~') || before.ends_with("$home") || before.ends_with("${home}") || before.ends_with("/root") {
+    let named = ["~", "$home", "${home}", "/root", "$userprofile", "${userprofile}", "$env:userprofile", "%userprofile%"];
+    if named.iter().any(|n| before.ends_with(n)) {
         return true;
     }
     let tail = before.rsplit(|c: char| c.is_whitespace() || c == '"' || c == '\'').next().unwrap_or("");
     let parts: Vec<&str> = tail.split('/').collect();
-    parts.len() >= 3 && parts[parts.len() - 3].is_empty() && matches!(parts[parts.len() - 2], "users" | "home")
+    // `/Users/x`, `/home/x`, and on Windows `c:/Users/x` or Git Bash's `/c/Users/x`.
+    let drive = |p: &str| p.len() == 1 || p.ends_with(':');
+    parts.len() >= 3
+        && (parts[parts.len() - 3].is_empty() || drive(parts[parts.len() - 3]))
+        && matches!(parts[parts.len() - 2], "users" | "home")
 }
 
 const SHELLS: [&str; 6] = ["bash", "sh", "zsh", "dash", "ksh", "fish"];
@@ -927,7 +1060,11 @@ fn is_interpreter(program: &str) -> bool {
 }
 
 fn basename(program: &str) -> &str {
-    program.rsplit('/').next().unwrap_or(program)
+    let name = program.rsplit(['/', '\\']).next().unwrap_or(program);
+    match name.rsplit_once('.') {
+        Some((stem, end)) if ["exe", "cmd", "bat"].iter().any(|e| end.eq_ignore_ascii_case(e)) => stem,
+        _ => name,
+    }
 }
 
 fn strip_quotes(s: &str) -> &str {
@@ -1098,6 +1235,11 @@ fn classify_segment(policy: &GatePolicy, segment: &str, depth: u8) -> Verdict {
     // Quotes taken off, so `npm "publish"` is still `npm publish`.
     let plain = format!("{lower}\n{}", all.join(" "));
 
+    // The guard cannot read these shells' languages, so the founder is asked.
+    if on_windows(policy) && matches!(program, "cmd" | "powershell" | "pwsh" | "wsl") {
+        return ask(Gate::OutwardAction);
+    }
+
     // A shell reading a payload (`bash -c '...'`) or `eval`: classify the payload as shell text.
     if SHELLS.contains(&program) {
         if let Some(i) = words.iter().position(|w| w.starts_with('-') && !w.starts_with("--") && w.contains('c')) {
@@ -1179,7 +1321,7 @@ fn classify_segment(policy: &GatePolicy, segment: &str, depth: u8) -> Verdict {
 /// libraries or URLs ask unless every host is allowed.
 fn classify_code(policy: &GatePolicy, code: &str, depth: u8) -> Verdict {
     let lower = code.to_ascii_lowercase();
-    if touches_credentials(&lower) {
+    if touches_credentials(&slashed(policy, &lower)) {
         return credentials_denied(code);
     }
     let tokens: Vec<&str> = lower

@@ -28,7 +28,11 @@ use factory_board_engine::{says_usage_limit, CardId, Effort, EngineError, ReplyS
 use serde_json::Value;
 
 /// Variables the child always gets so `claude` can find its own login and tools.
-const BASE_ENV: &[&str] = &["PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "SHELL"];
+const BASE_ENV: &[&str] = &[
+    "PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "SHELL",
+    // What Windows programs cannot start without.
+    "SystemRoot", "ComSpec", "PATHEXT", "TEMP", "TMP", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "ProgramFiles", "ProgramData",
+];
 /// Credentials that must never reach the child unless the API-key switch is on.
 const CREDENTIAL_ENV: &[&str] = &[
     "ANTHROPIC_API_KEY",
@@ -185,6 +189,10 @@ pub fn build_args(request: &RunRequest, settings: &Path, mcp_config: Option<&Pat
     }
     if request.lean {
         args.extend(["--disable-slash-commands".into(), "--exclude-dynamic-system-prompt-sections".into()]);
+    }
+    // The guard reads Bash commands, not PowerShell ones.
+    if cfg!(windows) {
+        args.extend(["--disallowedTools".into(), "PowerShell".into()]);
     }
     args.extend(["--permission-mode".into(), "default".into()]);
     args.extend(["--settings".into(), settings.to_string_lossy().into_owned()]);
@@ -462,7 +470,7 @@ fn offer_tools(
     let failed = |e: std::io::Error| EngineError::Agent(format!("could not offer the board's tools: {e}"));
     let bridge = Bridge::start(ask_the_run(calls)).map_err(failed)?;
     let config = dir.join("mcp.json");
-    std::fs::write(&config, board_mcp::mcp_config(&own_exe()?, &bridge.path, &request.tools).to_string())
+    std::fs::write(&config, board_mcp::mcp_config(&own_exe()?, &bridge.path, &bridge.token, &request.tools).to_string())
         .map_err(failed)?;
     Ok((bridge, config))
 }
@@ -500,7 +508,7 @@ impl AgentRunner for ClaudeRunner {
         if agent != "claude" {
             return AgentStatus { installed: false, signed_in: false };
         }
-        let output = Command::new("claude").args(["auth", "status"]).stdin(Stdio::null()).stderr(Stdio::null()).output();
+        let output = Command::new(crate::platform::program("claude")).args(["auth", "status"]).stdin(Stdio::null()).stderr(Stdio::null()).output();
         match output {
             Err(_) => AgentStatus { installed: false, signed_in: false },
             Ok(out) => {
@@ -583,7 +591,7 @@ impl AgentRunner for ClaudeRunner {
                     bridge = Some(offered);
                     Some(config)
                 };
-                let mut command = Command::new("claude");
+                let mut command = Command::new(crate::platform::program("claude"));
                 command
                     .args(build_args(request, &settings, mcp_config.as_deref()))
                     .current_dir(&request.cwd)
@@ -752,7 +760,7 @@ impl AgentRunner for ClaudeRunner {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

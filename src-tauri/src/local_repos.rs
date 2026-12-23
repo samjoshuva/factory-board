@@ -143,7 +143,7 @@ mod tests {
         // A repo nested inside a repo is not searched.
         repo(&root.join("factory-board/vendor-copy"), "https://github.com/octo/board", "ref: refs/heads/main\n");
         let found = find_clones("octo/board", &[root.clone(), root.clone()], &slug);
-        let paths: Vec<_> = found.iter().map(|c| c.path.replace(&*root.to_string_lossy(), "")).collect();
+        let paths: Vec<_> = found.iter().map(|c| c.path.replace(&*root.to_string_lossy(), "").replace('\\', "/")).collect();
         assert_eq!(paths, vec!["/factory-board", "/work/deep/board-copy"]);
         assert_eq!(found[0].branch.as_deref(), Some("main"));
         assert_eq!(found[1].branch.as_deref(), Some("feat"));

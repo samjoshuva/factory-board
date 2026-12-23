@@ -11,7 +11,6 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -22,14 +21,97 @@ use serde_json::{json, Value};
 /// Flag that turns the binary into the tool server.
 pub const SERVER_FLAG: &str = "--board-tools";
 
+/// The variable that gives the tool server its token, where the channel needs one.
+const TOKEN_ENV: &str = "FACTORY_BOARD_TOOL_TOKEN";
+
+/// How the tool server reaches the app for one run: a Unix socket, which only this user can open.
+#[cfg(unix)]
+mod channel {
+    use std::io::BufRead;
+    use std::os::unix::net::{UnixListener, UnixStream};
+    use std::path::{Path, PathBuf};
+
+    pub type Stream = UnixStream;
+    pub type Listener = UnixListener;
+
+    /// The listener, its address and the token a caller must send (none here).
+    pub fn listen(n: u32) -> std::io::Result<(Listener, PathBuf, String)> {
+        // Short on purpose: a Unix socket path may only be about 100 bytes.
+        let path = std::env::temp_dir().join(format!("fb-tools-{}-{n}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        Ok((UnixListener::bind(&path)?, path, String::new()))
+    }
+
+    pub fn connect(address: &Path, _token: &str) -> std::io::Result<Stream> {
+        UnixStream::connect(address)
+    }
+
+    pub fn admitted(_from: &mut impl BufRead, _token: &str) -> bool {
+        true
+    }
+
+    pub fn close(address: &Path) {
+        // Wake the listener so its thread sees it is done.
+        let _ = UnixStream::connect(address);
+        let _ = std::fs::remove_file(address);
+    }
+}
+
+/// Windows: a loopback port that lasts one run. Any local program can reach a port, so a caller
+/// sends the run's token first.
+#[cfg(windows)]
+use loopback as channel;
+
+#[cfg(any(windows, test))]
+mod loopback {
+    use std::io::{BufRead, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::path::{Path, PathBuf};
+
+    pub type Stream = TcpStream;
+    pub type Listener = TcpListener;
+
+    pub fn listen(_n: u32) -> std::io::Result<(Listener, PathBuf, String)> {
+        let listener = TcpListener::bind(("127.0.0.1", 0))?;
+        let address = listener.local_addr()?.to_string();
+        Ok((listener, address.into(), super::new_token()?))
+    }
+
+    pub fn connect(address: &Path, token: &str) -> std::io::Result<Stream> {
+        let mut stream = TcpStream::connect(&*address.to_string_lossy())?;
+        writeln!(stream, "{token}")?;
+        Ok(stream)
+    }
+
+    pub fn admitted(from: &mut impl BufRead, token: &str) -> bool {
+        let mut line = String::new();
+        from.read_line(&mut line).is_ok() && line.trim_end() == token
+    }
+
+    pub fn close(address: &Path) {
+        let _ = TcpStream::connect(&*address.to_string_lossy());
+    }
+}
+
+fn new_token() -> std::io::Result<String> {
+    let mut random = [0u8; 32];
+    getrandom::fill(&mut random).map_err(std::io::Error::other)?;
+    Ok(random.iter().map(|b| format!("{b:02x}")).collect())
+}
+
 /// The `--mcp-config` file for a run offered these tools.
-pub fn mcp_config(exe: &Path, socket: &Path, tools: &[Tool]) -> Value {
+pub fn mcp_config(exe: &Path, socket: &Path, token: &str, tools: &[Tool]) -> Value {
     let names: Vec<&str> = tools.iter().map(|t| t.name()).collect();
-    json!({"mcpServers": {BOARD_SERVER: {
+    let mut server = json!({
         "type": "stdio",
         "command": exe.to_string_lossy(),
         "args": [SERVER_FLAG, socket.to_string_lossy(), names.join(",")],
-    }}})
+    });
+    // In the environment, not on the command line, which other processes can read.
+    if !token.is_empty() {
+        server["env"] = json!({TOKEN_ENV: token});
+    }
+    json!({"mcpServers": {BOARD_SERVER: server}})
 }
 
 /// Answer one JSON-RPC message; `None` for a notification, which gets no answer.
@@ -70,9 +152,9 @@ fn unreachable_board(why: impl std::fmt::Display) -> ToolReply {
 }
 
 /// Send one call to the app and wait for its answer.
-fn forward(socket: &Path, tool: &str, input: &str) -> ToolReply {
+fn forward(socket: &Path, token: &str, tool: &str, input: &str) -> ToolReply {
     let send = || -> std::io::Result<String> {
-        let mut stream = UnixStream::connect(socket)?;
+        let mut stream = channel::connect(socket, token)?;
         writeln!(stream, "{}", json!({"tool": tool, "input": input}))?;
         let mut answer = String::new();
         BufReader::new(stream).read_line(&mut answer)?;
@@ -98,9 +180,10 @@ pub fn maybe_run_as_server(args: &[String]) -> Option<i32> {
     let (Some(socket), Some(names)) = (args.get(2), args.get(3)) else { return Some(1) };
     let tools: Vec<Tool> = names.split(',').filter_map(Tool::from_name).collect();
     let socket = PathBuf::from(socket);
+    let token = std::env::var(TOKEN_ENV).unwrap_or_default();
     let mut out = std::io::stdout();
     for line in std::io::stdin().lock().lines().map_while(Result::ok) {
-        if let Some(answer) = handle(&line, &tools, &mut |tool, input| forward(&socket, tool, input)) {
+        if let Some(answer) = handle(&line, &tools, &mut |tool, input| forward(&socket, &token, tool, input)) {
             if writeln!(out, "{answer}").and_then(|()| out.flush()).is_err() {
                 break;
             }
@@ -133,6 +216,8 @@ pub fn server_lists_tools(exe: &Path, tools: &[Tool]) -> std::io::Result<bool> {
 /// The app's end of the socket, for one run. Dropping it closes and removes the socket.
 pub struct Bridge {
     pub path: PathBuf,
+    /// Empty where the channel needs none.
+    pub token: String,
     done: Arc<AtomicBool>,
 }
 
@@ -141,20 +226,19 @@ static BRIDGES: AtomicU32 = AtomicU32::new(0);
 impl Bridge {
     /// Listen on a new socket and answer each call with `answer`.
     pub fn start(answer: impl Fn(String, String) -> ToolReply + Send + 'static) -> std::io::Result<Bridge> {
-        // Short on purpose: a Unix socket path may only be about 100 bytes.
         let n = BRIDGES.fetch_add(1, Ordering::SeqCst);
-        let path = std::env::temp_dir().join(format!("fb-tools-{}-{n}.sock", std::process::id()));
-        let _ = std::fs::remove_file(&path);
-        let listener = UnixListener::bind(&path)?;
+        let (listener, path, token) = channel::listen(n)?;
         let done = Arc::new(AtomicBool::new(false));
         let stop = done.clone();
+        let expected = token.clone();
         std::thread::spawn(move || {
             for stream in listener.incoming().map_while(Result::ok) {
                 if stop.load(Ordering::SeqCst) {
                     break;
                 }
+                let mut reader = BufReader::new(&stream);
                 let mut line = String::new();
-                if BufReader::new(&stream).read_line(&mut line).is_err() {
+                if !channel::admitted(&mut reader, &expected) || reader.read_line(&mut line).is_err() {
                     continue;
                 }
                 let v: Value = serde_json::from_str(&line).unwrap_or_default();
@@ -165,16 +249,14 @@ impl Bridge {
                 let _ = writeln!(&stream, "{}", json!({"text": reply.text, "is_error": reply.is_error}));
             }
         });
-        Ok(Bridge { path, done })
+        Ok(Bridge { path, token, done })
     }
 }
 
 impl Drop for Bridge {
     fn drop(&mut self) {
         self.done.store(true, Ordering::SeqCst);
-        // Wake the listener so its thread sees it is done.
-        let _ = UnixStream::connect(&self.path);
-        let _ = std::fs::remove_file(&self.path);
+        channel::close(&self.path);
     }
 }
 
@@ -199,9 +281,7 @@ impl HttpBridge {
         tools: Vec<Tool>,
         answer: impl Fn(String, String) -> ToolReply + Send + 'static,
     ) -> std::io::Result<HttpBridge> {
-        let mut random = [0u8; 32];
-        std::fs::File::open("/dev/urandom")?.read_exact(&mut random)?;
-        let token: String = random.iter().map(|b| format!("{b:02x}")).collect();
+        let token = new_token()?;
         // Loopback only: the sandbox reaches it through its own policy, the network cannot.
         let listener = TcpListener::bind(("127.0.0.1", 0))?;
         let port = listener.local_addr()?.port();
@@ -298,6 +378,17 @@ fn respond(mut stream: &TcpStream, status: &str, body: &str) -> std::io::Result<
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_loopback_channel_admits_only_the_runs_token() {
+        let (listener, address, token) = loopback::listen(0).unwrap();
+        for (sent, admitted) in [(token.as_str(), true), ("wrong", false), ("", false)] {
+            let _caller = loopback::connect(&address, sent).unwrap();
+            let (stream, _) = listener.accept().unwrap();
+            assert_eq!(loopback::admitted(&mut BufReader::new(stream), &token), admitted);
+        }
+        loopback::close(&address);
+    }
+
     const TOOLS: [Tool; 2] = [Tool::ReadBoard, Tool::ReadCard];
 
     fn ask(line: &str) -> Value {
@@ -327,19 +418,19 @@ mod tests {
     #[test]
     fn a_call_crosses_the_socket_and_the_socket_goes_with_the_run() {
         let bridge = Bridge::start(|tool, input| ToolReply { text: format!("{tool} {input}"), is_error: false }).unwrap();
-        let path = bridge.path.clone();
+        let (path, token) = (bridge.path.clone(), bridge.token.clone());
 
-        let reply = forward(&path, "read_board", "{}");
+        let reply = forward(&path, &token, "read_board", "{}");
         assert_eq!((reply.text.as_str(), reply.is_error), ("read_board {}", false));
 
         drop(bridge);
         assert!(!path.exists());
-        assert!(forward(&path, "read_board", "{}").is_error);
+        assert!(forward(&path, &token, "read_board", "{}").is_error);
     }
 
     #[test]
     fn the_config_names_this_binary_the_socket_and_the_offered_tools() {
-        let config = mcp_config(Path::new("/Apps/Factory"), Path::new("/t/s.sock"), &TOOLS);
+        let config = mcp_config(Path::new("/Apps/Factory"), Path::new("/t/s.sock"), "", &TOOLS);
         let server = &config["mcpServers"]["factory_board"];
         assert_eq!(server["command"], "/Apps/Factory");
         assert_eq!(server["args"], json!(["--board-tools", "/t/s.sock", "read_board,read_card"]));
@@ -358,7 +449,7 @@ mod tests {
         ];
         let mut seen: Vec<Tool> = vec![];
         for (who, tools) in held {
-            let config = mcp_config(Path::new("/Apps/Factory"), Path::new("/t/s.sock"), tools);
+            let config = mcp_config(Path::new("/Apps/Factory"), Path::new("/t/s.sock"), "", tools);
             let names = config["mcpServers"]["factory_board"]["args"][2].as_str().unwrap().to_string();
             let parsed: Vec<Tool> = names.split(',').filter_map(Tool::from_name).collect();
             assert_eq!(parsed, tools, "{who}: a tool name did not parse back");

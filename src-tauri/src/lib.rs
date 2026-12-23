@@ -18,10 +18,12 @@ mod host;
 mod jobs;
 mod keychain;
 mod local_repos;
+#[cfg(unix)]
 mod login_path;
 mod oauth_http;
 mod process_tree;
 mod orchestrator;
+mod platform;
 mod proof_folder;
 mod installed_skills;
 pub mod repo_files;
@@ -274,6 +276,12 @@ impl factory_board_engine::ports::Clock for SystemClock {
             .unwrap_or(0)
     }
 
+    #[cfg(windows)]
+    fn utc_offset_secs(&self) -> i64 {
+        platform::utc_offset_secs()
+    }
+
+    #[cfg(unix)]
     fn utc_offset_secs(&self) -> i64 {
         std::process::Command::new("date")
             .arg("+%z")
@@ -285,6 +293,7 @@ impl factory_board_engine::ports::Clock for SystemClock {
 }
 
 /// `+0530` as seconds.
+#[cfg(unix)]
 fn parse_offset(z: &str) -> Option<i64> {
     let n: i64 = z.get(1..)?.parse().ok()?;
     let secs = (n / 100) * 3600 + (n % 100) * 60;

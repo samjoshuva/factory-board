@@ -2,6 +2,8 @@
 
 Draft, 2026-12-22. Not filed as tickets. The code builds, its tests pass and the app starts on a virtual screen in an arm64 Linux container. It has not been run on a real Linux or Windows desktop yet.
 
+Windows, same day: W1 is done, and W2 and most of W3 are written and compile for Windows from Linux. Nothing has run on Windows. Stopping a run there kills the agent at once, without the grace Unix gives it.
+
 ## Recommendation
 
 Ubuntu first, then Windows.

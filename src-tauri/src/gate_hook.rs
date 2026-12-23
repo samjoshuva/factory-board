@@ -38,7 +38,7 @@ const LAUNCHED_TIMEOUT_SECS: u64 = 60;
 /// Edit and Write of the same path, and Claude Code applies it to `cat`, `head`, `tail`, `sed`
 /// and `tee` in Bash. It does not stop a script that opens the file itself; the guard's text
 /// check (`gates::touches_credentials`) is a second fence and neither is a wall (see the ADR).
-const CREDENTIAL_DENY: [&str; 18] = [
+const CREDENTIAL_DENY: [&str; 21] = [
     "Read(~/.claude/**)",
     "Read(~/.claude.json)",
     "Read(~/.ssh/**)",
@@ -57,6 +57,9 @@ const CREDENTIAL_DENY: [&str; 18] = [
     "Read(~/.local/share/kwalletd/**)",
     "Bash(secret-tool lookup:*)",
     "Bash(secret-tool search:*)",
+    "Read(~/AppData/Roaming/GitHub CLI/**)",
+    "Read(~/AppData/Roaming/gcloud/**)",
+    "Read(~/AppData/Local/Microsoft/Credentials/**)",
 ];
 
 /// The Claude Code settings for a run: deny rules, nothing pre-allowed, a blocking hook, default mode.
@@ -134,7 +137,7 @@ pub fn gate_dir(card: u64) -> PathBuf {
 fn run_hook_in(launch: &[String], exe: &Path, policy_path: &Path, input: &str) -> Result<Option<(i32, String)>, EngineError> {
     let (program, args) = launch.split_first().ok_or_else(|| EngineError::Agent("no way to start the gate hook".into()))?;
     let timeout = if program == "sh" && args == ["-c"] { HOOK_TIMEOUT_SECS } else { LAUNCHED_TIMEOUT_SECS };
-    let mut child = Command::new(program)
+    let mut child = Command::new(crate::platform::program(program))
         .args(args)
         .arg(hook_command(exe, policy_path))
         .stdin(Stdio::piped())

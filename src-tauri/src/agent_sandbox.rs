@@ -246,7 +246,7 @@ fn host_git(dir: &str, args: &[&str]) -> Result<String, EngineError> {
     succeeded(&out).map_err(|e| EngineError::Agent(format!("git {} failed: {e}", args.first().unwrap_or(&""))))
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;

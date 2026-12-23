@@ -104,7 +104,7 @@ pub fn check_blueprint_text(engine: State<AppEngine>, text: String) -> Vec<Strin
 }
 
 pub(super) fn home_dir() -> Result<std::path::PathBuf, String> {
-    std::env::var_os("HOME").map(std::path::PathBuf::from).ok_or_else(|| "Could not find your home folder.".to_string())
+    std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(std::path::PathBuf::from).ok_or_else(|| "Could not find your home folder.".to_string())
 }
 
 /// Where Clone puts repos unless the founder picks another folder.

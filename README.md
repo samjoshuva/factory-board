@@ -82,6 +82,30 @@ Ubuntu support is being built (`docs/specs/windows-linux.md`); there is no relea
 sudo apt-get install libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev build-essential pkg-config
 ```
 
+### Trying it on Ubuntu 24.04
+
+This is an early build, not a release: it does not update itself, and nobody has used it on an Ubuntu desktop yet. Please report what breaks.
+
+1. Under the repository's Actions tab, open the latest successful CI run (CI runs on pull requests), download `factory-ubuntu-deb`, unzip it and install it (x86_64 only):
+
+```bash
+sudo apt install ./Factory_*.deb
+```
+
+2. Install [Claude Code](https://claude.com/claude-code) and sign in, install `gh` if you use GitHub, and install the sandbox:
+
+```bash
+npm install -g @anthropic-ai/sandbox-runtime@0.0.83
+```
+
+3. Ubuntu 24.04 stops the sandbox from starting until its `bwrap` program is allowed to make user namespaces. This loosens that Ubuntu protection for `bwrap` only:
+
+```bash
+printf 'abi <abi/4.0>,\ninclude <tunables/global>\nprofile bwrap /usr/bin/bwrap flags=(unconfined) {\n  userns,\n}\n' | sudo tee /etc/apparmor.d/bwrap && sudo systemctl reload apparmor
+```
+
+Known unknowns: a database on `localhost` may be unreachable from inside the sandbox, and the screenshot browser may not start.
+
 ## Sandbox for project commands
 
 Setup, checks and proof commands run inside [`sandbox-runtime`](https://github.com/anthropics/sandbox-runtime). Install it once, or no check will run:

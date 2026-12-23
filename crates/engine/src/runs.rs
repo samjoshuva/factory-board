@@ -123,6 +123,8 @@ pub(crate) fn card_env(card: CardId, database: &str) -> Vec<(String, String)> {
 const COMMAND_INHERIT: &[&str] = &[
     "PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "CI", "CARGO_HOME",
     "RUSTUP_HOME", "PNPM_HOME", "JAVA_HOME", "GOPATH",
+    // What Windows programs cannot start without.
+    "SystemRoot", "ComSpec", "PATHEXT", "TEMP", "TMP", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "ProgramFiles", "ProgramData",
 ];
 
 /// Logins that no project command inherits, even when `allowed_env` lists them.
@@ -179,6 +181,10 @@ const DENY_READ: &[&str] = &[
     "~/Library/Keychains",
     "~/.local/share/keyrings",
     "~/.local/share/kwalletd",
+    "~/AppData/Roaming/GitHub CLI",
+    "~/AppData/Roaming/gcloud",
+    "~/AppData/Local/Microsoft/Credentials",
+    "~/AppData/Roaming/app.factoryboard.desktop",
     "~/Library/Application Support/app.factoryboard.desktop",
     "~/.local/share/app.factoryboard.desktop",
 ];

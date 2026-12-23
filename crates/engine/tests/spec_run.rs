@@ -4,6 +4,11 @@ use factory_board_engine::fakes::Fakes;
 use factory_board_engine::ports::SourceWrite;
 use factory_board_engine::{CardKind, ChildStage, Command, Engine, Event, Secret, Status, TimelineKind, WorkStatus};
 
+/// A full folder path: Windows wants a drive in front.
+fn full(path: &str) -> String {
+    if cfg!(windows) { format!("C:{path}") } else { path.into() }
+}
+
 const REPO: &str = "me/app";
 const DIR: &str = "/repo";
 const BODY: &str = "Do it.\n\n## Acceptance criteria\n\n1. It works\n";
@@ -683,7 +688,7 @@ fn without_git_the_finished_folder_is_delivered_once_as_the_blueprint_says() {
 
     assert_eq!(b.card(b.parent).phase.to_string(), "Review", "{:?}", b.held());
     fn save(b: &mut Board, card: u64) -> Result<Vec<Event>, factory_board_engine::EngineError> {
-        b.engine.dispatch(Command::SaveToFolder { card, repo: DIR.into(), folder: Some("/out".into()), overwrite: false })
+        b.engine.dispatch(Command::SaveToFolder { card, repo: DIR.into(), folder: Some(full("/out")), overwrite: false })
     }
     let (child, parent) = (b.children[0], b.parent);
     assert!(save(&mut b, child).is_err(), "a child is not delivered alone");
