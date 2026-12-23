@@ -21,8 +21,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Not macos-latest: GitHub often had no such machine free and cancelled the job after 15 minutes.
-        os: [macos-15, ubuntu-24.04, windows-latest]
+        # An Intel Mac: GitHub often has no Apple silicon one free, and cancels the job after 15 minutes.
+        os: [macos-15-intel, ubuntu-24.04, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

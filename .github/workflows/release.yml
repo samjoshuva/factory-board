@@ -19,8 +19,8 @@ jobs:
       matrix:
         include:
           - name: mac
-            # Not macos-latest: see ci.yml.
-            os: macos-15
+            # An Intel Mac (see ci.yml) builds the Apple silicon app; the tests run as Intel.
+            os: macos-15-intel
             target: aarch64-apple-darwin
             sandbox: aarch64-unknown-linux-musl
             bundles: app,dmg
