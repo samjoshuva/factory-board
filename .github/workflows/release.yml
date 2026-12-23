@@ -1,22 +1,51 @@
 name: Release
 
-# Push a tag that matches the version in package.json (for example v0.1.0-beta.3). It builds the
-# Apple silicon app, signs the update with the Tauri updater key, and attaches the download, the
-# update archive, its signature and latest.json to a GitHub release.
+# Push a tag that matches the version in package.json (for example v0.1.0-beta.3). It builds,
+# signs and tests the app for Mac, Ubuntu and Windows, then publishes one GitHub release holding
+# every download, its signature and latest.json. Nothing is published unless all three are built.
+#
+# Run it by hand (Actions, Release, Run workflow) to build the same files without publishing them.
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  release:
-    runs-on: macos-latest
+  build:
+    strategy:
+      matrix:
+        include:
+          - name: mac
+            os: macos-latest
+            target: aarch64-apple-darwin
+            sandbox: aarch64-unknown-linux-musl
+            bundles: app,dmg
+          - name: ubuntu
+            os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            sandbox: x86_64-unknown-linux-musl
+            bundles: deb
+          # Not msi: it refuses a version such as 0.1.0-beta.3.
+          - name: windows
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            sandbox: x86_64-unknown-linux-musl
+            bundles: nsis
+    name: build (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
+      - name: Install what Tauri and the password store build against
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -24,35 +53,66 @@ jobs:
           cache: pnpm
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-darwin,aarch64-unknown-linux-musl
+          targets: ${{ matrix.target }},${{ matrix.sandbox }}
       - uses: Swatinem/rust-cache@v2
-      - run: node scripts/check-version.mjs "$GITHUB_REF_NAME"
+      - name: Check that the tag matches the version
+        if: github.ref_type == 'tag'
+        run: node scripts/check-version.mjs "$GITHUB_REF_NAME"
       - run: pnpm install --frozen-lockfile
+      - run: pnpm build
       - run: cargo test
-      # An agent in a Docker sandbox runs on Linux, so the app carries a Linux build of the gate hook.
+      # An agent in a Docker sandbox runs on Linux, so every app carries a Linux build of the gate hook.
       - name: Build the gate hook for the Docker sandbox
-        run: cargo build -p factory-board-gate-hook --release --target aarch64-unknown-linux-musl
-      - name: Write the release notes
-        id: notes
         run: |
-          previous=$(git describe --tags --abbrev=0 "$GITHUB_REF_NAME^" 2>/dev/null || true)
-          range=${previous:+$previous..}$GITHUB_REF_NAME
-          {
-            echo 'body<<NOTES_END'
-            git log --no-merges --pretty='- %s' "$range"
-            echo 'NOTES_END'
-          } >> "$GITHUB_OUTPUT"
-      - uses: tauri-apps/tauri-action@v0
+          cargo build -p factory-board-gate-hook --release --target ${{ matrix.sandbox }}
+          mkdir -p src-tauri/sandbox
+          cp target/${{ matrix.sandbox }}/release/factory-gate-hook src-tauri/sandbox/factory-gate-hook-linux
+      - name: Build and sign the app
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: pnpm tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} --config src-tauri/tauri.sandbox.conf.json
+      - uses: actions/upload-artifact@v4
         with:
-          args: --target aarch64-apple-darwin --config src-tauri/tauri.sandbox.conf.json
-          tagName: ${{ github.ref_name }}
-          releaseName: Factory ${{ github.ref_name }}
-          releaseBody: ${{ steps.notes.outputs.body }}
-          releaseDraft: false
-          # GitHub's "latest release" skips prereleases, and the app reads latest.json from there.
-          prerelease: false
-          includeUpdaterJson: true
+          name: factory-${{ matrix.name }}
+          path: |
+            target/${{ matrix.target }}/release/bundle/dmg/*.dmg
+            target/${{ matrix.target }}/release/bundle/macos/*.app.tar.gz
+            target/${{ matrix.target }}/release/bundle/macos/*.app.tar.gz.sig
+            target/${{ matrix.target }}/release/bundle/deb/*.deb
+            target/${{ matrix.target }}/release/bundle/deb/*.deb.sig
+            target/${{ matrix.target }}/release/bundle/nsis/*-setup.exe
+            target/${{ matrix.target }}/release/bundle/nsis/*-setup.exe.sig
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          path: built
+      - name: Write the release notes
+        run: |
+          previous=$(git describe --tags --abbrev=0 "$GITHUB_SHA^" 2>/dev/null || true)
+          git log --no-merges --pretty='- %s' "${previous:+$previous..}$GITHUB_SHA" > notes.md
+      # Stops here if any system's download or signature is missing.
+      - name: Gather the files and write latest.json
+        run: node scripts/release-files.mjs built release notes.md
+      # The release stays a draft until every file is up, so no app reads a half-finished one. Not a
+      # prerelease: GitHub's "latest release" skips those, and the app reads latest.json from there.
+      - name: Publish
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "Factory $GITHUB_REF_NAME" --notes-file notes.md release/*
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest

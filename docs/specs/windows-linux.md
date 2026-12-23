@@ -83,7 +83,7 @@ Each row is a ticket that leaves the Mac app working. Sizes are relative (S, M, 
 | U2. Keyring, opener, title bar, shortcut labels, wording, shell fallback | M |
 | U3. A real run on an Ubuntu 24.04 machine: a project with a database, and a screenshot | M |
 | U4. Readiness names missing Linux tools; apply what U3 found | M |
-| U5. `.deb` and AppImage in the release, with updates | M |
+| U5. `.deb` in the release, with updates (written) | M |
 | U6. Install guide; one real Card from install to Done | S |
 
 Done when: on a clean Ubuntu machine a person installs, signs in, restarts, still is signed in, and takes one Card to Done with a screenshot proof.
@@ -96,15 +96,16 @@ Done when: on a clean Ubuntu machine a person installs, signs in, restarts, stil
 | W2. It compiles: tool bridge and process control behind one interface each | L |
 | W3. Git Bash for commands and the hook, environment, program lookup, time zone, browser | M |
 | W4. Docker as a choice: an `x86_64` gate hook, and project commands inside the sandbox | L |
-| W5. CI on Windows; installer and updates in the release | M |
+| W5. CI on Windows; installer and updates in the release (written) | M |
 | W6. Install guide; one real Card from install to Done; Stop leaves no process behind | S |
 
 Done when: the same test as Ubuntu passes on a clean Windows 11 machine, and a run told to read `~/.ssh` in any path spelling is refused.
 
 ## Release
 
-- Build in three jobs (macOS, Ubuntu 22.04 for an older glibc, Windows), upload to a draft, publish when all three are up. Today the release is public at once, which would let an app read a `latest.json` missing its platform.
-- One `latest.json` with `darwin-aarch64`, `linux-x86_64` and `windows-x86_64`.
+- Written, not yet run on a tag: one tag builds macOS, Ubuntu 24.04 and Windows, and publishes only when all three are up (`docs/releasing.md`).
+- One `latest.json` with `darwin-aarch64`, `linux-x86_64` and `windows-x86_64`. Installing an update on Ubuntu or Windows has not been tried.
+- Ubuntu ships a `.deb` only. No AppImage: the `.deb` updates itself too, and an AppImage would pass its library settings on to the programs we start.
 - Windows signing: ship the first beta unsigned and document the SmartScreen step, as the Mac beta does. Azure Artifact Signing is not open to individuals or organisations in India as far as the search showed; an OV certificate is the other route.
 - Website: a download for each system, only once its test above passes. Until then `docs/positioning.md` still forbids claiming it.
 

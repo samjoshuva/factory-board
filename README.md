@@ -76,7 +76,7 @@ In a plain browser (`pnpm dev`) the whole flow runs on demo data, with a small f
 
 ## Building on Linux (in progress)
 
-Ubuntu support is being built (`docs/specs/windows-linux.md`); there is no release for it yet. Building from source needs:
+Ubuntu support is being built (`docs/specs/windows-linux.md`). From the next release on, each release has a `.deb`. Building from source needs:
 
 ```bash
 sudo apt-get install libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev build-essential pkg-config
@@ -84,7 +84,7 @@ sudo apt-get install libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2
 
 ### Trying it on Ubuntu 24.04
 
-This is an early build, not a release: it does not update itself, and nobody has used it on an Ubuntu desktop yet. Please report what breaks.
+This is an early build from a pull request: it does not update itself, and nobody has used it on an Ubuntu desktop yet. Please report what breaks.
 
 1. Under the repository's Actions tab, open the latest successful CI run (CI runs on pull requests), download `factory-ubuntu-deb`, unzip it and install it (x86_64 only):
 

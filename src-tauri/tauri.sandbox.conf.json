@@ -1,5 +1,5 @@
 {
   "bundle": {
-    "resources": { "../target/aarch64-unknown-linux-musl/release/factory-gate-hook": "factory-gate-hook-linux" }
+    "resources": { "sandbox/factory-gate-hook-linux": "factory-gate-hook-linux" }
   }
 }
