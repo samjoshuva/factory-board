@@ -19,7 +19,7 @@ pub enum Asker {
     // A board saved before steps can hold a phase's own question.
     #[serde(alias = "phase")]
     Orchestrator,
-    /// The done check, which needs something only the founder has.
+    /// The check of a step, which needs something only the founder has.
     Check,
 }
 
@@ -245,7 +245,7 @@ impl Engine {
         let events = vec![Event::QuestionAnswered { card, question: id }];
         if let Some(q) = next.orchestrator.questions.iter().find(|q| q.id == id && q.from == Asker::Check) {
             let asked = q.text.clone();
-            self.done_check_answered(next, card, &asked, text);
+            self.check_answered(next, card, &asked, text);
             return Ok(events);
         }
         if next.orchestrator.questions.iter().any(|q| q.id == id && q.from == Asker::Worker) {

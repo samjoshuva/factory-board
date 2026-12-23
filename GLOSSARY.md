@@ -16,10 +16,6 @@ _Avoid_: Task, item
 A card captured as a thought, before it has acceptance criteria. Becomes a Ticket when promoted, when the founder says Start, or when the Orchestrator starts it because its issue or Task carries the Factory's ready label (`ready-for-agent` unless changed) and the Factory allows that.
 _Avoid_: Inbox item
 
-**Done check**:
-The proof of work the Checks do not reach. When an agent finishes a step that has a `check`, and it is not the step Checks follows, a fresh read-only agent looks at the work against those lines. Done moves the Card on; not done sends the same session back with what is missing, up to the retry limit; something only the founder can supply is asked as a question, and the answer starts the work again. It approves nothing.
-_Avoid_: validation, QA step
-
 **Ticket**:
 A card with numbered acceptance criteria, small enough for one agent run.
 _Avoid_: Story, task
@@ -45,7 +41,7 @@ The file is `.factory/blueprint.toml`.
 _Avoid_: Workflow, pipeline, process, flow
 
 **Question**:
-Something the founder is asked on a Card, which stays where it is until they answer. The Orchestrator, a Worker or the Done check may ask one. It only ever adds a stop: an answer is never an approval.
+Something the founder is asked on a Card, which stays where it is until they answer. The Orchestrator, a Worker or the agent that reads the Check lines may ask one. It only ever adds a stop: an answer is never an approval.
 _Avoid_: Gate, prompt
 
 **Codebase**:
@@ -100,8 +96,8 @@ _Avoid_: Phase, stage, lane
 Where a Card can be: the Steps, and the ones the board adds to every Blueprint. Inbox comes first. Checks follows the last Step that builds when a pull request is delivered. Review is always there, then delivery and Done. No file can leave one out or rename it.
 
 **Check line**:
-One sentence of a Step's `check`: something that must be true of the result. A second agent, which only reads, judges it, and work that falls short goes back. It is never a Check, which is a command.
-_Avoid_: Done when, acceptance criteria
+One sentence of a Step's `check`: something that must be true of the result. One agent that did not do the work reads the lines and answers each: as soon as the Step's agent finishes, or in Checks for the last Step that builds a pull request. Work that falls short goes back to the same agent, up to the retry limit; what only the founder can supply is asked as a question. It approves nothing. It is never a Check, which is a command.
+_Avoid_: Done when, Done check, acceptance criteria
 
 **Status**:
 A card's condition where it is: idle, running, needs you, failed, blocked or later. Separate from its column.
@@ -183,7 +179,7 @@ The agent session that does one Card's work, in that Card's own worktree or fold
 _Avoid_: Subagent, child agent
 
 **Job**:
-One piece of long work the board does without a person: a build, a done check, a Checks run, a plan, a retro, a Setup draft or an Orchestrator turn. The board decides which Job follows a finished one, and a Job that cannot start or be recorded stops its Card at Needs you with the reason on the Card.
+One piece of long work the board does without a person: a build, a check of a Step, a Checks run, a plan, a retro, a Setup draft or an Orchestrator turn. The board decides which Job follows a finished one, and a Job that cannot start or be recorded stops its Card at Needs you with the reason on the Card.
 _Avoid_: Task (a person's, or dpaperwork's), run (a build's record)
 
 **Readiness**:

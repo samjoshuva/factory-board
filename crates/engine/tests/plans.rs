@@ -3,7 +3,7 @@
 use factory_board_engine::fakes::{Fakes, ScriptedRun};
 use factory_board_engine::{
     Card, CardId, Command, Direction, Engine, Event, IssueMirror, IssueState, Mover, Phase, PlanDraft, PlanState,
-    ProofKind, RunState, Status, TimelineKind,
+    ProofKind, Status, TimelineKind,
 };
 
 const FACTORY_TOML: &str = r#"

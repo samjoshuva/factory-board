@@ -99,7 +99,7 @@ pub enum ResumedJob {
     Plan(PreparedPlan),
     Proving(PreparedProving),
     Retro(PreparedRetro),
-    /// Prepare it with [`Engine::prepare_done_check`], which every check loop starts with.
+    /// Prepare it with [`Engine::prepare_step_check`], which every check loop starts with.
     DoneCheck,
 }
 

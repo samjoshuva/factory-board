@@ -119,7 +119,7 @@ fn a_message_about_a_card_names_it_and_one_that_is_gone_is_refused() {
 fn a_failed_answer_keeps_the_message_and_says_why_and_a_stopped_one_says_stopped() {
     let fakes = Fakes::new();
     let mut engine = engine(&fakes);
-    let mut ends = |engine: &mut Engine, outcome: RunOutcome| {
+    let ends = |engine: &mut Engine, outcome: RunOutcome| {
         let mut run = ScriptedRun::attempting("s", vec![]);
         run.outcome = outcome;
         fakes.agent.scripted.lock().unwrap().push(run);

@@ -3,8 +3,7 @@
 
 mod support;
 
-use factory_board_engine::fakes::{Attempt, Fakes, ScriptedRun};
-use serde_json::json;
+use factory_board_engine::fakes::{Fakes, ScriptedRun};
 use factory_board_engine::{
     CriterionPlan, Verdict,
     Card, CardKind, Command, Engine, EngineError, Event, IssueMirror, Mover, Phase, Plan, PlanState, Status,

@@ -346,7 +346,7 @@ impl PreparedRun {
             | AgentMessage::Retro(_)
             | AgentMessage::Setup(_)
             | AgentMessage::Scores(_)
-            | AgentMessage::Verdicts(_) | AgentMessage::Done(_)
+            | AgentMessage::Verdicts(_)
             | AgentMessage::Review(_)
             | AgentMessage::ModelRejected => true,
             // A Worker holds one tool, and the run answers it: the report goes on the card when
@@ -875,7 +875,7 @@ impl Engine {
         // What the Worker still has to hear from the founder comes before any check of the work.
         let waits = state == RunState::Completed && building && self.worker_waits(&mut next, card);
         // Work nothing else proves is checked before the card goes anywhere.
-        let check = !waits && state == RunState::Completed && building && next.cards.iter().any(|c| c.id == card && next.unproven_done_when(c).is_some());
+        let check = !waits && state == RunState::Completed && building && next.cards.iter().any(|c| c.id == card && next.checked_here(c).is_some());
         if let Some(r) = next.runs.get_mut(&card) {
             r.check_due = check;
         }

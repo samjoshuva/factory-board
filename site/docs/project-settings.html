@@ -149,7 +149,7 @@ open_pull_request = true
 merge_when_proved = true
 </code></pre>
 <p><code>merge_when_proved</code> lets Factory merge by itself. See <a href="/docs/review#let-factory-merge">Let Factory merge</a>.</p>
-<p>The judge, the checklist scorer and the reviewer read and answer, so they run on a small model by default (<code>haiku</code>, low effort), with no skills loaded. Set them with a <code>[review]</code> table:</p>
+<p>The judge, the agent that reads your <code>check</code> lines and the reviewer read and answer, so they run on a small model by default (<code>haiku</code>, low effort), with no skills loaded. Set them with a <code>[review]</code> table:</p>
 <pre><code class="language-toml">[review]
 model = &quot;sonnet&quot;   # default haiku
 effort = &quot;high&quot;    # default low

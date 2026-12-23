@@ -129,11 +129,8 @@ organization member, sorted by push) up to three pages and filters client-side. 
 
 `TakeOn` turns an Idea into a Ticket with no criteria asked for, routed as below. A finished build whose Blueprint has no
 checks and whose next phase is an approval moves there by itself, even with no declared path; nothing is approved by it.
-The done check (`done_check.rs`): a clean run in a step with `check` that Checks do not cover sets
-`RunRecord.check_due` and holds the card there; `prepare_done_check` / `finish_done_check` run a read-only agent that
-answers in a ```` ```factory-done ```` block. `NotDone` leaves feedback for `prepare_rebuild` (limit: `limits.retries`);
-`NeedsYou`, or the limit, asks the founder (`Asker::Check`), withdrawing any other open question on the card so
-it holds one. The check is told the founder's earlier answers. Tests: `tests/done_check.rs`.
+A clean run in a step with `check` lines that Checks do not cover sets `RunRecord.check_due` and holds the card there until the
+lines are read (see [Check lines](#check-lines-checklistrs)).
 `PromoteToTicket` needs at least one non-empty criterion and writes them as a numbered list
 under "Acceptance criteria" in the issue body (Idea to Ticket, Inbox to its first step).
 `AddSubIssue` and `AddBlockedBy` queue outbox writes; both GitHub endpoints take the other
@@ -448,7 +445,7 @@ the local checkout holding `factory.toml`.
   returns the Jobs that follow. The chain is the engine's, in `job.rs`: a build is followed by its done
   check (a Blueprint with no checks phase) or its proving (one with), and a failed one sends the agent
   back to work, until it passes, a person is needed or the retry limit stops it. A Worker's chain stops
-  after the done check, because the Orchestrator judges it. A follow-up that cannot start, or a job
+  after its check lines are read, because the Orchestrator judges it. A follow-up that cannot start, or a job
   that cannot be recorded, stops its card at Needs you with the reason on the card; a chain is cut at
   200 jobs the same way (`Engine::stall`, also used by Spec work, the usage resume and the Orchestrator's worker start). The concurrency limit is counted once (`job::slots_left`: the Project's limit minus every card running, whoever started it); the Spec driver, the builder, the usage resume and the Orchestrator all use it, and only a founder's own Start goes past it. `Command::RunChain` runs the whole chain inside `dispatch`; `StartRun`,
   `ResumeRun` and `RunProving` run one job and leave the rest to the caller (`finish_job_alone`). Tests:
@@ -860,15 +857,23 @@ Needs you without a retry.
   worktree; `query` runs on the card's private database and its output is the record count. A test that passes without
   the change fails the proof. Files: `behaviour/test-before.log`, `test-after.log`, `query.txt`.
 
-### Checklist (`checklist.rs`)
+### Check lines (`checklist.rs`)
 
-Checks scores the `check` lines of the last step that builds. In `RunProving`, after the Checks and Proof pass, a second
-agent runs in the card's worktree with `GatePolicy { read_only: true }` (it can look, not change; anything it tries is on the
-timeline) and answers with a fenced `factory-scores` JSON list (`AgentMessage::Scores`, `parse_scores`). Each line becomes a
-`ChecklistResult` on `ProvingRun.checklist` (pass or fail with a reason; one left unanswered fails). Any failed line fails the
-run, which sends the card back with the reasons. `OverrideChecklist { card, run, item, note }` (a person; note required) keeps
-the score and records the override; the next run keeps it and reaches the reviewer. A step whose work is not followed by
-Checks has its `check` lines read in the step itself (the done check, above). Tests: `tests/checklist.rs`.
+One agent reads a step's `check` lines, wherever the step sits: `checklist_job` builds its request and `ChecklistJob::run` reads its
+answer. It runs with `GatePolicy { read_only: true }` (anything else it tries is on the timeline) and is given the card, what the
+founder answered, what the worker was asked and its last words. It answers with a fenced `factory-scores` list
+(`AgentMessage::Scores`): one entry per line with `pass`, a reason and, where only a person can supply what is missing, `ask`. A line
+left out fails.
+
+- **In the step** (`prepare_step_check`, `finish_step_check`), as soon as its agent finishes. Failed lines go back to the same
+  session as feedback for `prepare_rebuild`, up to `limits.retries`, then the founder is asked. Tests: `tests/step_check.rs`.
+- **In Checks**, for the last step that builds a pull request, after the Checks, Proof and the criteria judge. Each line is a
+  `ChecklistResult` on `ProvingRun.checklist`; a failed one fails the run. `OverrideChecklist { card, run, item, note }` (a person;
+  note required) keeps the score and records the override; the next run keeps it and reaches the reviewer. Tests: `tests/checklist.rs`.
+
+In both an `ask` stops the card with no retry spent and becomes a question to the founder (`Asker::Check`), replacing any other open
+one on the card. The answer sends the card back to the step that built the work (`check_answered`). A later run or an override that
+passes the run withdraws the question.
 
 ### Criteria judge (`judge.rs`)
 
@@ -985,8 +990,7 @@ run on the card drops them. Tests: `tests/reviewer.rs`.
 Spend: the reviewer's cost is `LedgerKind::Review`, counted like the judge's, and it may spend only what the judge and
 scorer of the same run left of the cap.
 
-Spend: the judge's and the checklist scorer's cost is entered in the ledger (`LedgerKind::Judge`, `LedgerKind::Checklist`;
-the scorer's cost used to be dropped) and added to `RunRecord.side_cost_usd`, which counts against
+Spend: the cost of the judge and of reading the check lines is entered in the ledger (`LedgerKind::Judge`, `LedgerKind::Checklist`) and added to `RunRecord.side_cost_usd`, which counts against
 `cost_usd_per_card` when a build resumes. A fresh (non-resume) build session resets it to zero. Tests: `tests/criteria_judge.rs`, `tests/checklist.rs`.
 
 ## Pull request and generated body
@@ -1215,7 +1219,7 @@ usage limit first pauses the whole board. It is not a failure: no retry, restart
 - `BoardState.usage.pause` holds `until` and `exact`. With no reset time (`exact: false`) the board tries again after 15, 30,
   then every 60 minutes. It is saved and goes by the clock, so it holds over a restart or a sleeping computer.
 - `BoardState.usage.held` is the work to go on with, by card (`HeldKind`): a build keeps its worktree and session and gets its
-  task again; a plan, a done check, a Retro or a whole Proving run is run again. Proving records no run and spends no retry. A
+  task again; a plan, a step's check, a Retro or a whole Proving run is run again. Proving records no run and spends no retry. A
   build, plan or Proving run asked for during the pause is refused with the reason and held the same way. Proving that uses no
   agent still runs.
 - Moving a held card, putting it in Later or starting it by hand drops what was held: that person's decision wins.

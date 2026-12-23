@@ -128,6 +128,8 @@ pub struct ProvingReport {
     nothing_to_run: bool,
     /// The reviewer used up its looks without ever clearing the work, so a person decides.
     held_for_review: bool,
+    /// What a `check` line needs that only a person can supply, as a question to them.
+    asks: Option<String>,
     /// What the guard refused the scoring agent or the criteria judge, and which overrides were kept.
     scorer_notes: Vec<String>,
     /// What the judge and scorer spent: ledger kind, dollars, turns.
@@ -358,14 +360,16 @@ impl PreparedProving {
         }
         // A rejection is the judge's answer, not a step that failed: the checklist is still scored,
         // so a person's override of the rejections can pass the whole run.
+        let mut asks = None;
         let checklist_blocked = earlier_failed || judge_could_not_run;
         if let Some(job) = &self.checklist {
             if checklist_blocked {
                 run.checklist = crate::checklist::skipped(&job.items, "Not scored: an earlier step failed.");
             } else {
-                let mut scored = job.run();
+                let mut scored = job.run(&mut |_| {});
                 limited = limited.or(scored.limited);
                 scorer_notes.extend(self.kept.on_checklist(&mut scored.results));
+                asks = scored.ask();
                 scorer_notes.extend(scored.notes);
                 spend.push((crate::LedgerKind::Checklist, scored.cost_usd, scored.turns));
                 let scoring = scored.failure.or_else(|| crate::checklist::failure_text(&scored.results));
@@ -445,7 +449,7 @@ impl PreparedProving {
             run.failure = Some(if no_service || could_not_start.is_some() || timed_out.is_some() || environment_proof || nothing_to_run || judge_could_not_run || review_could_not_run { FailureClass::Environment } else { FailureClass::Wrong });
             proved.clear();
         }
-        ProvingReport { run, proved, fails_on_base, could_not_start, timed_out, nothing_to_run, held_for_review, scorer_notes, spend, judge_note, review_notes, limited }
+        ProvingReport { run, proved, fails_on_base, could_not_start, timed_out, nothing_to_run, held_for_review, asks, scorer_notes, spend, judge_note, review_notes, limited }
     }
 
     /// The project's end-to-end suite, run fresh for the reviewer. Its exit status alone decides
@@ -690,7 +694,7 @@ impl Engine {
             })?;
         let phase = found.phase.to_string();
         let config = self.card_config(card, repo)?;
-        let checklist = self.checklist_job(card, &config, &worktree);
+        let checklist = self.checked_in_checks(card).map(|step| self.checklist_job(card, &config, &worktree, step));
         let next_run = number_of_next_run(&self.state, card);
         let judge = Some(self.judge_job(card, repo, next_run, &config, &worktree));
         // A folder without Git has no diff, so a reviewer there could only stop every card.
@@ -774,38 +778,13 @@ impl Engine {
         })
     }
 
-    /// Scoring the work against the `check` of the step that built it, if it has one. A step the
-    /// card never went through is not held against it.
-    fn checklist_job(&self, card: CardId, config: &ProjectConfig, worktree: &str) -> Option<ChecklistJob> {
+    /// The step whose `check` lines are read in Checks: the last that builds. One the card never
+    /// went through is not held against it.
+    fn checked_in_checks(&self, card: CardId) -> Option<&crate::blueprint::Step> {
         let found = self.state.cards.iter().find(|c| c.id == card)?;
         let step = self.state.flow_of(found)?.last_build()?;
         let ran = step.when.is_none() || self.state.has_visited(found, &step.name);
-        let items: Vec<String> = step.check.iter().map(|c| c.trim().to_string()).collect();
-        if items.is_empty() || !ran {
-            return None;
-        }
-        let title = self.state.cards.iter().find(|c| c.id == card).map(|c| c.title.as_str()).unwrap_or("");
-        let body = self.state.github.issues.get(&card).map(|m| m.body.as_str()).unwrap_or("");
-        let gates = self.state.gates.get(&card).cloned().unwrap_or_default();
-        let request = RunRequest {
-            card,
-            prompt: crate::checklist::prompt(card, title, body, &items),
-            cwd: worktree.to_string(),
-            resume_session: None,
-            model: Some(config.review.model().to_string()),
-            effort: Some(config.review.effort()),
-            max_turns: config.limits.max_turns_per_card,
-            max_budget_usd: config.limits.cost_usd_per_card,
-            use_api_key: config.agent.api_key_switch,
-            allowed_env: agent_allowed_env(config),
-            env: agent_env(card),
-            gate: crate::gates::GatePolicy { read_only: true, ..crate::runs::gate_policy(card, self.state.branch_of(card), config, &gates) },
-            tools: vec![],
-            sandbox: false,
-            lean: true,
-            setup: vec![],
-        };
-        Some(ChecklistJob { items, request, agent: self.ports.agent.clone() })
+        (ran && !step.check.is_empty()).then_some(step)
     }
 
     /// The reviewer's job: a fresh read-only session in the card's worktree that resumes nothing.
@@ -1101,6 +1080,12 @@ impl Engine {
                     record.stopped = Some(stopped.clone());
                     record.feedback = None;
                     lines.push((TimelineKind::ProvingFailed, stopped));
+                } else if report.asks.is_some() {
+                    card_status = Status::NeedsYou;
+                    let stopped = format!("Stopped without a retry: only you can supply what is missing. {why}");
+                    record.stopped = Some(stopped.clone());
+                    record.feedback = None;
+                    lines.push((TimelineKind::ProvingFailed, stopped));
                 } else if let Some(limit) = at_limit.filter(|_| record.retries_used < retries) {
                     card_status = Status::NeedsYou;
                     let stopped = format!("{limit} Last failure: {why}");
@@ -1138,6 +1123,10 @@ impl Engine {
         }
         for (kind, text) in lines {
             self.record(&mut next, card, kind, text);
+        }
+        next.withdraw_check_question(card);
+        if let Some(question) = &report.asks {
+            self.check_asks(&mut next, card, question);
         }
         if !run.passed {
             // What Proving found out about the Project holds the next Card that needs the same item.

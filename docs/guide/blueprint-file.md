@@ -34,7 +34,7 @@ Only `name` is required.
 | --- | --- |
 | `do` | What to do, in plain words |
 | `skills` | Names of [skills](/docs/skills) the agent must follow |
-| `check` | What must be true of the result. A second agent judges each line, and work that falls short is done again |
+| `check` | What must be true of the result. A second agent judges each line, and work that falls short is done again. If only you can supply what is missing, it asks you |
 | `approve = true` | You approve the result before the card goes on. On the first step, when a later one builds, that result is a plan |
 | `when` | Go through this step only when this holds |
 | `end_when` | End the card here, delivering nothing, when this holds |

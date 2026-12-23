@@ -1,7 +1,6 @@
 //! Claude's usage limit: every agent run that can meet it is paused, not failed, and carries on by
 //! itself once the limit has reset. Each reopened `Engine` is also a restart of the app.
 
-use factory_board_engine::done_check::{DoneAnswer, DoneState};
 use factory_board_engine::fakes::{Attempt, Fakes, ScriptedRun};
 use factory_board_engine::ports::{AgentMessage, RunOutcome};
 use factory_board_engine::{
@@ -323,7 +322,7 @@ fn the_founder_can_end_the_pause() {
 }
 
 #[test]
-fn a_done_check_at_the_limit_is_still_due() {
+fn a_step_check_at_the_limit_is_still_due() {
     const NOTES: &str = "/notes";
     const FLOW: &str = "version = 2\n\n[blueprints.letter]\n\n[[blueprints.letter.steps]]\nname = \"Reply\"\ncheck = [\"reply.txt answers the letter\"]\n";
     let fakes = Fakes::new();
@@ -338,8 +337,8 @@ fn a_done_check_at_the_limit_is_still_due() {
     engine.dispatch(Command::RunChain { card, repo: NOTES.into(), prompt: None, resume: false }).unwrap();
     assert_eq!((status(&engine, card), engine.state().cards[0].phase.to_string()), (Status::Idle, "Reply".into()));
 
-    let done = DoneAnswer { verdict: DoneState::Done, reason: "all there".into() };
-    script(&fakes, [ScriptedRun { messages: vec![AgentMessage::Done(done)], outcome: RunOutcome::Completed, attempts: vec![] }]);
+    let done = vec![factory_board_engine::ItemScore { number: 1, pass: true, reason: "all there".into(), ask: None }];
+    script(&fakes, [ScriptedRun { messages: vec![AgentMessage::Scores(done)], outcome: RunOutcome::Completed, attempts: vec![] }]);
     let mut engine = open(&fakes, AFTER);
     assert_eq!(carry_on(&mut engine), [card]);
     assert_eq!(engine.state().cards[0].phase, "Review");

@@ -119,12 +119,10 @@ pub enum AgentMessage {
     Retro(crate::RetroDraft),
     /// A setup run's drafted files and its words on them.
     Setup(crate::SetupAnswer),
-    /// A checklist scoring run's verdict on each item.
+    /// The verdict on each `check` line of a step.
     Scores(Vec<crate::ItemScore>),
     /// A criteria judge run's verdict on each criterion it was given.
     Verdicts(Vec<crate::CriterionJudgement>),
-    /// A done check's answer.
-    Done(crate::done_check::DoneAnswer),
     /// A reviewer's `factory-review` block, or why the block it wrote cannot be read. The last
     /// one wins, so a broken answer after a pass cancels it.
     Review(Result<crate::ReviewAnswer, String>),

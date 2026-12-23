@@ -440,6 +440,9 @@ pub struct ItemScore {
     pub number: u32,
     pub pass: bool,
     pub reason: String,
+    /// A question to the founder, when only they can supply what is missing.
+    #[serde(default)]
+    pub ask: Option<String>,
 }
 
 /// What the criteria judge says one criterion's evidence does.
@@ -805,7 +808,7 @@ pub struct RunRecord {
     /// The Worker's brief; the card's run is a Worker's while this is set.
     #[serde(default)]
     pub brief: Option<String>,
-    /// The finished work still has to be checked against the phase's done-when.
+    /// The finished work still has to be checked against its step's `check` lines.
     #[serde(default)]
     pub check_due: bool,
     /// How many times in a row the check found it not done.
@@ -934,7 +937,7 @@ pub enum TimelineKind {
     CommentsDelivered,
     RunStarted,
     RunProgress,
-    /// The finished work was checked against the phase's done-when.
+    /// The finished work was checked against its step's `check` lines.
     DoneChecked,
     RunEnded,
     RunCapReached,
@@ -1614,7 +1617,7 @@ pub enum Command {
     /// run ends; progress arrives as events while it runs (see `Engine::dispatch_with`).
     StartRun { card: CardId, repo: String, prompt: Option<String> },
     /// [`Command::StartRun`] (or [`Command::ResumeRun`] with `resume`), and then everything the board does after a build, as the app does:
-    /// the done check, proving, and back to the agent while either sends it back.
+    /// the check of its lines, proving, and back to the agent while either sends it back.
     RunChain { card: CardId, repo: String, prompt: Option<String>, resume: bool },
     /// Continue a stopped run from its stored session, in the same worktree.
     ResumeRun { card: CardId, repo: String },

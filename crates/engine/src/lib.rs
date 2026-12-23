@@ -61,7 +61,6 @@ pub mod schema;
 pub mod fakes;
 pub mod gates;
 pub mod ports;
-pub mod done_check;
 mod templates;
 mod types;
 mod usage;

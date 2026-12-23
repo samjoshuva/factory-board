@@ -434,14 +434,6 @@ fn the_judges_cost_is_in_the_ledger_and_counts_against_the_cards_cap() {
 
 const OPEN_PR: &str = "\n[autopilot]\nopen_pull_request = true\n";
 
-fn orch(fakes: &Fakes, calls: Vec<Attempt>) {
-    script(fakes, ScriptedRun::attempting("orch", calls));
-}
-
-fn board(tool: &str) -> Attempt {
-    Attempt::board(tool, json!({ "card": 7 }))
-}
-
 /// The board builds card 7 and runs its Checks (the judge answers `verdicts`), in a project that lets it open the pull request.
 fn delivered_with(verdicts: &[(u32, Verdict, &str)]) -> (Fakes, Engine) {
     let fakes = Fakes::new();

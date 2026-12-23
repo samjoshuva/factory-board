@@ -4,7 +4,7 @@
 
 use factory_board_engine::fakes::{Attempt, Fakes, ScriptedRun};
 use factory_board_engine::ports::RunOutcome;
-use factory_board_engine::{Card, CardKind, Command, Engine, IssueState, Phase, Plan, PlanState, ProofKind, Status, TimelineKind};
+use factory_board_engine::{Card, CardKind, Command, Engine, Phase, Plan, PlanState, ProofKind, Status, TimelineKind};
 use serde_json::json;
 
 const BODY: &str = "Export the board.\n\n## Acceptance criteria\n\n1. Export writes a file\n";

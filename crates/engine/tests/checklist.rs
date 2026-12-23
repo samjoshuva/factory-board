@@ -29,7 +29,7 @@ const REPO: &str = "/repo";
 fn scores(list: &[(u32, bool, &str)]) -> ScriptedRun {
     ScriptedRun {
         messages: vec![AgentMessage::Scores(
-            list.iter().map(|(n, pass, why)| ItemScore { number: *n, pass: *pass, reason: (*why).into() }).collect(),
+            list.iter().map(|(n, pass, why)| ItemScore { number: *n, pass: *pass, reason: (*why).into(), ask: None }).collect(),
         )],
         outcome: RunOutcome::Completed,
         attempts: vec![],
@@ -167,4 +167,42 @@ fn the_scorers_cost_is_entered_in_the_ledger() {
     let card = engine.activity().cards.into_iter().find(|c| c.card == 1).unwrap();
     assert!((card.cost_usd - 0.6).abs() < 1e-9, "plan 0.1, build 0.1 and scorer 0.4, got {}", card.cost_usd);
     assert_eq!(card.agent_runs, 4, "the reviewer is the fourth");
+}
+
+#[test]
+fn a_line_only_a_person_can_meet_asks_them_and_the_answer_goes_to_the_builder() {
+    let (fakes, mut engine) = scoring_card();
+    let mut run = scores(&[(1, true, "ok"), (2, false, "No source is named"), (3, true, "ok")]);
+    if let AgentMessage::Scores(list) = &mut run.messages[0] {
+        list[1].ask = Some("Which report may we cite?".into());
+    }
+    fakes.agent.scripted.lock().unwrap().push(run);
+    score(&mut engine);
+
+    let record = engine.card_page(1).unwrap().proving.unwrap();
+    assert_eq!((engine.state().cards[0].phase.as_str(), engine.state().cards[0].status, record.retries_used), ("Checks", Status::NeedsYou, 0));
+    engine.dispatch(Command::ConnectFolder { folder: REPO.into() }).unwrap();
+    let asked = engine.founder_questions();
+    assert_eq!(asked[0].text, "Which report may we cite?");
+
+    engine.dispatch(Command::AnswerQuestion { question: asked[0].id, text: "The 2024 one".into() }).unwrap();
+    assert_eq!((engine.state().cards[0].phase.as_str(), engine.state().cards[0].status), ("Draft", Status::Idle));
+    assert_eq!(engine.jobs_after_answer(1).len(), 1, "the builder goes on by itself");
+}
+
+#[test]
+fn letting_the_line_through_withdraws_the_question() {
+    let (fakes, mut engine) = scoring_card();
+    let mut run = scores(&[(1, true, "ok"), (2, false, "No source is named"), (3, true, "ok")]);
+    if let AgentMessage::Scores(list) = &mut run.messages[0] {
+        list[1].ask = Some("Which report may we cite?".into());
+    }
+    fakes.agent.scripted.lock().unwrap().push(run);
+    score(&mut engine);
+    engine.dispatch(Command::OverrideChecklist { card: 1, run: 1, item: 2, note: "None is needed".into() }).unwrap();
+    fakes.agent.scripted.lock().unwrap().push(scores(&[(1, true, "ok"), (2, false, "No source"), (3, true, "ok")]));
+    score(&mut engine);
+
+    assert!(engine.founder_questions().is_empty());
+    assert!(engine.card_page(1).unwrap().proving.unwrap().runs[1].passed);
 }

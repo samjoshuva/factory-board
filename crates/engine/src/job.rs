@@ -2,7 +2,7 @@
 //!
 //! A client holds the engine only to take a [`Job`] and to record how it ended. In between it
 //! runs [`Job::execute`] with no engine held. [`Engine::finish_job`] records the report and says
-//! which jobs follow: after a build the done check, then proving, and back to the build while
+//! which jobs follow: after a build the check of its lines, then proving, and back to the build while
 //! either sends it back. Nothing outside this module decides that order.
 //!
 //! The same lifecycle has two drivers: [`Engine::drive`] runs a job and everything that follows
@@ -10,7 +10,7 @@
 //! a thread of its own.
 
 use crate::auto_merge::{AutoMergeReport, PreparedAutoMerge};
-use crate::done_check::{DoneReport, PreparedDoneCheck};
+use crate::checklist::{PreparedStepCheck, Scored};
 use crate::merge::{MergeReport, PreparedMerge};
 use crate::readiness::{PreparedReadiness, ReadinessReport};
 use crate::setup::{PreparedSetup, SetupReport};
@@ -19,13 +19,13 @@ use crate::{
     PreparedWork, ProvingReport, RetroReport, RunReport, Status, TimelineKind, TurnReport, WorkReport,
 };
 
-/// The most jobs one chain runs. Done check and proving have their own retry limits; this stops
+/// The most jobs one chain runs. That check and proving have their own retry limits; this stops
 /// anything that stays ready through a fault from spinning.
 pub(crate) const CHAIN_CAP: u32 = 200;
 
 pub(crate) enum Kind {
     Run(PreparedRun),
-    DoneCheck(PreparedDoneCheck),
+    StepCheck(PreparedStepCheck),
     Proving(PreparedProving),
     Plan(PreparedPlan),
     Retro(PreparedRetro),
@@ -49,7 +49,7 @@ pub struct Job {
 /// What [`Job::execute`] produced, for [`Engine::finish_job`].
 pub enum JobReport {
     Run(RunReport),
-    DoneCheck(DoneReport),
+    StepCheck(Scored),
     Proving(ProvingReport),
     Plan(PlanReport),
     Retro(RetroReport),
@@ -84,7 +84,7 @@ impl Job {
     pub fn card(&self) -> Option<CardId> {
         match &self.kind {
             Kind::Run(p) => Some(p.card),
-            Kind::DoneCheck(p) => Some(p.card),
+            Kind::StepCheck(p) => Some(p.card),
             Kind::Proving(p) => Some(p.card),
             Kind::Work(p) => Some(p.card()),
             Kind::Plan(p) => Some(p.card),
@@ -99,7 +99,7 @@ impl Job {
     pub fn execute(&self, emit: &mut dyn FnMut(Event), call: &mut dyn FnMut(Command) -> Vec<Event>) -> JobReport {
         match &self.kind {
             Kind::Run(p) => JobReport::Run(p.execute(emit)),
-            Kind::DoneCheck(p) => JobReport::DoneCheck(p.execute(emit)),
+            Kind::StepCheck(p) => JobReport::StepCheck(p.execute(emit)),
             Kind::Proving(p) => JobReport::Proving(p.execute(emit)),
             Kind::Plan(p) => JobReport::Plan(p.execute(emit)),
             Kind::Retro(p) => JobReport::Retro(p.execute(emit)),
@@ -117,7 +117,7 @@ impl std::fmt::Debug for Job {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let kind = match self.kind {
             Kind::Run(_) => "run",
-            Kind::DoneCheck(_) => "done check",
+            Kind::StepCheck(_) => "step check",
             Kind::Proving(_) => "proving",
             Kind::Plan(_) => "plan",
             Kind::Retro(_) => "retro",
@@ -135,7 +135,7 @@ impl std::fmt::Debug for Job {
 macro_rules! kind_from {
     ($($t:ty => $k:ident),*) => {$(impl From<$t> for Kind { fn from(p: $t) -> Self { Kind::$k(p) } })*};
 }
-kind_from!(PreparedRun => Run, PreparedDoneCheck => DoneCheck, PreparedProving => Proving, PreparedPlan => Plan,
+kind_from!(PreparedRun => Run, PreparedStepCheck => StepCheck, PreparedProving => Proving, PreparedPlan => Plan,
     PreparedRetro => Retro, PreparedSetup => Setup, PreparedReadiness => Readiness, PreparedWork => Work, PreparedTurn => Turn, PreparedMerge => Merge, PreparedAutoMerge => AutoMerge);
 
 impl Engine {
@@ -177,7 +177,7 @@ impl Engine {
     fn record_job(&mut self, job: &Job, report: JobReport) -> Result<Vec<Event>, EngineError> {
         match (&job.kind, report) {
             (Kind::Run(p), JobReport::Run(r)) => self.finish_run(p, r),
-            (Kind::DoneCheck(p), JobReport::DoneCheck(r)) => self.finish_done_check(p, r),
+            (Kind::StepCheck(p), JobReport::StepCheck(r)) => self.finish_step_check(p, r),
             (Kind::Proving(p), JobReport::Proving(r)) => self.finish_proving(p, r),
             (Kind::Plan(p), JobReport::Plan(r)) => self.finish_plan(p, r),
             (Kind::Retro(p), JobReport::Retro(r)) => self.finish_retro(p, r),
@@ -191,7 +191,7 @@ impl Engine {
         }
     }
 
-    /// The jobs that follow a finished one. A card's chain is: the build, its done check where
+    /// The jobs that follow a finished one. A card's chain is: the build, the check of its lines where
     /// the Blueprint has no checks phase, its proving where it has, and back to the build while
     /// either sends it back. The Orchestrator's turn is followed by the work it asked for.
     fn follow(&mut self, job: &Job, chain: bool, eager: bool) -> Vec<Kind> {
@@ -205,7 +205,7 @@ impl Engine {
         match &job.kind {
             Kind::Run(_) => self.after_build(card, repo),
             Kind::Work(w) if w.is_run() => self.after_build(card, repo),
-            Kind::DoneCheck(_) => match self.prepare_rebuild(card, repo) {
+            Kind::StepCheck(_) => match self.prepare_rebuild(card, repo) {
                 Ok(Some(rebuild)) => vec![Kind::Run(rebuild)],
                 Ok(None) => self.after_check(card, repo),
                 Err(e) => self.cannot_go_on(card, &e),
@@ -223,10 +223,10 @@ impl Engine {
         vec![]
     }
 
-    /// After a build: its done check if one is due, else on to proving.
+    /// After a build: the check of its lines if one is due, else on to proving.
     fn after_build(&mut self, card: CardId, repo: &str) -> Vec<Kind> {
-        match self.prepare_done_check(card, repo) {
-            Ok(Some(check)) => vec![Kind::DoneCheck(check)],
+        match self.prepare_step_check(card, repo) {
+            Ok(Some(check)) => vec![Kind::StepCheck(check)],
             Ok(None) => self.after_check(card, repo),
             Err(e) => self.cannot_go_on(card, &e),
         }
@@ -357,15 +357,10 @@ impl Engine {
         Ok(self.prepare_follow_up(card, repo)?.map(|p| Job::new(p, repo)))
     }
 
-    /// The agent going back to work with what a failed Proving or done check found. `None` when
+    /// The agent going back to work with what a failed Proving or check found. `None` when
     /// there is nothing to rebuild.
     pub fn start_rebuild(&mut self, card: CardId, repo: &str) -> Result<Option<Job>, EngineError> {
         Ok(self.prepare_rebuild(card, repo)?.map(|p| Job::new(p, repo)))
-    }
-
-    /// The check of finished work against its done-when. `None` when none is due.
-    pub fn start_done_check(&mut self, card: CardId, repo: &str) -> Result<Option<Job>, EngineError> {
-        Ok(self.prepare_done_check(card, repo)?.map(|p| Job::new(p, repo)))
     }
 
     /// Record a job and nothing more: no job follows it, and the work a turn asked for is left
@@ -375,7 +370,7 @@ impl Engine {
     }
 
     /// What follows a founder's answer to a question on a card: the agent goes back to work if
-    /// the done check was waiting on it, and the chain goes on from there.
+    /// a check was waiting on it, and the chain goes on from there.
     pub fn jobs_after_answer(&mut self, card: CardId) -> Vec<Job> {
         let Some(repo) = self.state.project.as_ref().map(|p| p.folder.clone()) else { return vec![] };
         let kinds = match self.prepare_rebuild(card, &repo) {

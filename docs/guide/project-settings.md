@@ -171,7 +171,7 @@ merge_when_proved = true
 
 `merge_when_proved` lets Factory merge by itself. See [Let Factory merge](/docs/review#let-factory-merge).
 
-The judge, the checklist scorer and the reviewer read and answer, so they run on a small model by default (`haiku`, low effort), with no skills loaded. Set them with a `[review]` table:
+The judge, the agent that reads your `check` lines and the reviewer read and answer, so they run on a small model by default (`haiku`, low effort), with no skills loaded. Set them with a `[review]` table:
 
 ```toml
 [review]

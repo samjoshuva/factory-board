@@ -2,7 +2,7 @@
 //! unfinished card drops out of the Morning review.
 
 use factory_board_engine::fakes::{Fakes, ScriptedRun};
-use factory_board_engine::{Card, CardId, Command, Engine, Job, Mover, Phase, PlanDraft, ProofKind, Status};
+use factory_board_engine::{Card, CardId, Command, Engine, Job, Phase, PlanDraft, ProofKind, Status};
 
 const DIR: &str = "/repo";
 const BODY: &str = "Export the board.\n\n## Acceptance criteria\n\n1. Export writes a file\n";

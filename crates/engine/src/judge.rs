@@ -439,6 +439,7 @@ impl Engine {
         if !passed {
             return vec![];
         }
+        next.withdraw_check_question(card);
         self.record(next, card, TimelineKind::ProvingPassed, format!("Checks run {run} passed with your override"));
         self.go_on_after_pass(next, card)
     }

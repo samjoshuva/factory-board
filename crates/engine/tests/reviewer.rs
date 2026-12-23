@@ -516,7 +516,7 @@ fn overriding_a_checklist_item_does_not_pass_a_run_the_reviewer_never_read() {
     let mut engine = built_on(&fakes, &blueprint);
     shows(&fakes);
     script(&fakes, ScriptedRun {
-        messages: vec![AgentMessage::Scores(vec![factory_board_engine::ItemScore { number: 1, pass: false, reason: "none".into() }])],
+        messages: vec![AgentMessage::Scores(vec![factory_board_engine::ItemScore { number: 1, pass: false, reason: "none".into(), ask: None }])],
         outcome: RunOutcome::Completed,
         attempts: vec![],
     });
@@ -614,7 +614,7 @@ fn written_in_a_folder(fakes: &Fakes, blueprint: &str) -> Engine {
 
 fn scores(fakes: &Fakes, pass: bool) {
     script(fakes, ScriptedRun {
-        messages: vec![AgentMessage::Scores(vec![factory_board_engine::ItemScore { number: 1, pass, reason: "read".into() }])],
+        messages: vec![AgentMessage::Scores(vec![factory_board_engine::ItemScore { number: 1, pass, reason: "read".into(), ask: None }])],
         outcome: RunOutcome::Completed,
         attempts: vec![],
     });
@@ -1226,7 +1226,7 @@ fn an_override_is_not_kept_once_an_agent_has_worked_on_the_card_or_the_criterion
 fn the_next_run_keeps_an_overridden_checklist_item_and_reaches_the_reviewer() {
     let scores = |fakes: &Fakes| {
         script(fakes, ScriptedRun {
-            messages: vec![AgentMessage::Scores(vec![factory_board_engine::ItemScore { number: 1, pass: false, reason: "none".into() }])],
+            messages: vec![AgentMessage::Scores(vec![factory_board_engine::ItemScore { number: 1, pass: false, reason: "none".into(), ask: None }])],
             outcome: RunOutcome::Completed,
             attempts: vec![],
         });
