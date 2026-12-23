@@ -54,7 +54,7 @@ impl Engine {
             let not_ready = item.state == ReadyState::NotReady;
             let missing = not_ready || item.state == ReadyState::NotSetUp;
             let holds = match name {
-                "Project file" | "Agent" | "Command sandbox" | "Setup" => not_ready,
+                "Project file" | "Agent" | "Commands" | "Command sandbox" | "Setup" => not_ready,
                 "Screenshot recipes" => missing && asks(ProofKind::Ui),
                 "Behaviour proof" => missing && asks(ProofKind::BehaviourOrData),
                 "Performance proof" => missing && asks(ProofKind::Performance),

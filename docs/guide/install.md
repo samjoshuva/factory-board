@@ -8,7 +8,6 @@ nav: Install
 
 - A Mac with Apple silicon.
 - [Claude Code](https://code.claude.com/docs/en/setup), installed and signed in with your own account.
-- [Node.js](https://nodejs.org), if you want Factory to run your project's tests.
 - Git and the [GitHub CLI](https://cli.github.com), only if your work is in a GitHub repo.
 
 ## Download the app
@@ -45,15 +44,9 @@ claude
 
 Factory uses the Claude Code on your Mac, signed in as you. It never sells you model access, and it never sees your password.
 
-## Add the sandbox
+## Where work runs
 
-Factory runs your project's tests inside a sandbox, which limits what they can read and reach. Without it, tests do not run. Install it once:
-
-```bash
-npm install -g @anthropic-ai/sandbox-runtime@0.0.83
-```
-
-You can skip this if your work has no tests to run, such as writing.
+Work runs directly on your computer, with your own access. There is nothing more to install. If you would rather keep agents apart from your files, you can [use a Docker sandbox](/docs/project-settings#where-work-runs).
 
 ## Sign in to GitHub
 

@@ -442,6 +442,8 @@ export interface ConfigValues {
   instructions: { files: string[] };
   autopilot: { build_ready_issues: boolean; ready_label?: string | null; open_pull_request: boolean; merge_when_proved: boolean };
   review: { e2e: string | null };
+  /** Where work runs: absent is directly on this computer. */
+  sandbox: { agent: "docker" | null };
 }
 export interface ConfigOutline {
   /** Null when the text cannot be read as settings. */

@@ -10,7 +10,7 @@ const notSetUp = (name: string, note: string): ReadinessItem => ({ name, state: 
 const WORKING: ReadinessItem[] = [
   ready("Project file"),
   ready("Agent"),
-  ready("Command sandbox"),
+  ready("Commands"),
   ready("Setup", "pnpm install"),
   ready("Check build", "pnpm build"),
   ready("Screenshot recipe web"),
@@ -22,7 +22,7 @@ const WORKING: ReadinessItem[] = [
 const BROKEN: ReadinessItem[] = [
   ready("Project file"),
   ready("Agent"),
-  ready("Command sandbox"),
+  ready("Commands"),
   ready("Setup", "pnpm install"),
   {
     name: "Check build",

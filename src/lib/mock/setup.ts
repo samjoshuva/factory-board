@@ -65,6 +65,7 @@ export function createSetup(board: Board) {
       );
       if (c.limits.cost_usd_per_card !== null) alone.push(`Stops a card that has cost $${c.limits.cost_usd_per_card.toFixed(2)}.`);
       if (c.gates.outward_allow.length) reach.push(`Agents may reach these sites without asking: ${c.gates.outward_allow.join(", ")}.`);
+      reach.push(c.sandbox.agent === "docker" ? "Agents do their writing inside a Docker sandbox." : "Agents and commands run directly on this machine, with your own access.");
     }
     return {
       outline: { ...board.outlineOf(blueprint, drafted), on_disk: text !== null },

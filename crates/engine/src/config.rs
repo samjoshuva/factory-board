@@ -176,12 +176,14 @@ pub enum AgentSandbox {
     Docker,
 }
 
-/// What the project's commands may reach beyond the sandbox's defaults.
+/// Where a project's work runs. Left alone, it runs directly on this machine and only `agent`
+/// matters; the lists widen what commands may reach once a sandbox is chosen.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SandboxSection {
-    /// Where the agent's writing runs happen. Absent: on this machine. `"docker"`: in a Docker
-    /// Sandbox (ADR 0012).
+    /// Where work runs. Absent: directly on this machine, with the person's own access (ADR 0022).
+    /// `"docker"`: the agent writes in a Docker Sandbox (ADR 0012), and the project's commands
+    /// run on this machine inside the command sandbox.
     #[serde(default)]
     pub agent: Option<AgentSandbox>,
     /// Setup to run inside the agent's sandbox in place of `[worktree] setup`, for when that

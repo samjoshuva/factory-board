@@ -72,7 +72,7 @@ Projects that build only on macOS cannot be built or tested by the agent inside 
    committed. `[sandbox] setup` replaces `[worktree] setup` inside, for projects whose setup needs the host, such as a
    database. A real sandbox installed a local npm package this way; an install from a registry is not tried.
 
-Also not built: the app does not ship the Linux hook (see the engine README), planning, review and Orchestrator runs
+The release build ships the Linux hook for Apple silicon Macs. Also not built: planning, review and Orchestrator runs
 stay on the host, and `[sandbox] domains` does not yet add network rules for the agent. Stop pressed before the agent exists keeps it from
 starting; while setup runs it stops the sandbox, which ends the command.
 

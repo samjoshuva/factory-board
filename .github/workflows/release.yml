@@ -24,11 +24,14 @@ jobs:
           cache: pnpm
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-darwin
+          targets: aarch64-apple-darwin,aarch64-unknown-linux-musl
       - uses: Swatinem/rust-cache@v2
       - run: node scripts/check-version.mjs "$GITHUB_REF_NAME"
       - run: pnpm install --frozen-lockfile
       - run: cargo test
+      # An agent in a Docker sandbox runs on Linux, so the app carries a Linux build of the gate hook.
+      - name: Build the gate hook for the Docker sandbox
+        run: cargo build -p factory-board-gate-hook --release --target aarch64-unknown-linux-musl
       - name: Write the release notes
         id: notes
         run: |
@@ -45,7 +48,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
-          args: --target aarch64-apple-darwin
+          args: --target aarch64-apple-darwin --config src-tauri/tauri.sandbox.conf.json
           tagName: ${{ github.ref_name }}
           releaseName: Factory ${{ github.ref_name }}
           releaseBody: ${{ steps.notes.outputs.body }}

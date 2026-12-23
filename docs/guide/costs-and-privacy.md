@@ -33,7 +33,7 @@ To keep the cost down, set [a limit for each card](/docs/project-settings#limits
 
 ## Where your work goes
 
-Factory runs on your computer and has no server of its own.
+Factory runs on your computer and has no server of its own. Agents and your checks run with your own access unless you [choose a sandbox](/docs/project-settings#where-work-runs).
 
 - Claude Code sends what it reads to Anthropic, as it does when you use it directly.
 - Pull requests, screenshots in them, and issue updates go to your GitHub.

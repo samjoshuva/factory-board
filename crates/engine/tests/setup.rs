@@ -90,7 +90,7 @@ fn what_a_person_reads_comes_from_the_drafted_files() {
 #[test]
 fn settings_that_reach_further_are_said_in_words() {
     let wide = "[repo]\nbase_branch = \"main\"\n\n[agent]\napi_key_switch = true\nallowed_env = [\"PATH\", \"HOME\", \"STRIPE_MODE\"]\n\n\
-[gates]\noutward_allow = [\"api.example.com\"]\n\n[sandbox]\nunsandboxed = [\"make all\"]\n\n[autopilot]\nopen_pull_request = true\n\n[limits]\nretries = 0\ncost_usd_per_card = 3.0\n";
+[gates]\noutward_allow = [\"api.example.com\"]\n\n[sandbox]\nagent = \"docker\"\nunsandboxed = [\"make all\"]\n\n[autopilot]\nopen_pull_request = true\n\n[limits]\nretries = 0\ncost_usd_per_card = 3.0\n";
     let (_, engine) = drafted(&[&answer(&[("project.toml", wide)])]);
     let way = view(&engine).way.unwrap();
     let reach = way.reach.join("\n");

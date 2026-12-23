@@ -42,7 +42,7 @@ Sign in with GitHub, Sign in with dpaperwork and delivery secrets stay in each s
 
 | Problem | Detail |
 | --- | --- |
-| Project commands run under `srt` | Needs `bubblewrap`, `socat` and `ripgrep`, and an AppArmor profile on Ubuntu 24.04. Readiness should name what is missing and the fix |
+| Project commands run under `srt`, only when Docker is chosen | Needs `bubblewrap`, `socat` and `ripgrep`, and an AppArmor profile on Ubuntu 24.04. Readiness should name what is missing and the fix |
 | The sandbox may behave differently (to verify first) | On Linux it has its own network, so a database on localhost may be unreachable. `[sandbox] unix_sockets` may not apply. Either one changes what projects can do |
 | Managed browser | The download exists for `linux64`. Ubuntu's AppArmor can stop Chrome's own sandbox, and it needs system libraries and `unzip` |
 | Process groups (fixed) | The `kill` program misread a group's number, so a timed-out command or a served app kept running |
@@ -65,15 +65,11 @@ Sign in with GitHub, Sign in with dpaperwork and delivery secrets stay in each s
 | Credential and board data folders are listed as Unix paths | `runs.rs` `DENY_READ`, `gates.rs` | Add the Windows locations |
 | Browser install | `browser.rs` | `win64` download, unzip in Rust |
 
-## The sandbox on Windows (open decision)
+## The sandbox (decided)
 
-ADR 0009 says project commands fail closed without a sandbox. On Windows:
+Work runs directly on the machine on every system, and a sandbox is a choice a Codebase makes ([ADR 0022](../adr/0022-work-runs-on-this-machine-by-default.md)). So neither system needs one before a Card can be built and proved. Docker is the first choice offered; E2B and Daytona come later.
 
-- Claude Code's own sandbox does not run. The board does not turn it on for agent runs today, so agent runs lose nothing.
-- `srt` has Windows support in alpha. It needs a one-time administrator step, and the version we pin may not include it.
-- Docker Sandboxes runs on Windows 11, but today it holds only the agent, not Checks and Proof.
-
-Recommendation: try `srt` first. If it cannot run a real project's build and tests, let a person turn the sandbox off for one project, with a plain warning and auto-merge unavailable. The alternative is to hold Windows until a sandbox works.
+Docker on these two systems is not ready: the Linux gate hook ships only for `aarch64`, and the project's commands still need `srt`, which is in alpha on Windows and needs an AppArmor profile on Ubuntu 24.04. Docker Sandboxes on Windows and Ubuntu have not been tried here.
 
 ## Order of work
 
@@ -85,7 +81,7 @@ Each row is a ticket that leaves the Mac app working. Sizes are relative (S, M, 
 | --- | --- |
 | U1. CI also builds and tests on Ubuntu; fix what fails | S |
 | U2. Keyring, opener, title bar, shortcut labels, wording, shell fallback | M |
-| U3. Sandbox spike on a real Ubuntu 24.04 machine: a project with a database, a screenshot, AppArmor | M |
+| U3. A real run on an Ubuntu 24.04 machine: a project with a database, and a screenshot | M |
 | U4. Readiness names missing Linux tools; apply what U3 found | M |
 | U5. `.deb` and AppImage in the release, with updates | M |
 | U6. Install guide; one real Card from install to Done | S |
@@ -99,7 +95,7 @@ Done when: on a clean Ubuntu machine a person installs, signs in, restarts, stil
 | W1. Guard reads Windows paths; scenarios run on all platforms | M |
 | W2. It compiles: tool bridge and process control behind one interface each | L |
 | W3. Git Bash for commands and the hook, environment, program lookup, time zone, browser | M |
-| W4. Sandbox spike, then the decision above, recorded as an ADR | L |
+| W4. Docker as a choice: an `x86_64` gate hook, and project commands inside the sandbox | L |
 | W5. CI on Windows; installer and updates in the release | M |
 | W6. Install guide; one real Card from install to Done; Stop leaves no process behind | S |
 
@@ -119,6 +115,6 @@ ARM builds, other Linux distributions, running through WSL2, and shipping the Li
 ## Questions for the founder
 
 1. Ubuntu first, or Windows first because more people ask for it?
-2. Windows without a sandbox: opt-in per project, or wait?
+2. Decided: Windows works without a sandbox, as every system does.
 3. Do you have a Windows 11 and an Ubuntu 24.04 machine for the real runs? A virtual machine on this Mac would be ARM, not the x86_64 we ship.
 4. The roadmap lists Windows as "on demand" and does not list Linux. Should this move ahead of M1?

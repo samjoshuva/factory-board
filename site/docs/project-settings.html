@@ -116,13 +116,25 @@ auth_paths = [&quot;src/auth/**&quot;]
 outward_allow = [&quot;registry.npmjs.org&quot;]
 </code></pre>
 <p>A change to the first two must be approved by you before it is merged. <code>outward_allow</code> lists sites an agent may reach without asking.</p>
-<h2 id="the-sandbox">The sandbox</h2>
-<p>Your checks can write only to the card&#x27;s own folder and reach only this computer. Allow more when they need it:</p>
+<h2 id="where-work-runs">Where work runs</h2>
+<p>Work runs directly on your computer. Agents and your checks have the same access you do, so code an agent wrote can read your files when it is tested. To keep agents apart from the rest of your computer, open <strong>Settings</strong>, then <strong>Codebase file</strong>, and choose a sandbox under <strong>Where work runs</strong>.</p>
+<table><thead><tr><th>Choice</th><th>What it means</th></tr></thead><tbody><tr><td>On this computer</td><td>The default. Nothing to set up</td></tr><tr><td>In a Docker sandbox</td><td>The agent writes in a small virtual machine with its own copy of the project</td></tr><tr><td>E2B, Daytona</td><td>Coming soon</td></tr></tbody></table>
+<h3>Use Docker</h3>
+<p>Your project must be in Git.</p>
+<ol>
+<li>Install <a href="https://docs.docker.com/ai/sandboxes/">Docker Sandboxes</a>, then run <code>sbx login</code>.</li>
+<li>Run <code>sbx policy init balanced</code> to set what sandboxes may reach.</li>
+<li>Run <code>sbx run claude</code> once, type <code>/login</code>, and sign in to Claude.</li>
+<li>Install the sandbox your checks run in: <code>npm install -g @anthropic-ai/sandbox-runtime@0.0.83</code>.</li>
+<li>Choose <strong>In a Docker sandbox</strong> and save. In the file, that is:</li>
+</ol>
 <pre><code class="language-toml">[sandbox]
+agent = &quot;docker&quot;
 domains = [&quot;registry.npmjs.org&quot;]
 write = [&quot;~/.npm&quot;]
 </code></pre>
-<p><code>unsandboxed</code> lists commands that cannot work in the sandbox, such as ones that use Docker.</p>
+<p>The agent works on Linux inside the sandbox, so it cannot build a project that needs a Mac. Your checks still run on your computer. With Docker chosen, they can write only to the card&#x27;s folder and reach only this computer, plus the <code>domains</code> and <code>write</code> you list. <code>unsandboxed</code> lists commands that cannot work that way, such as ones that use Docker. These lists do nothing when work runs on this computer.</p>
+<p>If the sandbox cannot start, the work does not start either, and the card says why.</p>
 <h2 id="rules-files">Rules files</h2>
 <p>Files every agent should read first.</p>
 <pre><code class="language-toml">[instructions]
@@ -153,7 +165,7 @@ max_reviews = 2    # times the reviewer may look at one card; default 2
 <a class="next" href="/docs/skills"><span>Next</span>Skills and retro</a>
 </nav>
 </main>
-<nav class="toc" aria-label="On this page"><p class="cat">On this page</p><a href="#checks">Checks</a><a href="#setting-up-each-copy">Setting up each copy</a><a href="#things-that-must-be-running">Things that must be running</a><a href="#limits">Limits</a><a href="#branch-and-merging">Branch and merging</a><a href="#proof">Proof</a><a href="#files-that-need-approval">Files that need approval</a><a href="#the-sandbox">The sandbox</a><a href="#rules-files">Rules files</a><a href="#the-orchestrator">The Orchestrator</a></nav>
+<nav class="toc" aria-label="On this page"><p class="cat">On this page</p><a href="#checks">Checks</a><a href="#setting-up-each-copy">Setting up each copy</a><a href="#things-that-must-be-running">Things that must be running</a><a href="#limits">Limits</a><a href="#branch-and-merging">Branch and merging</a><a href="#proof">Proof</a><a href="#files-that-need-approval">Files that need approval</a><a href="#where-work-runs">Where work runs</a><a href="#rules-files">Rules files</a><a href="#the-orchestrator">The Orchestrator</a></nav>
 </div>
 <footer>
 <div class="wrap">
