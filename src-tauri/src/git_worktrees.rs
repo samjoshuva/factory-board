@@ -1007,11 +1007,15 @@ mod tests {
         let port = 20000 + (nanos() % 20000) as u16;
         let url = format!("http://127.0.0.1:{port}/");
         let mut seen = false;
-        serve_and_run(d, &format!("python3 -m http.server {port} --bind 127.0.0.1"), &url, 20, &test_env(), &mut |_| {
+        // Not `python3 -m http.server`: it looks up the machine's name first, which can take longer
+        // than the wait on a Mac with no name of its own, such as GitHub's.
+        let serve = format!("python3 -c 'import http.server as h, socketserver as s; s.TCPServer((\"127.0.0.1\", {port}), h.SimpleHTTPRequestHandler).serve_forever()'");
+        let e = serve_and_run(d, &serve, &url, 20, &test_env(), &mut |_| {
             seen = answers(&url);
             Err(err("run failed"))
         })
         .unwrap_err();
+        assert!(e.to_string().contains("run failed"), "run was not reached: {e}");
         assert!(seen, "the server answered while run was called");
         std::thread::sleep(std::time::Duration::from_millis(300));
         assert!(!answers(&url), "the server was stopped even though run failed");
