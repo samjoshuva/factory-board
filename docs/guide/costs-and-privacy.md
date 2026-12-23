@@ -37,6 +37,6 @@ Factory runs on your computer and has no server of its own. Agents and your chec
 
 - Claude Code sends what it reads to Anthropic, as it does when you use it directly.
 - Pull requests, screenshots in them, and issue updates go to your GitHub.
-- Passwords and keys for delivery stay in your Mac's keychain. Agents never receive them.
+- Passwords and keys for delivery stay in your system's password store. Agents never receive them.
 
-Proof files stay on your Mac, outside your project.
+Proof files stay on your computer, outside your project.

@@ -74,7 +74,7 @@ check = [
 <p>With more than one, write <code>default = &quot;name&quot;</code> at the top for cards no label picks.</p>
 <h2 id="ways-to-deliver">Ways to deliver</h2>
 <table><thead><tr><th><code>deliver</code></th><th>What happens once you approve</th></tr></thead><tbody><tr><td><code>&quot;pull request&quot;</code></td><td>Merges a pull request, or the branch if there is no GitHub</td></tr><tr><td><code>&quot;folder&quot;</code></td><td>Saves the files where you choose</td></tr><tr><td><code>{ commands = [...], secrets = [...] }</code></td><td>Runs your own commands. You must allow each one first</td></tr><tr><td>left out</td><td>Nothing is delivered. The card is done</td></tr></tbody></table>
-<p>A delivery command may need a password or key. List its name in <code>secrets</code>, and Factory asks for the value and keeps it in your Mac&#x27;s keychain. Never write the value in the file.</p>
+<p>A delivery command may need a password or key. List its name in <code>secrets</code>, and Factory asks for the value and keeps it in your system&#x27;s password store. Never write the value in the file.</p>
 <p>The checks and proof that run on your code are in <code>project.toml</code>, with how many times a failed card is tried again. See <a href="/docs/project-settings">Project settings</a>.</p>
 <h2 id="files-from-an-older-version">Files from an older version</h2>
 <p>Factory no longer reads files in the older format, which start with <code>version = 1</code>. Start again from a Template, or describe how you work.</p>

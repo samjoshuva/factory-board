@@ -5,7 +5,7 @@ group: Daily work
 ---
 ## Write a task
 
-Press `c` or `Cmd+K` anywhere, or click the search bar at the top, and write what needs doing. Press Enter on **Start on** to begin. **Save for later** keeps it in the Inbox without starting it.
+Press `c` or `Cmd+K` (`Ctrl+K` on Windows and Ubuntu) anywhere, or click the search bar at the top, and write what needs doing. Press Enter on **Start on** to begin. **Save for later** keeps it in the Inbox without starting it.
 
 If what you write is longer than a title, its start becomes the title and the whole text goes on the card.
 
@@ -23,7 +23,7 @@ If an issue has a heading that says "Acceptance criteria" with a list under it, 
 
 Closing an issue on GitHub moves its card to Done. Finishing a card closes its issue.
 
-Cards you write before you connect a repo are numbered `L-1`, `L-2` and so on. They stay on your Mac.
+Cards you write before you connect a repo are numbered `L-1`, `L-2` and so on. They stay on your computer.
 
 ## Bring in dpaperwork Tasks
 
@@ -35,11 +35,11 @@ Cards can come from one Project in [dpaperwork](https://dpaperwork.in) in place 
 2. Paste both into Factory and press **Show Projects**.
 3. Pick the Project and press **Connect**.
 
-The token is kept in your keychain. Factory takes the Tasks labelled `factory`. To change that, open the sync row and press **Choose which Tasks to take**: other labels, all open Tasks, or the Tasks assigned to you. Tasks assigned to Automation are never taken. A Task with acceptance criteria or a checklist arrives ready to build.
+The token is kept in your system's password store. Factory takes the Tasks labelled `factory`. To change that, open the sync row and press **Choose which Tasks to take**: other labels, all open Tasks, or the Tasks assigned to you. Tasks assigned to Automation are never taken. A Task with acceptance criteria or a checklist arrives ready to build.
 
 As a card moves, Factory writes the Task's status. When the card is done it marks the Task done and posts the result on it: what was done, what was proved, and a link if there is one. You can turn either off in **Where work comes from**.
 
-Branches and pull requests stay with your GitHub repo if you have one connected. If you have none, everything still works on your Mac.
+Branches and pull requests stay with your GitHub repo if you have one connected. If you have none, everything still works on your computer.
 
 If a Task is deleted, or stops matching what you chose to take, its card stays and asks what to do: keep it on the board, or delete it.
 

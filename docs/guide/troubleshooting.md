@@ -5,9 +5,9 @@ group: Reference
 ---
 If you use the Orchestrator and are not sure why work has stopped, press **What is stuck?** in the Orchestrator panel. It lists each stopped card and the reason.
 
-## macOS will not open Factory
+## My computer will not open Factory
 
-Open **System Settings**, then **Privacy & Security**, and press **Open Anyway**. The [install page](/docs/install#open-it-the-first-time) has the steps.
+On a Mac, open **System Settings**, then **Privacy & Security**, and press **Open Anyway**. On Windows, press **More info**, then **Run anyway**. The [install page](/docs/install#open-it-the-first-time) has the steps.
 
 ## No check will run
 
@@ -19,7 +19,7 @@ npm install -g @anthropic-ai/sandbox-runtime@0.0.83
 
 ## The card says Environment problem
 
-Something on your Mac is missing or not running. The card says what. If it is a database, add it to [`[[services]]`](/docs/project-settings#things-that-must-be-running) so Factory can start it.
+Something on your computer is missing or not running. The card says what. If it is a database, add it to [`[[services]]`](/docs/project-settings#things-that-must-be-running) so Factory can start it.
 
 ## The Checks say the work is not committed
 

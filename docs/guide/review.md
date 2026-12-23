@@ -42,7 +42,7 @@ No agent can merge.
 
 ## With Git and no GitHub
 
-Press **Merge**. Factory merges the card's branch into your main branch on this Mac. Nothing is uploaded. If the two do not fit together, nothing changes and the card tells you why.
+Press **Merge**. Factory merges the card's branch into your main branch on this computer. Nothing is uploaded. If the two do not fit together, nothing changes and the card tells you why.
 
 ## With a plain folder
 

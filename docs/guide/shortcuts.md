@@ -4,7 +4,7 @@ description: Every key Factory listens for.
 group: Reference
 nav: Shortcuts
 ---
-Single keys work when you are not typing in a box. Press `?` in the app to see this list.
+Single keys work when you are not typing in a box. Press `?` in the app to see this list. On Windows and Ubuntu, use `Ctrl` where this page says `Cmd`.
 
 ## Anywhere
 

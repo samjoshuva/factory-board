@@ -4,7 +4,7 @@ description: Connect a dpaperwork Project, so its Tasks become cards and finishe
 group: Getting started
 nav: Use dpaperwork Tasks
 ---
-[dpaperwork](https://dpaperwork.in) keeps your clients, decisions and Tasks. Factory can take its work from your dpaperwork Projects, do it on your Mac, and report back on each Task. You can follow it, approve plans and answer its questions from dpaperwork, on your phone too.
+[dpaperwork](https://dpaperwork.in) keeps your clients, decisions and Tasks. Factory can take its work from your dpaperwork Projects, do it on your computer, and report back on each Task. You can follow it, approve plans and answer its questions from dpaperwork, on your phone too.
 
 This is optional. Factory works without dpaperwork.
 
@@ -13,7 +13,7 @@ This is optional. Factory works without dpaperwork.
 - A dpaperwork workspace with a Project in it.
 - Factory [installed](/docs/install) and [set up](/docs/set-up) on a folder or a GitHub repo.
 
-You do not need GitHub. With a GitHub repo connected, finished work becomes pull requests. Without one, it stays on your Mac.
+You do not need GitHub. With a GitHub repo connected, finished work becomes pull requests. Without one, it stays on your computer.
 
 ## Sign in and connect the Project
 
@@ -24,7 +24,7 @@ You do not need GitHub. With a GitHub repo connected, finished work becomes pull
 
 Nothing is copied or pasted. If you run your own dpaperwork, press **Your own dpaperwork address** and type it before you sign in.
 
-Factory acts as you: it can see and change only what you can, and only you can approve a plan or a merge, in dpaperwork. It shows in dpaperwork under **Settings**, then **MCP**, as `Factory on` and the name of your Mac. To cut Factory off, **Revoke** it there. The sign-in is kept in your keychain and sent only to the dpaperwork you signed in to.
+Factory acts as you: it can see and change only what you can, and only you can approve a plan or a merge, in dpaperwork. It shows in dpaperwork under **Settings**, then **MCP**, as `Factory on` and the name of your computer. To cut Factory off, **Revoke** it there. The sign-in is kept in your system's password store and sent only to the dpaperwork you signed in to.
 
 ## Choose which Tasks are taken
 
@@ -81,14 +81,14 @@ Mark one Task as blocked by another, and Factory keeps that order. You can then 
 
 ## Work from dpaperwork
 
-While Factory is open on your Mac, a Task in a connected Project shows a **Factory** panel in dpaperwork. Only you see it.
+While Factory is open on your computer, a Task in a connected Project shows a **Factory** panel in dpaperwork. Only you see it.
 
 - **Send to Factory** takes a Task whatever its labels.
 - When a plan needs your approval or there is a question, you get a notification, and it is listed under **Factory needs you** on Today. Read it and answer there.
 - The panel shows where the work is, what was proved, screenshots, and a link to the result.
 - **Ask for changes** sends finished work back. If it was already delivered, Factory makes a follow-up card.
 
-Approving a command or a protected file, and merging, stay on your Mac or on GitHub.
+Approving a command or a protected file, and merging, stay on your computer or on GitHub.
 
 The panel says when Factory was last heard from. If Factory is closed, your reply waits until you open it.
 
@@ -132,4 +132,4 @@ To turn the status or the result off, open **Where work comes from** and switch 
 
 **A Task with the same name already exists.** When Factory is about to make a Task for a card you wrote, it asks whether to use the one that is there or make a second.
 
-To stop using dpaperwork, open **Where work comes from** and choose **GitHub issues** or **Neither**. Your cards stay, and the sign-in is removed from your Mac.
+To stop using dpaperwork, open **Where work comes from** and choose **GitHub issues** or **Neither**. Your cards stay, and the sign-in is removed from your computer.

@@ -45,16 +45,16 @@ Factory is complete without dpaperwork. The site mentions dpaperwork once, near 
 
 ## What we may claim today
 
-- It runs on a Mac and uses the person's own Claude Code account.
+- It runs on Mac, Windows and Ubuntu, and uses the person's own Claude Code account.
 - It is in beta, and anyone can download it from the site with no sign-up or waitlist. Say "beta", never "early access" or "preview".
-- It runs on Macs with Apple silicon. Do not claim Intel until a build for it exists.
+- It runs on Macs with Apple silicon, Windows 11 and Ubuntu 24.04 or later (x86_64). Do not claim Intel Macs until a build for them exists. Say that Windows and Ubuntu are new and less tried until people have used them.
 - It is open source under Apache-2.0 (ADR 0005), and the code is on GitHub.
 
 ## What we do not say
 
 - Customers, numbers of users, hours saved or any result we have not measured.
 - "Autonomous", "10x", "AI-powered", "AI employee", or that it replaces developers.
-- That Windows or another AI provider works today. Say "Windows and other AI providers are coming soon" (decided 2026-12-14), and give no date and no provider names.
+- That another AI provider works today. Say "other AI providers are coming soon" (decided 2026-12-14), and give no date and no provider names.
 - Support for Jira or Linear.
 - That Factory is only for Claude Code. Claude Code is what it runs today, so keep it out of the headline and the page title.
 - That your code never leaves your computer. Claude Code sends what it reads to Anthropic, and pull requests go to GitHub.
