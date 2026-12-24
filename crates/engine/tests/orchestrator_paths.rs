@@ -20,7 +20,7 @@ fn with_docs(rest: &str) -> String {
 }
 
 /// A board with card #7 waiting to start the build under `blueprint`, with an approved plan.
-fn board(blueprint: &str, orchestrator: bool) -> (Fakes, Engine) {
+fn board(blueprint: &str) -> (Fakes, Engine) {
     let fakes = Fakes::new();
     fakes.repo.put("factory.toml", &format!("{FACTORY}\n[limits]\nretries = 2\n"));
     fakes.repo.put("blueprint.toml", blueprint);
@@ -53,7 +53,7 @@ fn board(blueprint: &str, orchestrator: bool) -> (Fakes, Engine) {
     }
     fakes.agent.reviewer_finds_nothing();
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
-    engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: orchestrator }).unwrap();
+    engine.dispatch(Command::ConnectFolder { folder: "/repo".into() }).unwrap();
     (fakes, engine)
 }
 
@@ -85,7 +85,7 @@ fn timeline(engine: &Engine) -> String {
 
 #[test]
 fn the_orchestrator_takes_a_declared_path_and_the_reason_is_on_the_timeline() {
-    let (fakes, mut engine) = board(&with_docs(CHOICE), true);
+    let (fakes, mut engine) = board(&with_docs(CHOICE));
     built(&fakes, &mut engine);
     assert_eq!(phase(&engine), "Build");
 
@@ -109,7 +109,7 @@ fn refusals(engine: &Engine) -> Vec<String> {
 
 #[test]
 fn a_place_the_card_cannot_go_to_is_refused_and_recorded_even_before_the_work_is_done() {
-    let (fakes, mut engine) = board(&with_docs(CHOICE), true);
+    let (fakes, mut engine) = board(&with_docs(CHOICE));
 
     let (text, is_error) = take(&fakes, &mut engine, "Review", "Looks done.");
 
@@ -120,7 +120,7 @@ fn a_place_the_card_cannot_go_to_is_refused_and_recorded_even_before_the_work_is
 
 #[test]
 fn a_declared_path_is_not_taken_before_the_work_is_done() {
-    let (fakes, mut engine) = board(&with_docs(CHOICE), true);
+    let (fakes, mut engine) = board(&with_docs(CHOICE));
 
     let (text, is_error) = take(&fakes, &mut engine, "Docs", "Docs change.");
 
@@ -131,13 +131,13 @@ fn a_declared_path_is_not_taken_before_the_work_is_done() {
 /// Card #7 built and proved, in Checks.
 fn proved(fakes: &Fakes, engine: &mut Engine) {
     built(fakes, engine);
-    turn(fakes, engine, vec![Attempt::board("run_proving", json!({"card": 7}))]);
+    engine.dispatch(Command::RunProving { card: 7, repo: "/repo".into() }).unwrap();
     assert_eq!(phase(engine), "Checks");
 }
 
 #[test]
 fn the_orchestrator_does_not_send_checked_work_to_review_as_a_path() {
-    let (fakes, mut engine) = board(DEFAULT_BLUEPRINT, true);
+    let (fakes, mut engine) = board(DEFAULT_BLUEPRINT);
     proved(&fakes, &mut engine);
 
     let (text, is_error) = take(&fakes, &mut engine, "Review", "Nothing risky.");
@@ -148,7 +148,7 @@ fn the_orchestrator_does_not_send_checked_work_to_review_as_a_path() {
 
 #[test]
 fn the_orchestrator_reads_the_paths_and_their_conditions_on_the_card() {
-    let (fakes, mut engine) = board(&with_docs(CHOICE), true);
+    let (fakes, mut engine) = board(&with_docs(CHOICE));
     built(&fakes, &mut engine);
 
     let answer = turn(&fakes, &mut engine, vec![Attempt::board("read_card", json!({"card": 7}))]).remove(0).0;
@@ -162,19 +162,18 @@ fn the_orchestrator_reads_the_paths_and_their_conditions_on_the_card() {
 
 #[test]
 fn a_finished_card_with_a_choice_wakes_the_orchestrator_and_nothing_else_moves_it() {
-    let (fakes, mut engine) = board(&with_docs(CHOICE), true);
+    let (fakes, mut engine) = board(&with_docs(CHOICE));
     built(&fakes, &mut engine);
 
     assert!(engine.orchestrator_wanted());
     assert!(engine.start_follow_up(7, "/repo").unwrap().is_none());
-    let (text, is_error) = turn(&fakes, &mut engine, vec![Attempt::board("run_proving", json!({"card": 7}))]).remove(0);
-    assert!(is_error && text.contains("take_path"), "{text}");
+    assert!(engine.take_ready_jobs().jobs.iter().all(|j| j.card() != Some(7)));
     assert_eq!(phase(&engine), "Build");
 }
 
 #[test]
 fn when_no_condition_fits_it_asks_the_founder_and_the_card_stays_until_they_answer() {
-    let (fakes, mut engine) = board(&with_docs(CHOICE), true);
+    let (fakes, mut engine) = board(&with_docs(CHOICE));
     built(&fakes, &mut engine);
 
     turn(&fakes, &mut engine, vec![Attempt::board("ask_founder", json!({"card": 7, "question": "Neither fits: docs or checks?"}))]);
@@ -190,11 +189,11 @@ fn when_no_condition_fits_it_asks_the_founder_and_the_card_stays_until_they_answ
 
 #[test]
 fn a_failed_check_goes_back_to_be_fixed_whatever_the_orchestrator_says() {
-    let (fakes, mut engine) = board(DEFAULT_BLUEPRINT, true);
+    let (fakes, mut engine) = board(DEFAULT_BLUEPRINT);
     fakes.worktrees.script_check("cargo test", false, "boom");
     built(&fakes, &mut engine);
 
-    turn(&fakes, &mut engine, vec![Attempt::board("run_proving", json!({"card": 7}))]);
+    engine.dispatch(Command::RunProving { card: 7, repo: "/repo".into() }).unwrap();
     assert_eq!(phase(&engine), "Build", "{}", timeline(&engine));
 
     let (text, is_error) = take(&fakes, &mut engine, "Checks", "The failure is noise.");
@@ -204,7 +203,7 @@ fn a_failed_check_goes_back_to_be_fixed_whatever_the_orchestrator_says() {
 
 #[test]
 fn a_started_card_keeps_the_paths_it_started_with() {
-    let (fakes, mut engine) = board(&with_docs(CHOICE), true);
+    let (fakes, mut engine) = board(&with_docs(CHOICE));
     built(&fakes, &mut engine);
     fakes.repo.put("blueprint.toml", DEFAULT_BLUEPRINT);
     engine.dispatch(Command::ConnectRepo { repo: "me/app".into() }).unwrap();
@@ -223,8 +222,8 @@ fn plan_choice() -> String {
 }
 
 /// Card #1 in the plan phase with a proposed plan, which the founder approves.
-fn approve_plan_with_choice(orchestrator: bool) -> (Fakes, Engine, Vec<Event>) {
-    let (fakes, _) = board(&plan_choice(), orchestrator);
+fn approve_plan_with_choice() -> (Fakes, Engine, Vec<Event>) {
+    let (fakes, _) = board(&plan_choice());
     {
         let mut state = fakes.store.saved.lock().unwrap();
         state.cards[0].phase = Phase::new("Plan");
@@ -234,14 +233,14 @@ fn approve_plan_with_choice(orchestrator: bool) -> (Fakes, Engine, Vec<Event>) {
     }
     fakes.agent.reviewer_finds_nothing();
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
-    engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: orchestrator }).unwrap();
+    engine.dispatch(Command::ConnectFolder { folder: "/repo".into() }).unwrap();
     let events = engine.dispatch(Command::ApprovePlan { card: 7 }).unwrap();
     (fakes, engine, events)
 }
 
 #[test]
 fn an_approved_plan_with_a_choice_stays_in_the_plan_step_for_the_choice() {
-    let (fakes, mut engine, events) = approve_plan_with_choice(true);
+    let (fakes, mut engine, events) = approve_plan_with_choice();
     assert!(events.contains(&Event::PlanApproved { card: 7 }));
     assert_eq!(phase(&engine), "Plan");
 
@@ -254,7 +253,7 @@ fn an_approved_plan_with_a_choice_stays_in_the_plan_step_for_the_choice() {
 #[test]
 fn a_persons_step_with_a_choice_after_it_is_left_by_picking_where_it_goes() {
     let text = step(&step(DEFAULT_BLUEPRINT, "Sign-off", "who = \"you\"\ndo = \"Call the client.\""), "Docs", CHOICE);
-    let (fakes, _) = board(&text, true);
+    let (fakes, _) = board(&text);
     fakes.store.saved.lock().unwrap().cards[0].phase = Phase::new("Sign-off");
     fakes.store.saved.lock().unwrap().cards[0].waiting = false;
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
@@ -263,70 +262,22 @@ fn a_persons_step_with_a_choice_after_it_is_left_by_picking_where_it_goes() {
     assert!(refused.contains("Checks") && refused.contains("the change alters what a user reads"), "{refused}");
 }
 
-/// Card #7 built and proved in a project that lets the Orchestrator send the pull request, then
-/// its run resumed by the founder.
-fn resumed_after_passing(fakes: &Fakes, engine: &mut Engine) {
-    fakes.repo.put("factory.toml", &format!("{FACTORY}\n[autopilot]\nopen_pull_request = true\n"));
-    let turn_script = ScriptedRun::attempting("orch", vec![Attempt::board("start_worker", json!({"card": 7, "brief": "Build it."}))]);
-    fakes.agent.scripted.lock().unwrap().extend([turn_script, ScriptedRun::clean("w", &["built"], 0.1, 3)]);
-    engine.dispatch(Command::WakeOrchestrator { repo: "/repo".into() }).unwrap();
-    turn(fakes, engine, vec![Attempt::board("run_proving", json!({"card": 7}))]);
-    assert_eq!(phase(engine), "Checks");
-    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("w", &["changed"], 0.1, 3));
-    engine.dispatch(Command::ResumeRun { card: 7, repo: "/repo".into() }).unwrap();
-}
-
-#[test]
-fn work_done_after_a_pass_is_not_sent_to_review_until_it_is_proved_again() {
-    let (fakes, mut engine) = board(DEFAULT_BLUEPRINT, true);
-    resumed_after_passing(&fakes, &mut engine);
-
-    let (text, is_error) = turn(&fakes, &mut engine, vec![Attempt::board("open_pull_request", json!({"card": 7}))]).remove(0);
-
-    assert!(is_error, "{text}");
-    assert_eq!(phase(&engine), "Checks");
-    assert!(fakes.github.pull_requests().is_empty());
-
-    let (text, is_error) = turn(&fakes, &mut engine, vec![Attempt::board("run_proving", json!({"card": 7}))]).remove(0);
-    assert!(!is_error, "{text}");
-}
-
 #[test]
 fn a_step_without_a_condition_follows_without_judgment() {
-    for orchestrator in [true, false] {
-        let (fakes, mut engine) = board(&with_docs(""), orchestrator);
+    {
+        let (fakes, mut engine) = board(&with_docs(""));
         fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("s", &["built"], 0.1, 3));
 
         engine.dispatch(Command::StartRun { card: 7, repo: "/repo".into(), prompt: None }).unwrap();
 
-        assert_eq!(phase(&engine), "Docs", "orchestrator {orchestrator}");
+        assert_eq!(phase(&engine), "Docs");
         assert!(engine.state().cards[0].waiting);
     }
 }
 
 #[test]
-fn with_the_orchestrator_off_no_step_is_skipped_and_no_card_ends_early() {
-    let build = DEFAULT_BLUEPRINT.trim_end().to_string() + "\nend_when = \"nothing needed changing\"\n";
-    let (fakes, mut engine) = board(&step(&build, "Docs", CHOICE), false);
-    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("s", &["built"], 0.1, 3));
-
-    engine.dispatch(Command::StartRun { card: 7, repo: "/repo".into(), prompt: None }).unwrap();
-
-    assert_eq!((phase(&engine).as_str(), engine.state().cards[0].status), ("Docs", Status::Idle));
-    let log = timeline(&engine);
-    assert!(log.contains("nothing needed changing") && log.contains("is off"), "{log}");
-}
-
-#[test]
-fn with_the_orchestrator_off_an_approved_plan_goes_to_the_next_step_as_written() {
-    let (_fakes, engine, _) = approve_plan_with_choice(false);
-
-    assert_eq!((phase(&engine).as_str(), engine.state().cards[0].waiting), ("Spike", true));
-}
-
-#[test]
 fn skipping_the_last_step_never_skips_the_checks() {
-    let (fakes, mut engine) = board(&with_docs(CHOICE), true);
+    let (fakes, mut engine) = board(&with_docs(CHOICE));
     built(&fakes, &mut engine);
 
     let (text, is_error) = take(&fakes, &mut engine, "Checks", "No words changed.");
@@ -345,7 +296,7 @@ fn may_end() -> String {
 
 #[test]
 fn a_card_ends_early_where_the_step_says_so_and_delivers_nothing() {
-    let (fakes, mut engine) = board(&may_end(), true);
+    let (fakes, mut engine) = board(&may_end());
     built(&fakes, &mut engine);
     assert_eq!(phase(&engine), "Build", "whether it ends here is the Orchestrator's to judge");
 
@@ -358,7 +309,7 @@ fn a_card_ends_early_where_the_step_says_so_and_delivers_nothing() {
 
 #[test]
 fn a_card_does_not_end_early_where_the_step_does_not_say_so() {
-    let (fakes, mut engine) = board(&with_docs(CHOICE), true);
+    let (fakes, mut engine) = board(&with_docs(CHOICE));
     built(&fakes, &mut engine);
 
     let (text, is_error) = take(&fakes, &mut engine, "Done", "It is fine as it is.");
@@ -369,7 +320,7 @@ fn a_card_does_not_end_early_where_the_step_does_not_say_so() {
 
 #[test]
 fn the_orchestrator_sends_a_card_back_to_an_earlier_step_which_needs_new_work_there() {
-    let (fakes, mut engine) = board(&with_docs(CHOICE), true);
+    let (fakes, mut engine) = board(&with_docs(CHOICE));
     built(&fakes, &mut engine);
     take(&fakes, &mut engine, "Docs", "The help changes.");
     built(&fakes, &mut engine);
@@ -392,7 +343,7 @@ fn the_orchestrator_sends_a_card_back_to_an_earlier_step_which_needs_new_work_th
 
 #[test]
 fn going_back_to_the_plan_needs_the_plan_approved_again() {
-    let (fakes, mut engine) = board(DEFAULT_BLUEPRINT, true);
+    let (fakes, mut engine) = board(DEFAULT_BLUEPRINT);
     built(&fakes, &mut engine);
     let answer = turn(&fakes, &mut engine, vec![Attempt::board("read_card", json!({"card": 7}))]).remove(0).0;
     let card: serde_json::Value = serde_json::from_str(&answer).unwrap();

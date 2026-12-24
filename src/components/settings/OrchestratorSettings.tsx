@@ -5,20 +5,17 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Switch } from "@/components/ui/switch";
 import { EffortPicker, ModelPicker } from "@/components/AgentPickers";
 import { OrchestratorInstructionsDialog } from "@/components/OrchestratorInstructionsDialog";
 import { openProjectFileAt } from "@/components/ProjectSettingsView";
 import { SettingsGroup, SettingsSection } from "@/components/settings/SettingsSection";
 import { orchestrator, type AgentChoice, type OrchestratorState } from "@/lib/engine";
 import { message } from "@/lib/message";
-import { useOrchestrator } from "@/lib/orchestrator";
 
 export const agentState = (a: AgentChoice) => (!a.installed ? "Not installed" : !a.signed_in ? "Not signed in" : "Installed and signed in");
 
-/** The Orchestrator: whether it is on, which agent, model and effort it runs on, what it may spend, and its instructions. Workers are not affected. */
+/** The Orchestrator: which agent, model and effort it runs on, what it may spend, and its instructions. Workers are not affected. */
 export function OrchestratorSettings() {
-  const live = useOrchestrator();
   const [state, setState] = useState<OrchestratorState | null>(null);
   const [agents, setAgents] = useState<AgentChoice[]>([]);
   const [typed, setTyped] = useState("");
@@ -69,21 +66,11 @@ export function OrchestratorSettings() {
     void change(() => orchestrator.setLimit(usd), "Could not set the limit");
   };
 
-  const on = live.status?.enabled ?? false;
-
   return (
     <SettingsSection
       title="Orchestrator"
-      intro="An agent that directs the board: it drafts plans, starts a Worker on each ready card, runs the Checks and sends failures back. It never approves, merges or completes your tasks. Each look is a paid model run. These settings apply to the Orchestrator only, from its next wake; Workers use the ones in Project settings, under Agent and model."
+      intro="One agent that stays with the project. It is woken when something needs judgement, such as a choice, a question, a failed run or a message from you, and keeps its own notes between times. The board does the routine work without it. It never approves, merges or completes your tasks. Each turn is a paid model run. These settings apply to the Orchestrator only, from its next wake; Workers use the ones in Project settings, under Agent and model."
     >
-      <SettingsGroup title="Switch" id="orch-switch">
-        <label className="flex w-fit cursor-pointer items-center gap-3 text-sm">
-          <Switch checked={on} disabled={live.status === null || live.busy} onCheckedChange={live.set} aria-label="Orchestrator" />
-          <span className="font-medium">{on ? "On" : "Off"}</span>
-        </label>
-        <p className="max-w-[65ch] text-sm text-muted-foreground">Off until you turn it on. The same switch is on the Morning review.</p>
-      </SettingsGroup>
-
       <SettingsGroup title="Agent and model" id="orch-agent">
         <div className="flex flex-col gap-2">
           <Label htmlFor="orchestrator-agent">Agent</Label>
@@ -148,7 +135,7 @@ export function OrchestratorSettings() {
             </Button>
           </form>
           <p className="max-w-[65ch] text-sm text-muted-foreground">
-            Counts the Orchestrator&rsquo;s own runs only, not the Workers&rsquo;. When it is reached the Orchestrator stops and says so, and it runs again the next day (UTC) without you resetting anything. Workers are capped by the limits in the project file.
+            Counts the Orchestrator&rsquo;s own runs only, not the Workers&rsquo;. It starts at $5. When it is reached the Orchestrator stops, replies included, and runs again the next day (UTC); the board goes on with the routine work. Workers are capped by the limits in the project file.
           </p>
         </div>
       </SettingsGroup>

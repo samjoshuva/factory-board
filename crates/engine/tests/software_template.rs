@@ -1,9 +1,12 @@
 //! The software Template plans only what needs it: a typo fix and an unclear request take different
 //! routes to the same review and delivery, through the engine interface.
 
+mod support;
+
 use factory_board_engine::fakes::{Attempt, Fakes, ScriptedRun};
 use factory_board_engine::{Command, Engine, PlanDraft, ProofKind, TimelineKind};
 use serde_json::json;
+use support::run_on;
 
 const REPO: &str = "/repo";
 const FACTORY: &str = "[repo]\nbase_branch = \"main\"\n\n[[checks]]\nname = \"tests\"\ncommand = \"cargo test\"\n";
@@ -16,7 +19,7 @@ fn board() -> (Fakes, Engine) {
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
     engine.dispatch(Command::StandardSetup { repo: REPO.into(), template: "software".into() }).unwrap();
     engine.dispatch(Command::AcceptSetup { repo: REPO.into(), number: 1 }).unwrap();
-    engine.dispatch(Command::SetOrchestrator { repo: REPO.into(), enabled: true }).unwrap();
+    engine.dispatch(Command::ConnectFolder { folder: REPO.into() }).unwrap();
     engine.dispatch(Command::ConnectRepo { repo: "me/app".into() }).unwrap();
     (fakes, engine)
 }
@@ -66,7 +69,7 @@ fn route(engine: &Engine, id: u64) -> Vec<String> {
 
 fn build_and_prove(fakes: &Fakes, engine: &mut Engine, id: u64) {
     ok(fakes, engine, "start_worker", json!({"card": id, "brief": "Build it."}), worker("build"));
-    ok(fakes, engine, "run_proving", json!({ "card": id }), None);
+    engine.dispatch(Command::RunProving { card: id, repo: REPO.into() }).unwrap();
     assert_eq!(phase(engine, id), "Checks");
 }
 
@@ -111,11 +114,10 @@ fn review_findings_go_back_to_the_build_and_are_proved_again() {
     assert_eq!(phase(&engine, typo), "Build");
 
     // The earlier run does not count as the rework.
-    let (text, is_error) = call(&fakes, &mut engine, "run_proving", json!({ "card": typo }), None);
-    assert!(is_error && text.contains("not been reworked"), "{text}");
+    assert!(engine.dispatch(Command::RunProving { card: typo, repo: REPO.into() }).is_err());
     assert_eq!(phase(&engine, typo), "Build");
 
-    ok(&fakes, &mut engine, "resume_worker", json!({"card": typo, "feedback": "Fix the menu too."}), worker("build"));
-    ok(&fakes, &mut engine, "run_proving", json!({ "card": typo }), None);
+    fakes.agent.scripted.lock().unwrap().extend(worker("build"));
+    run_on(&mut engine);
     assert_eq!(phase(&engine, typo), "Checks");
 }

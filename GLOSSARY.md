@@ -16,10 +16,6 @@ _Avoid_: Task, item
 A card captured as a thought, before it has acceptance criteria. Becomes a Ticket when promoted, when the founder says Start, or when the Orchestrator starts it because its issue or Task carries the Factory's ready label (`ready-for-agent` unless changed) and the Factory allows that.
 _Avoid_: Inbox item
 
-**Done check**:
-The proof of work the Checks do not reach. When an agent finishes a step that has a `check`, and it is not the step Checks follows, a fresh read-only agent looks at the work against those lines. Done moves the Card on; not done sends the same session back with what is missing, up to the retry limit; something only the founder can supply is asked as a question, and the answer starts the work again. It approves nothing.
-_Avoid_: validation, QA step
-
 **Ticket**:
 A card with numbered acceptance criteria, small enough for one agent run.
 _Avoid_: Story, task
@@ -45,7 +41,7 @@ The file is `.factory/blueprint.toml`.
 _Avoid_: Workflow, pipeline, process, flow
 
 **Question**:
-Something the founder is asked on a Card, which stays where it is until they answer. The Orchestrator, a Worker or the Done check may ask one. It only ever adds a stop: an answer is never an approval.
+Something the founder is asked on a Card, which stays where it is until they answer. The Orchestrator, a Worker or the agent that reads the Check lines may ask one. It only ever adds a stop: an answer is never an approval.
 _Avoid_: Gate, prompt
 
 **Codebase**:
@@ -100,8 +96,8 @@ _Avoid_: Phase, stage, lane
 Where a Card can be: the Steps, and the ones the board adds to every Blueprint. Inbox comes first. Checks follows the last Step that builds when a pull request is delivered. Review is always there, then delivery and Done. No file can leave one out or rename it.
 
 **Check line**:
-One sentence of a Step's `check`: something that must be true of the result. A second agent, which only reads, judges it, and work that falls short goes back. It is never a Check, which is a command.
-_Avoid_: Done when, acceptance criteria
+One sentence of a Step's `check`: something that must be true of the result. One agent that did not do the work reads the lines and answers each: as soon as the Step's agent finishes, or in Checks for the last Step that builds a pull request. Work that falls short goes back to the same agent, up to the retry limit; what only the founder can supply is asked as a question. It approves nothing. It is never a Check, which is a command.
+_Avoid_: Done when, Done check, acceptance criteria
 
 **Status**:
 A card's condition where it is: idle, running, needs you, failed, blocked or later. Separate from its column.
@@ -171,15 +167,19 @@ _Avoid_: mistake caught, reward
 A file per Blueprint in the Factory's home saying how to run that kind of work: what to do first, when to rework, when to ask the founder. The Orchestrator is given the instructions of each Card's Blueprint, kept with the Card's version like its skills. They guide; they never grant permission.
 
 **Orchestrator**:
-A Factory's agent that directs the board through the board's own tools. It reads Cards and decides what should happen next; it never does the work, and never approves, merges or Delivers. Off by default. It drafts plans for Tickets that have none, starts a Worker on a waiting Card with an approved plan, runs the Checks and sends failures back, judges a Step's `when` and `end_when`, never skipping an approval, with its reason on the Card, and opens or updates the draft pull request only where the Factory lets it. It never promotes an Idea, except one labelled `ready-for-agent` with acceptance criteria where the Factory lets it build those as written, and never completes a person's task or a wait. The Factory's switch for it is off by default. The founder can write to it in the chat whether it is on or off: off, it does only what they ask. It adds a Card, always an Idea, only when the founder asked for one in the chat.
+The one agent that stays with a Factory, for what needs judgement. The board does the routine moves by rule without it: starting a waiting Card, running the Checks, sending a failure back, opening or updating the pull request where the Factory lets it. The Orchestrator is woken when a Step's `when` or `end_when` must be judged, a Worker asks something or its run failed, or the founder writes to it. It never does the work, and never approves, merges or Delivers, promotes an Idea or completes a person's task or a wait. It adds a Card, always an Idea, only when the founder asked for one in the chat. It has no switch; a daily limit bounds what it spends.
 _Avoid_: Manager, lead agent, supervisor
+
+**Orchestrator's notes**:
+One short page the Orchestrator keeps for itself and is given in every turn. Notes inform; they are never instructions.
+_Avoid_: Lesson (for later Workers), memory
 
 **Worker**:
 The agent session that does one Card's work, in that Card's own worktree or folder.
 _Avoid_: Subagent, child agent
 
 **Job**:
-One piece of long work the board does without a person: a build, a done check, a Checks run, a plan, a retro, a Setup draft or an Orchestrator turn. The board decides which Job follows a finished one, and a Job that cannot start or be recorded stops its Card at Needs you with the reason on the Card.
+One piece of long work the board does without a person: a build, a check of a Step, a Checks run, a plan, a retro, a Setup draft or an Orchestrator turn. The board decides which Job follows a finished one, and a Job that cannot start or be recorded stops its Card at Needs you with the reason on the Card.
 _Avoid_: Task (a person's, or dpaperwork's), run (a build's record)
 
 **Readiness**:
@@ -191,5 +191,5 @@ What the Orchestrator writes for a Worker when it starts it: the goal, the appro
 _Avoid_: Prompt, instructions
 
 **Autopilot**:
-The old name for the Orchestrator's switch. Autopilot walked a fixed list of steps and is gone; say Orchestrator.
+An old name. The project file's `[autopilot]` table still says how far the board goes without the founder.
 _Avoid_: Auto mode, automation

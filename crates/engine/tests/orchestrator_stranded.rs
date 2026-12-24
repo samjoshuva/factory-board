@@ -1,10 +1,13 @@
 //! A finished build is never left standing because a wake was lost, and the Orchestrator is not
 //! offered Cards it has no room to start.
 
+mod support;
+
 use factory_board_engine::fakes::{Attempt, Fakes, ScriptedRun};
 use factory_board_engine::blueprint::DEFAULT_BLUEPRINT;
 use factory_board_engine::{Card, CardKind, Command, Engine, Phase, Plan, PlanState, ProofKind, Status};
 use serde_json::json;
+use support::run_on;
 
 const FACTORY: &str = "[repo]\nbase_branch = \"main\"\n\n[[checks]]\nname = \"tests\"\ncommand = \"cargo test\"\n";
 
@@ -49,7 +52,7 @@ fn board(limits: &str) -> (Fakes, Engine) {
     }
     fakes.agent.reviewer_finds_nothing();
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
-    engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: true }).unwrap();
+    engine.dispatch(Command::ConnectFolder { folder: "/repo".into() }).unwrap();
     (fakes, engine)
 }
 
@@ -58,30 +61,6 @@ fn turn(fakes: &Fakes, engine: &mut Engine, calls: Vec<Attempt>) -> Vec<(String,
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::attempting("orch", calls));
     engine.dispatch(Command::WakeOrchestrator { repo: "/repo".into() }).unwrap();
     fakes.agent.replies()[before..].iter().map(|r| (r.text.clone(), r.is_error)).collect()
-}
-
-fn unproved_wakes(engine: &Engine) -> usize {
-    engine.state().orchestrator.wakes.iter().filter(|w| w.text.contains("nothing has proved it yet")).count()
-}
-
-#[test]
-fn a_finished_build_nobody_proved_wakes_the_orchestrator_once_even_after_its_wake_was_spent() {
-    let (fakes, mut engine) = board("");
-    let orchestrator = ScriptedRun::attempting("orch", vec![Attempt::board("start_worker", json!({"card": 7, "brief": "Build it."}))]);
-    fakes.agent.scripted.lock().unwrap().extend([orchestrator, ScriptedRun::clean("w", &["built"], 0.1, 3)]);
-    engine.dispatch(Command::WakeOrchestrator { repo: "/repo".into() }).unwrap();
-    // A turn that reads the board and ends without proving it spends every wake it was given.
-    turn(&fakes, &mut engine, vec![Attempt::board("read_board", json!({}))]);
-    assert!(engine.state().orchestrator.wakes.is_empty(), "{:?}", engine.state().orchestrator.wakes);
-
-    engine.dispatch(Command::CheckBoard).unwrap();
-    assert_eq!(unproved_wakes(&engine), 1);
-    let text = engine.state().orchestrator.wakes.iter().find(|w| w.text.contains("nothing has proved")).unwrap().text.clone();
-    assert!(text.contains("#7"), "{text}");
-
-    // Told once: another pass adds nothing.
-    engine.dispatch(Command::CheckBoard).unwrap();
-    assert_eq!(unproved_wakes(&engine), 1);
 }
 
 #[test]
@@ -97,63 +76,94 @@ fn it_is_not_offered_cards_to_start_when_there_is_no_room() {
     assert!(full.contains("\"free_slots\":0") && full.contains("\"can_start_now\":[]"), "{full}");
 }
 
-/// A board where the routine moves are the rules', with the Orchestrator on and nothing for it to do.
-fn by_rules() -> (Fakes, Engine) {
-    let (fakes, mut engine) = board("[autopilot]\nroutine_by_rules = true\n\n[limits]\nconcurrency = 2\n");
-    let mut agent = fakes.agent.scripted.lock().unwrap();
-    agent.push(ScriptedRun::clean("w", &["built"], 0.1, 3));
-    agent.push(ScriptedRun::judging(&[(1, factory_board_engine::Verdict::Shows, "ok")], 0.0));
-    drop(agent);
+fn builds(fakes: &Fakes, n: usize) {
     fakes.agent.reviewer_finds_nothing();
-    // Spend what the turn the founder turning it on would start; it has nothing to do.
-    engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: true }).unwrap();
-    engine.state().orchestrator.wakes.len();
-    (fakes, engine)
-}
-
-#[test]
-fn by_the_rules_a_planned_card_is_started_built_and_proved_with_no_orchestrator_turn() {
-    let (fakes, mut engine) = by_rules();
-
-    let ready = engine.take_ready_jobs();
-    // Both planned cards may start, two slots: both are started, none by the Orchestrator.
-    assert_eq!(ready.jobs.len(), 2, "{:?}", ready.jobs.len());
-    let mut job = ready.jobs.into_iter().next().unwrap();
-    let mut chain = 0;
-    loop {
-        let report = job.execute(&mut |_| {}, &mut |_| vec![]);
-        let finished = engine.finish_job(&job, report).unwrap();
-        chain += 1;
-        match finished.next.into_iter().next() {
-            Some(next) => job = next,
-            None => break,
-        }
+    let mut scripted = fakes.agent.scripted.lock().unwrap();
+    for _ in 0..n {
+        scripted.push(ScriptedRun::clean("w", &["built"], 0.1, 3));
     }
+}
 
-    assert!(chain >= 2, "the build was followed by proving: {chain}");
-    assert!(engine.state().proving.get(&7).is_some_and(|p| !p.runs.is_empty()), "card 7 was proved");
-    assert!(engine.state().orchestrator.last_turn_at.is_none(), "no Orchestrator turn ran");
-    let _ = fakes;
-    assert!(
-        !engine.state().orchestrator.wakes.iter().any(|w| w.text.contains("finished")),
-        "a finished Worker is not news by the rules: {:?}",
-        engine.state().orchestrator.wakes
-    );
+fn orchestrator_turns(fakes: &Fakes) -> usize {
+    fakes.agent.requests.lock().unwrap().iter().filter(|r| r.card == factory_board_engine::ORCHESTRATOR_RUN).count()
 }
 
 #[test]
-fn by_the_rules_a_finished_build_nobody_proved_is_proved_by_the_board_not_announced() {
-    let (fakes, mut engine) = by_rules();
-    let ready = engine.take_ready_jobs();
-    // The build ends while the file does not yet say "by the rules" (the wake is lost, as when the
-    // Orchestrator was switched off), and the proving that would follow is never started.
-    fakes.repo.put("factory.toml", FACTORY);
-    let build = ready.jobs.into_iter().find(|j| j.card() == Some(7)).unwrap();
+fn approved_cards_are_started_built_and_checked_with_no_orchestrator_turn() {
+    let (fakes, mut engine) = board("[limits]\nconcurrency = 2\n");
+    builds(&fakes, 2);
+
+    run_on(&mut engine);
+
+    for card in [7, 8] {
+        assert!(engine.state().proving[&card].runs[0].passed, "{card}");
+        assert_eq!(engine.state().cards.iter().find(|c| c.id == card).unwrap().status, Status::NeedsYou, "waits for the person");
+    }
+    assert_eq!(orchestrator_turns(&fakes), 0);
+}
+
+#[test]
+fn a_failed_check_sends_the_work_back_and_stops_at_the_limit_with_no_orchestrator_turn() {
+    let (fakes, mut engine) = board("[limits]\nconcurrency = 1\nretries = 1\n");
+    fakes.worktrees.script_check("cargo test", false, "error: broken");
+    engine.dispatch(Command::SetLater { card: 8, later: true }).unwrap();
+    builds(&fakes, 2);
+
+    run_on(&mut engine);
+
+    let requests = fakes.agent.requests.lock().unwrap().clone();
+    let work: Vec<_> = requests.iter().filter(|r| r.card == 7 && !r.gate.read_only).collect();
+    assert_eq!(work.len(), 2, "one retry");
+    assert_eq!(work[1].resume_session.as_deref(), Some("w"), "the same session carries on");
+    assert!(work[1].prompt.contains("error: broken"), "{}", work[1].prompt);
+    assert!(engine.state().proving[&7].stopped.as_deref().unwrap().contains("retry limit"));
+    assert_eq!(orchestrator_turns(&fakes), 0);
+}
+
+#[test]
+fn a_finished_build_whose_checks_never_started_is_checked_by_the_board() {
+    let (fakes, mut engine) = board("[limits]\nconcurrency = 1\n");
+    builds(&fakes, 1);
+    // The app closed between the build and its checks.
+    let build = engine.take_ready_jobs().jobs.remove(0);
     let report = build.execute(&mut |_| {}, &mut |_| vec![]);
-    let _lost = engine.finish_job(&build, report).unwrap();
-    fakes.repo.put("factory.toml", &format!("{FACTORY}\n[autopilot]\nroutine_by_rules = true\n"));
+    engine.finish_job_alone(&build, report).unwrap();
+    let mut engine = Engine::new(fakes.ports(200)).unwrap();
+    engine.dispatch(Command::SetLater { card: 8, later: true }).unwrap();
 
-    let again = engine.take_ready_jobs();
+    run_on(&mut engine);
 
-    assert!(again.jobs.iter().any(|j| j.card() == Some(7)), "the board proves it itself");
+    assert!(engine.state().proving[&7].runs[0].passed);
+}
+
+#[test]
+fn a_failed_run_is_news_for_the_orchestrator_and_a_clean_one_is_not() {
+    let (fakes, mut engine) = board("[limits]\nconcurrency = 1\n");
+    let mut crashed = ScriptedRun::clean("w", &[], 0.1, 1);
+    crashed.outcome = factory_board_engine::ports::RunOutcome::Failed { reason: "it crashed".into() };
+    fakes.agent.scripted.lock().unwrap().push(crashed);
+    engine.dispatch(Command::StartRun { card: 7, repo: "/repo".into(), prompt: None }).unwrap();
+    assert!(engine.state().orchestrator.wakes.iter().any(|w| w.text.contains("#7") && w.text.contains("failed")));
+}
+
+#[test]
+fn a_board_from_before_it_was_always_there_loads_and_gets_the_daily_limit() {
+    let (fakes, _) = board("");
+    let mut saved = serde_json::to_value(fakes.store.saved.lock().unwrap().clone()).unwrap();
+    saved["orchestrator"]["enabled"] = json!(false);
+    saved["orchestrator"]["settings"]["daily_limit_usd"] = json!(null);
+    *fakes.store.saved.lock().unwrap() = serde_json::from_value(saved.clone()).unwrap();
+    assert_eq!(Engine::new(fakes.ports(100)).unwrap().orchestrator_status().daily_limit_usd, Some(5.0));
+
+    // Clearing the limit is the founder's choice, and it is kept.
+    saved["orchestrator"].as_object_mut().unwrap().remove("enabled");
+    *fakes.store.saved.lock().unwrap() = serde_json::from_value(saved).unwrap();
+    assert_eq!(Engine::new(fakes.ports(100)).unwrap().orchestrator_status().daily_limit_usd, None);
+}
+
+#[test]
+fn a_project_file_that_still_sets_the_old_rule_loads() {
+    let (fakes, mut engine) = board("[autopilot]\nroutine_by_rules = true\n");
+    builds(&fakes, 1);
+    assert_eq!(engine.take_ready_jobs().jobs.len(), 1);
 }

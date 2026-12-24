@@ -46,7 +46,7 @@ fn ready_card(fakes: &Fakes, id: u64, body: &str) {
 fn engine_on(fakes: &Fakes, limits: &str) -> Engine {
     fakes.repo.put("factory.toml", &toml(limits));
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
-    engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: true }).unwrap();
+    engine.dispatch(Command::ConnectFolder { folder: "/repo".into() }).unwrap();
     engine
 }
 
@@ -343,7 +343,6 @@ fn a_run_the_founder_starts_afresh_is_no_workers() {
 
     engine.dispatch(Command::StartRun { card: 1, repo: "/repo".into(), prompt: None }).unwrap();
 
-    assert!(fakes.agent.requests.lock().unwrap().last().unwrap().tools.is_empty());
     assert_eq!(engine.card_page(1).unwrap().run.unwrap().brief, None);
 }
 

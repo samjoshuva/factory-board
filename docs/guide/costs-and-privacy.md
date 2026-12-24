@@ -11,7 +11,7 @@ These use your account:
 
 - Planning, building, the criteria check and the reviewer.
 - Drafting or changing your setup.
-- Each look by the Orchestrator.
+- Each time the Orchestrator wakes or answers you.
 - Retros.
 
 Running your tests, taking screenshots, merging and using a ready-made way of working do not.

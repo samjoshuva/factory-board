@@ -48,7 +48,7 @@ fn board(blueprint: &str, retries: u32) -> (Fakes, Engine) {
     }
     fakes.agent.reviewer_finds_nothing();
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
-    engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: true }).unwrap();
+    engine.dispatch(Command::ConnectFolder { folder: "/repo".into() }).unwrap();
     (fakes, engine)
 }
 
@@ -59,11 +59,6 @@ fn call(fakes: &Fakes, engine: &mut Engine, tool: &str, input: serde_json::Value
     engine.dispatch(Command::WakeOrchestrator { repo: "/repo".into() }).unwrap();
     let reply = &fakes.agent.replies()[before];
     (reply.text.clone(), reply.is_error)
-}
-
-fn ok(fakes: &Fakes, engine: &mut Engine, tool: &str, input: serde_json::Value) {
-    let (text, is_error) = call(fakes, engine, tool, input);
-    assert!(!is_error, "{tool}: {text}\n{}", timeline(engine));
 }
 
 fn start(fakes: &Fakes, engine: &mut Engine) {
@@ -154,11 +149,11 @@ fn a_failed_check_is_a_return_and_stops_the_card_at_the_limit() {
     let (fakes, mut engine) = board(DEFAULT_BLUEPRINT, 1);
     fakes.worktrees.script_check("cargo test", false, "boom");
     start(&fakes, &mut engine);
-    ok(&fakes, &mut engine, "run_proving", json!({"card": 7}));
+    engine.dispatch(Command::RunProving { card: 7, repo: "/repo".into() }).unwrap();
     assert_eq!(phase(&engine), "Build");
     resume(&fakes, &mut engine);
 
-    ok(&fakes, &mut engine, "run_proving", json!({"card": 7}));
+    engine.dispatch(Command::RunProving { card: 7, repo: "/repo".into() }).unwrap();
 
     assert_eq!((phase(&engine).as_str(), status(&engine)), ("Checks", Status::NeedsYou), "{}", timeline(&engine));
     let stopped = engine.state().proving[&7].stopped.clone().unwrap();
@@ -176,10 +171,10 @@ fn rebuilt(fakes: &Fakes, engine: &mut Engine) {
 fn a_founders_own_move_never_meets_the_limit() {
     let (fakes, mut engine) = board(DEFAULT_BLUEPRINT, 1);
     start(&fakes, &mut engine);
-    ok(&fakes, &mut engine, "run_proving", json!({"card": 7}));
+    engine.dispatch(Command::RunProving { card: 7, repo: "/repo".into() }).unwrap();
     for _ in 0..3 {
         rebuilt(&fakes, &mut engine);
-        ok(&fakes, &mut engine, "run_proving", json!({"card": 7}));
+        engine.dispatch(Command::RunProving { card: 7, repo: "/repo".into() }).unwrap();
         assert_eq!(phase(&engine), "Checks", "{}", timeline(&engine));
         assert!(engine.state().proving[&7].stopped.is_none());
     }

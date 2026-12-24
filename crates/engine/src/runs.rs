@@ -346,7 +346,7 @@ impl PreparedRun {
             | AgentMessage::Retro(_)
             | AgentMessage::Setup(_)
             | AgentMessage::Scores(_)
-            | AgentMessage::Verdicts(_) | AgentMessage::Done(_)
+            | AgentMessage::Verdicts(_)
             | AgentMessage::Review(_)
             | AgentMessage::ModelRejected => true,
             // A Worker holds one tool, and the run answers it: the report goes on the card when
@@ -668,8 +668,7 @@ impl Engine {
             None if resume => self.state.runs.get(&card).and_then(|r| r.brief.clone()),
             None => None,
         };
-        // With the Orchestrator off a Worker can still ask: its question goes to the person.
-        let tools: Vec<crate::Tool> = if kept_brief.is_some() || !self.state.orchestrator.enabled { crate::Actor::Worker { card }.tools().to_vec() } else { vec![] };
+        let tools: Vec<crate::Tool> = crate::Actor::Worker { card }.tools().to_vec();
         policy.board_tools = tools.iter().map(|t| t.full_name()).collect();
         let mut next = self.state.clone();
         Self::mark_answers_delivered(&mut next, card);
@@ -800,10 +799,10 @@ impl Engine {
             self.record(&mut next, card, TimelineKind::RunProgress, line.clone());
         }
         self.ledger_push(&mut next, card, crate::LedgerKind::Build, spent, turns);
-        // A Worker that finished (or failed) is news for the Orchestrator. One the usage limit
-        // stopped is neither: it goes on by itself.
-        if limited.is_none() && next.runs.get(&card).is_some_and(|r| r.brief.is_some()) && !self.routine_by_rules() {
-            self.wake_for(&mut next, format!("Card #{card}: its Worker finished a run."), false);
+        // A clean build goes on by the board's rules. What to do about a failed one is a judgement.
+        // One the usage limit stopped is neither: it goes on by itself.
+        if limited.is_none() && next.runs.get(&card).is_some_and(|r| r.state == RunState::Failed) {
+            self.wake_for(&mut next, format!("Card #{card}: its Worker's run failed. Read it, then resume_worker, or ask_founder if a person must fix something first."), false);
         }
         let now = self.ports.clock.now_unix();
         for text in &report.worker_reports {
@@ -876,7 +875,7 @@ impl Engine {
         // What the Worker still has to hear from the founder comes before any check of the work.
         let waits = state == RunState::Completed && building && self.worker_waits(&mut next, card);
         // Work nothing else proves is checked before the card goes anywhere.
-        let check = !waits && state == RunState::Completed && building && next.cards.iter().any(|c| c.id == card && next.unproven_done_when(c).is_some());
+        let check = !waits && state == RunState::Completed && building && next.cards.iter().any(|c| c.id == card && next.checked_here(c).is_some());
         if let Some(r) = next.runs.get_mut(&card) {
             r.check_due = check;
         }
@@ -922,6 +921,10 @@ impl Engine {
         // Refused, at the card's limit on returns for one: it stays for the founder.
         if moved.iter().any(|e| matches!(e, crate::Event::MoveRefused { .. })) {
             return Ok(None);
+        }
+        let mut state = self.state.clone();
+        if self.settle_own_question(&mut state, card, "its checks started").is_ok() {
+            self.commit(state)?;
         }
         self.prepare_proving(card, repo).map(Some)
     }

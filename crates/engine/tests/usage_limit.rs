@@ -1,7 +1,6 @@
 //! Claude's usage limit: every agent run that can meet it is paused, not failed, and carries on by
 //! itself once the limit has reset. Each reopened `Engine` is also a restart of the app.
 
-use factory_board_engine::done_check::{DoneAnswer, DoneState};
 use factory_board_engine::fakes::{Attempt, Fakes, ScriptedRun};
 use factory_board_engine::ports::{AgentMessage, RunOutcome};
 use factory_board_engine::{
@@ -162,7 +161,6 @@ fn work_asked_for_during_the_pause_is_kept_and_started_a_few_at_a_time() {
     assert!(engine.dispatch(Command::PlanCard { card: 9, repo: REPO.into() }).is_err());
     assert_eq!((runs_of(&fakes, 8), runs_of(&fakes, 9)), (0, 0));
     assert_eq!(engine.kanban().usage.held, [7, 8, 9]);
-    assert!(engine.build_candidates(REPO).unwrap().is_empty());
 
     let draft = PlanDraft { summary: "Add export".into(), proof_kinds: vec![ProofKind::None], pr_group: vec![], ..Default::default() };
     script(&fakes, [built("s1"), built("s2"), ScriptedRun::planning("p", draft)]);
@@ -216,7 +214,7 @@ fn proving_stopped_by_the_limit_spends_no_retry_and_runs_again() {
 
 fn orchestrated(fakes: &Fakes, now: u64) -> Engine {
     let mut engine = open(fakes, now);
-    engine.dispatch(Command::SetOrchestrator { repo: REPO.into(), enabled: true }).unwrap();
+    engine.dispatch(Command::ConnectFolder { folder: REPO.into() }).unwrap();
     engine
 }
 
@@ -268,8 +266,6 @@ fn a_worker_at_the_limit_is_left_to_carry_on_and_is_no_news_to_the_orchestrator(
 
     script(&fakes, [built("s1")]);
     assert_eq!(carry_on(&mut engine), [7]);
-    assert!(engine.directed_by_orchestrator(7), "still its Worker");
-    assert!(engine.orchestrator_wanted(), "a finished run is news");
 }
 
 #[test]
@@ -326,7 +322,7 @@ fn the_founder_can_end_the_pause() {
 }
 
 #[test]
-fn a_done_check_at_the_limit_is_still_due() {
+fn a_step_check_at_the_limit_is_still_due() {
     const NOTES: &str = "/notes";
     const FLOW: &str = "version = 2\n\n[blueprints.letter]\n\n[[blueprints.letter.steps]]\nname = \"Reply\"\ncheck = [\"reply.txt answers the letter\"]\n";
     let fakes = Fakes::new();
@@ -341,8 +337,8 @@ fn a_done_check_at_the_limit_is_still_due() {
     engine.dispatch(Command::RunChain { card, repo: NOTES.into(), prompt: None, resume: false }).unwrap();
     assert_eq!((status(&engine, card), engine.state().cards[0].phase.to_string()), (Status::Idle, "Reply".into()));
 
-    let done = DoneAnswer { verdict: DoneState::Done, reason: "all there".into() };
-    script(&fakes, [ScriptedRun { messages: vec![AgentMessage::Done(done)], outcome: RunOutcome::Completed, attempts: vec![] }]);
+    let done = vec![factory_board_engine::ItemScore { number: 1, pass: true, reason: "all there".into(), ask: None }];
+    script(&fakes, [ScriptedRun { messages: vec![AgentMessage::Scores(done)], outcome: RunOutcome::Completed, attempts: vec![] }]);
     let mut engine = open(&fakes, AFTER);
     assert_eq!(carry_on(&mut engine), [card]);
     assert_eq!(engine.state().cards[0].phase, "Review");

@@ -23,7 +23,7 @@ fn card(fakes: &Fakes, id: u64, status: Status) {
 fn engine_on(fakes: &Fakes) -> Engine {
     fakes.repo.put("factory.toml", "[repo]\nbase_branch = \"main\"\n");
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
-    engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: true }).unwrap();
+    engine.dispatch(Command::ConnectFolder { folder: "/repo".into() }).unwrap();
     engine
 }
 
@@ -60,17 +60,16 @@ fn an_instruction_is_recorded_wakes_it_and_is_still_honoured_in_later_turns() {
 }
 
 #[test]
-fn an_instruction_given_while_it_is_off_is_kept_and_an_empty_one_is_refused() {
+fn an_instruction_given_before_a_project_is_open_is_kept_and_an_empty_one_is_refused() {
     let fakes = Fakes::new();
     fakes.repo.put("factory.toml", "[repo]\nbase_branch = \"main\"\n");
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
 
     assert!(engine.dispatch(Command::SendInstruction { text: "  ".into() }).is_err());
     engine.dispatch(Command::SendInstruction { text: "Login first".into() }).unwrap();
-    assert!(!engine.orchestrator_wanted());
     assert_eq!(engine.orchestrator_messages().len(), 1);
 
-    engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: true }).unwrap();
+    engine.dispatch(Command::ConnectFolder { folder: "/repo".into() }).unwrap();
     turn(&fakes, &mut engine, vec![Attempt::board("read_board", json!({}))]);
     assert!(last_prompt(&fakes).contains("Login first"));
 }
@@ -177,10 +176,9 @@ fn an_instruction_it_cannot_act_on_is_answered_on_the_board_with_its_closing_wor
 #[test]
 fn a_turn_the_founder_did_not_ask_for_adds_no_message() {
     let fakes = Fakes::new();
+    let news = factory_board_engine::Wake { at: 1, text: "The run on card #1 failed.".into(), founder: false, chat: false };
+    fakes.store.saved.lock().unwrap().orchestrator.wakes.push(news);
     let mut engine = engine_on(&fakes);
-    engine.dispatch(Command::ConnectRepo { repo: "me/app".into() }).unwrap();
-    fakes.github.file_issue("Add export", "Text", &["inbox"]);
-    engine.dispatch(Command::Sync).unwrap();
     assert!(engine.orchestrator_wanted());
     ending(&fakes, &mut engine, "Nothing to do.", vec![]);
     assert!(replies(&engine).is_empty());

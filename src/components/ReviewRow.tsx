@@ -236,6 +236,8 @@ export interface ReviewRowProps {
   band: BandKey;
   /** What the Project is missing that holds this Card, when it is held. */
   waits?: string[];
+  /** Why nothing is running on a started card. */
+  why?: string;
   /** Ready only: position and reorder callbacks. */
   ready?: {
     index: number;
@@ -247,7 +249,7 @@ export interface ReviewRowProps {
 }
 
 /** One dense row: number, kind, title, status with its label, age, and the decision inline. */
-export function ReviewRow({ card, since, band, waits, ready }: ReviewRowProps) {
+export function ReviewRow({ card, since, band, waits, why, ready }: ReviewRowProps) {
   const [density] = useDensity();
   const compact = density === "compact";
   const { focusedId } = useUi();
@@ -258,7 +260,7 @@ export function ReviewRow({ card, since, band, waits, ready }: ReviewRowProps) {
   const [denying, setDenying] = useState(false);
   const [promoting, setPromoting] = useState(false);
   const focused = focusedId === card.id;
-  const reason = waits ? `Waits for the Project: ${waits.join(", ")}.` : !compact ? reasonOf(card, page, stage) : null;
+  const reason = waits ? `Waits for the Project: ${waits.join(", ")}.` : why ?? (!compact ? reasonOf(card, page, stage) : null);
   const inboxIdea = band === "inbox_ideas";
 
   return (
@@ -303,7 +305,8 @@ export function ReviewRow({ card, since, band, waits, ready }: ReviewRowProps) {
           {decides && !page && <Skeleton className="h-8 w-36" />}
           {page && decides && <Decisions card={card} page={page} onDeny={() => setDenying(true)} />}
           {band === "running" && stage === "building" && <StopRunButton cardId={card.id} />}
-          {page && (inboxIdea || band === "ready") && <StartButton page={page} variant="outline" />}
+          {/* A card that starts by itself is not offered a second Start; a stalled one is. */}
+          {page && (inboxIdea || (band === "ready" && !why) || (band === "needs_you" && why)) && <StartButton page={page} variant="outline" />}
           {inboxIdea && (
             <Button size="sm" variant="ghost" data-key="promote" aria-label={`Promote to ticket, ${cardRef(card.id)}`} onClick={() => setPromoting((p) => !p)} aria-expanded={promoting}>
               Add criteria

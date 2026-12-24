@@ -267,10 +267,10 @@ impl BoardState {
     }
 
     /// The one way forward from `from`. None when the Orchestrator has a condition to judge: the
-    /// board never judges it. With the Orchestrator off no step is skipped and no card ends early.
+    /// board never judges it.
     fn pick(&self, flow: &Blueprint, from: Option<usize>) -> Option<Dest> {
         let paths = flow.onward(from);
-        if self.orchestrator.enabled && paths.len() > 1 {
+        if paths.len() > 1 {
             return None;
         }
         paths.iter().find(|p| p.to != PathTo::Finished).map(|p| Self::path_dest(flow, p))
@@ -278,7 +278,7 @@ impl BoardState {
 
     /// Whether where the card goes next is the Orchestrator's to judge.
     pub(crate) fn has_choice(&self, card: &Card) -> bool {
-        self.orchestrator.enabled && self.next_paths(card).len() > 1
+        self.next_paths(card).len() > 1
     }
 
     /// The place after the card's own. None when there is a choice to make.
@@ -618,10 +618,6 @@ impl Engine {
             self.wake_for(next, news, false);
             return vec![];
         }
-        if let Some(when) = next.end_when(&c).filter(|_| !next.orchestrator.enabled) {
-            let text = format!("{} can end a card when {when}. The Orchestrator, which judges that, is off, so the card goes on. Move it to Done yourself if it should stop here.", c.phase);
-            self.record(next, card, TimelineKind::Decision, text);
-        }
         let Some(to) = next.next_dest(&c).filter(|_| c.status == crate::Status::Idle) else { return vec![] };
         // Work that nothing checks goes straight to the person who judges it. This puts it in
         // front of them and approves nothing.
@@ -643,7 +639,6 @@ impl Engine {
             TimelineKind::Moved { from: from.clone(), to: to.clone(), by: crate::Mover::Agent },
             format!("Moved from {from} to {to}: the work in {from} is done"),
         );
-        self.wake_for(next, format!("Card #{card} moved on to {to}."), false);
         vec![crate::Event::CardMoved { card, from, to, by: crate::Mover::Agent }]
     }
 
@@ -656,12 +651,8 @@ impl Engine {
             next.put_card(card, &dest);
             return true;
         }
-        if next.orchestrator.enabled {
-            let news = format!("Card #{card} is a Ticket in the Inbox waiting to be routed: read_card, then take_path, or ask_founder if none fits.");
-            self.wake_for(next, news, false);
-        } else {
-            self.wait_for_pick(next, &c);
-        }
+        let news = format!("Card #{card} is a Ticket in the Inbox waiting to be routed: read_card, then take_path, or ask_founder if none fits.");
+        self.wake_for(next, news, false);
         false
     }
 
@@ -691,12 +682,6 @@ impl Engine {
         );
         let text = format!("No plan: this goes straight to {}, so the Ticket is built as written.", to.phase);
         self.record(next, card, TimelineKind::Decision, text);
-    }
-
-    /// Stop a card for the founder, saying where it can go.
-    pub(crate) fn wait_for_pick(&self, next: &mut BoardState, card: &Card) {
-        let text = format!("{} can lead to {}. Pick where this goes: move it there.", card.phase, next.choice_words(card));
-        self.stop_for_founder(next, card, text);
     }
 
     /// The work in a step you approve is done: the card stops there for you.

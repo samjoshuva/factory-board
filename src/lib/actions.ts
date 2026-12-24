@@ -56,51 +56,18 @@ export function useActions() {
     return null;
   }, []);
 
-  /**
-   * Set going whatever can start on a card that has just become a Ticket: a plan is drafted, a
-   * build starts. Neither is the founder's approval of anything. The Orchestrator, when it is on,
-   * starts its own work.
-   */
-  const goOn = useCallback(
-    async (card: number) => {
-      const page = await engine.cardPage(card);
-      const columns = (await engine.kanban(page.blueprint ?? undefined)).columns;
-      const landed = stageIn(columns, page.card);
-      // With more than one way on, the card waits in the Inbox for one to be picked.
-      if (landed === "inbox") {
-        toast.message(`${cardRef(card)} needs a path`, { description: "Open the card and move it where it should go." });
-        return;
-      }
-      const plan = landed === "planning" && !page.plan;
-      const build = (landed === "waiting" || landed === "building") && !page.run;
-      if ((!plan && !build) || page.card.status === "running" || (await engine.orchestratorEnabled())) return;
-      // Without a project folder the agent has nowhere to run.
-      const repo = repoForRun();
-      if (!repo) {
-        toast.message(`${cardRef(card)} is waiting`, {
-          description: "Connect the project's folder, then start it from the card.",
-          action: { label: "Connect a project", onClick: () => openSettings("project") },
-        });
-        return;
-      }
-      await attempt(
-        card,
-        () => (plan ? engine.planCard(card, repo) : engine.startRun(card, repo, null, false)),
-        plan
-          ? { title: `Drafting a plan for ${cardRef(card)}`, description: "It appears under Needs you when ready." }
-          : { title: `Working on ${cardRef(card)}`, description: "You will see it under Needs you when it is ready." },
-        `Could not start ${cardRef(card)}`,
-        "Open the card and press Start.",
-      );
-    },
-    [attempt],
-  );
+  /** With more than one way on, a new Ticket waits in the Inbox for one to be picked. */
+  const needsPath = useCallback(async (card: number) => {
+    const page = await engine.cardPage(card);
+    const columns = (await engine.kanban(page.blueprint ?? undefined)).columns;
+    if (stageIn(columns, page.card) === "inbox") toast.message(`${cardRef(card)} needs a path`, { description: "Open the card and move it where it should go." });
+  }, []);
 
   return useMemo(
     () => ({
       needRepo,
       approvePlan: (card: number) =>
-        attempt(card, () => engine.approvePlan(card), { title: `Plan approved for ${cardRef(card)}`, description: "The card is Ready to build." }, `Could not approve the plan for ${cardRef(card)}`, "Nothing changed; try again."),
+        attempt(card, () => engine.approvePlan(card), { title: `Plan approved for ${cardRef(card)}`, description: "It is built as soon as there is room." }, `Could not approve the plan for ${cardRef(card)}`, "Nothing changed; try again."),
       completeTask: (card: number) =>
         attempt(card, () => engine.completeTask(card), { title: `Task done for ${cardRef(card)}`, description: "The card moved on." }, `Could not mark the task done for ${cardRef(card)}`, "Nothing changed; try again."),
       useCurrentBlueprint: (card: number) =>
@@ -157,7 +124,7 @@ export function useActions() {
           if (refused) {
             toast.dismiss(notice);
             const conflicts = /conflict/i.test(refused.reason ?? "");
-            // With the Orchestrator on, the engine has already sent the work back.
+            // The engine has already sent the work back.
             if (conflicts && !(await engine.cardPage(card)).conflicted) {
               toast.info(`Pull request #${pr} conflicts with the base branch`, { description: "The agent is settling the conflicts. It comes back to Review for you to merge." });
               await refresh(true);
@@ -203,23 +170,6 @@ export function useActions() {
         const repo = needRepo();
         if (!repo) return false;
         return attempt(card, () => engine.updatePullRequest(card, repo), { title: "Pull request updated" }, "Could not update the pull request", "Try again.");
-      },
-      runBuilder: async () => {
-        const repo = needRepo();
-        if (!repo) return false;
-        try {
-          const started = await engine.runBuilder(repo);
-          if (started.length === 0) {
-            toast.info("The builder started nothing", { description: "No Ready card is free: each is blocked, or the concurrency limit is reached." });
-          } else {
-            toast.success(`Builder started ${started.map(cardRef).join(", ")}`, { description: "Progress shows in Run activity." });
-          }
-          await refresh(true);
-          return true;
-        } catch (e) {
-          toast.error("Could not start the builder", { description: `${message(e)} Check the repo folder and try again.` });
-          return false;
-        }
       },
       /** After a crash: continue the stored session (`resume`), or start the build run again. */
       startRun: async (card: number, resume: boolean) => {
@@ -286,28 +236,12 @@ export function useActions() {
         await refresh(true);
         return failed.length === 0;
       },
-      /** Send finished work back with a note and set the agent on it again. */
-      requestChanges: async (card: number, note: string) => {
-        const ok = await attempt(card, () => engine.requestChanges(card, note), { title: "Changes requested" }, "Could not request changes", "Try again.");
-        // The Orchestrator, when it is on, picks the card up itself.
-        if (!ok || (await engine.orchestratorEnabled())) return ok;
-        const repo = repoForRun();
-        if (repo) {
-          await attempt(card, () => engine.startRun(card, repo, null, true), { title: `Working on ${cardRef(card)}`, description: "You will see it again when it is ready." }, `Could not start ${cardRef(card)}`, "Open the card and press Run again.");
-        }
-        return ok;
-      },
+      requestChanges: (card: number, note: string) =>
+        attempt(card, () => engine.requestChanges(card, note), { title: "Changes requested" }, "Could not request changes", "Try again."),
       fixConflicts: async (card: number) => {
         const repo = needRepo();
         if (!repo) return false;
-        const ok = await attempt(card, () => engine.fixConflicts(card, repo), { title: "Sent back to fix the conflicts" }, "Could not send it back", "Try again.");
-        // The Orchestrator, when it is on, picks the card up itself.
-        if (!ok || (await engine.orchestratorEnabled())) return ok;
-        const lead = await engine.cardPage(card).then((p) => p.pull_request?.lead);
-        if (lead !== undefined) {
-          await attempt(lead, () => engine.startRun(lead, repo, null, true), { title: `Working on ${cardRef(lead)}` }, `Could not start ${cardRef(lead)}`, "Open the card and press Run again.");
-        }
-        return ok;
+        return attempt(card, () => engine.fixConflicts(card, repo), { title: "Sent back to fix the conflicts" }, "Could not send it back", "Try again.");
       },
       setCardCodebase: (card: number, folder: string) =>
         attempt(card, () => engine.setCardCodebase(card, folder), { title: `${cardRef(card)} will be built in the other Codebase` }, `Could not change the Codebase of ${cardRef(card)}`, "Its first run may have started."),
@@ -328,14 +262,13 @@ export function useActions() {
           `Could not promote ${cardRef(card)}`,
           "Your criteria are still in the box; try again.",
         );
-        if (!ok) return false;
-        await goOn(card);
-        return true;
+        if (ok) await needsPath(card);
+        return ok;
       },
       /** "Do this": no criteria to write, and the agent starts without another click. */
       start: async (card: number) => {
         const ok = await attempt(card, () => engine.takeOn(card), { title: `Starting ${cardRef(card)}` }, `Could not start ${cardRef(card)}`, "It is still in the Inbox.");
-        if (ok) await goOn(card);
+        if (ok) await needsPath(card);
         return ok;
       },
       comment: (card: number, text: string) =>
@@ -359,6 +292,6 @@ export function useActions() {
       shipRetro: (retro: number, project: string) =>
         attempt(retro, () => engine.shipRetroChanges(retro, project), { title: "Making the approved changes", description: "One card, one pull request." }, "Could not make the changes", "Try again."),
     }),
-    [attempt, goOn, needRepo, refresh],
+    [attempt, needsPath, needRepo, refresh],
   );
 }

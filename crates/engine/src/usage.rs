@@ -63,6 +63,9 @@ pub struct HeldWork {
     /// usage limit. It goes on once they are ready.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub waits: Vec<String>,
+    /// Waiting for its turn after a person's go-ahead, not stopped by the limit.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub queued: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -96,7 +99,7 @@ pub enum ResumedJob {
     Plan(PreparedPlan),
     Proving(PreparedProving),
     Retro(PreparedRetro),
-    /// Prepare it with [`Engine::prepare_done_check`], which every check loop starts with.
+    /// Prepare it with [`Engine::prepare_step_check`], which every check loop starts with.
     DoneCheck,
 }
 
@@ -127,10 +130,9 @@ impl Engine {
     }
 
     pub(crate) fn usage_view(&self) -> UsageView {
-        UsageView {
-            pause: self.state.usage_paused(self.ports.clock.now_unix()),
-            held: self.state.usage.held.keys().copied().collect(),
-        }
+        let pause = self.state.usage_paused(self.ports.clock.now_unix());
+        let held = self.state.usage.held.iter().filter(|(_, h)| pause.is_some() || !h.queued).map(|(id, _)| *id).collect();
+        UsageView { pause, held }
     }
 
     /// A run met the limit: stop agents starting until it resets. The event is given once a pause,
@@ -158,8 +160,54 @@ impl Engine {
     pub(crate) fn hold_work(&self, next: &mut BoardState, card: CardId, repo: &str, kind: HeldKind) {
         let Some(c) = next.cards.iter_mut().find(|c| c.id == card) else { return };
         c.status = Status::Idle;
-        let held = HeldWork { at: self.ports.clock.now_unix(), repo: repo.to_string(), phase: c.phase.clone(), kind, waits: vec![] };
+        let held = HeldWork { at: self.ports.clock.now_unix(), repo: repo.to_string(), phase: c.phase.clone(), kind, waits: vec![], queued: false };
         next.usage.held.insert(card, held);
+    }
+
+    /// The folder of the open Project, for a client that starts a turn.
+    pub fn open_folder(&self) -> Option<String> {
+        self.home_folder(&self.state)
+    }
+
+    /// The folder of the open Project.
+    pub(crate) fn home_folder(&self, state: &BoardState) -> Option<String> {
+        state.project.as_ref().map(|p| p.folder.clone()).or_else(|| state.orchestrator.repo.clone()).or_else(|| self.project_folder.clone())
+    }
+
+    /// Work sent back goes on in the agent's session, without anyone pressing Start.
+    pub(crate) fn go_on(&self, next: &mut BoardState, card: CardId) {
+        if next.cards.iter().any(|c| c.id == card && next.stage_of(c) == Stage::Build) {
+            let resume = next.runs.get(&card).is_some_and(|r| r.worktree.is_some() && r.session_id.is_some());
+            self.queue_work(next, card, HeldKind::Build { prompt: None, resume, brief: None, by_orchestrator: false });
+        }
+    }
+
+    /// A Ticket in its plan step gets its plan drafted, unless it may be built as written.
+    pub(crate) fn draft_missing_plan(&self, next: &mut BoardState, card: CardId) {
+        let lacks = next.cards.iter().any(|c| {
+            c.id == card
+                && c.kind == CardKind::Ticket
+                && next.stage_of(c) == Stage::Plan
+                && !next.plans.contains_key(&card)
+                && !crate::plans::has_open_blocker(next, card)
+                && !self.as_written_allowed(next, c)
+        });
+        if lacks {
+            self.queue_work(next, card, HeldKind::Plan);
+        }
+    }
+
+    /// Queue work that [`Engine::take_ready_jobs`] starts when its turn comes.
+    fn queue_work(&self, next: &mut BoardState, card: CardId, kind: HeldKind) {
+        let in_spec = next.spec_of(card).is_some_and(|(spec, _)| next.spec_runs.contains_key(&spec));
+        if in_spec || !next.cards.iter().any(|c| c.id == card && c.status == Status::Idle) {
+            return;
+        }
+        let Some(repo) = next.codebase_folder_of(card).map(String::from).or_else(|| self.home_folder(next)) else { return };
+        self.hold_work(next, card, &repo, kind);
+        if let Some(h) = next.usage.held.get_mut(&card) {
+            h.queued = true;
+        }
     }
 
     /// Refuse an agent run during the pause, and hold it so that it starts by itself afterwards.
@@ -217,12 +265,13 @@ impl Engine {
             }
         }
         let mut held: Vec<(CardId, HeldWork)> = self.state.usage.held.clone().into_iter().collect();
-        held.sort_by_key(|(id, h)| (h.at, *id));
+        held.sort_by_key(|(id, h)| (h.queued, h.at, *id));
         for (card, work) in held {
             let Ok(config) = self.project_config(&work.repo) else { continue };
             let running = self.state.cards.iter().filter(|c| c.status == Status::Running).count();
-            if running >= config.limits.concurrency as usize {
-                break;
+            // Drafting a plan a person asked for does not wait for a build slot.
+            if running >= config.limits.concurrency as usize && !(work.queued && work.kind == HeldKind::Plan) {
+                continue;
             }
             // A Card that waits for the Project goes on only once the Project is ready.
             if self.still_waits_for_project(card, &work) {
@@ -240,12 +289,14 @@ impl Engine {
             };
             match job {
                 Ok(job) => resumed.push(ResumedWork { card, repo, job }),
+                // It was kept back again for the Project, and goes on once that is ready.
+                Err(_) if self.state.usage.held.get(&card).is_some_and(|h| !h.waits.is_empty()) => {}
                 Err(e) => {
                     let mut next = self.state.clone();
                     if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
                         c.status = Status::NeedsYou;
                     }
-                    self.record(&mut next, card, TimelineKind::EnvironmentProblem, format!("This was to carry on after Claude's usage limit reset and could not start: {e}"));
+                    self.record(&mut next, card, TimelineKind::EnvironmentProblem, format!("This was to start by itself and could not: {e}"));
                     let _ = self.commit(next);
                     events.extend(self.notices());
                 }
@@ -263,7 +314,7 @@ impl Engine {
     /// Cards and a turn that a version without this pause recorded as failed at the limit. Returns
     /// whether there were any.
     pub(crate) fn recover_limited(&self, next: &mut BoardState) -> bool {
-        let repo = next.orchestrator.repo.clone().or_else(|| next.project.as_ref().map(|p| p.folder.clone()));
+        let repo = self.home_folder(next);
         let mut found = false;
         if next.orchestrator.failure.as_deref().is_some_and(says_usage_limit) {
             next.orchestrator.failure = None;

@@ -8,7 +8,7 @@ A Blueprint is now the steps a team's Cards go through, in order, and one `deliv
 
 The board adds the places every Blueprint has and no file can leave out or rename: Inbox before the first step, Checks after the last step that builds when a pull request comes out, Review at the end, then delivery and Done. Because Review is always there and delivery always follows it, the rules ADR 0011 needed to keep branches safe are no longer rules about a file: no file can express a way round them.
 
-`when` and `end_when` are prose, judged by the Orchestrator. With it off, a step is never skipped and a Card never ends early. They are the only branching there is; there are no destinations to name. A failed check goes back to the step that built the work, up to the project's retry limit.
+`when` and `end_when` are prose, judged by the Orchestrator. They are the only branching there is; there are no destinations to name. A failed check goes back to the step that built the work, up to the project's retry limit.
 
 The agent and model are chosen per step because planning, building and checking are different work. A Blueprint's `checker` names them for Checks, which is a place the board adds and so has no step to carry them. Left out, the Codebase's settings apply, and a rubric's own model still wins. A provider the board has no adapter for is refused when the file is read (ADR 0017), so a file never names an agent that would be silently replaced.
 

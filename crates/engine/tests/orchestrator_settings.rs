@@ -11,7 +11,7 @@ const TOML: &str = "[repo]\nbase_branch = \"main\"\n\n[agent]\nmodel = \"worker-
 fn ready(fakes: &Fakes) -> Engine {
     fakes.repo.put("factory.toml", TOML);
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
-    engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: true }).unwrap();
+    engine.dispatch(Command::ConnectFolder { folder: "/repo".into() }).unwrap();
     engine
 }
 
@@ -206,19 +206,6 @@ fn limit(engine: &mut Engine, usd: Option<f64>) {
 }
 
 #[test]
-fn status_is_waiting_when_on_and_idle_and_stopped_when_off() {
-    let fakes = Fakes::new();
-    let mut engine = ready(&fakes);
-    assert_eq!(engine.orchestrator_status().state, Status::Waiting);
-
-    engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: false }).unwrap();
-
-    let status = engine.orchestrator_status();
-    assert_eq!(status.state, Status::Stopped);
-    assert_eq!(status.reason.as_deref(), Some("It is switched off."));
-}
-
-#[test]
 fn status_is_working_during_a_turn() {
     let fakes = Fakes::new();
     let mut engine = ready(&fakes);
@@ -331,7 +318,7 @@ fn a_project_file_it_cannot_read_is_said_on_the_board_until_it_can() {
     let good = "[repo]\nbase_branch = \"main\"\n";
     fakes.repo.put("factory.toml", good);
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
-    engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: true }).unwrap();
+    engine.dispatch(Command::ConnectFolder { folder: "/repo".into() }).unwrap();
 
     fakes.repo.put("factory.toml", "not a project file");
     engine.dispatch(Command::CheckBoard).unwrap();

@@ -1,41 +1,19 @@
-//! The shell's side of the Orchestrator: the switch, and waking it for one turn.
+//! The shell's side of the Orchestrator: waking it for one turn, and the agents it can run on.
 
 use std::sync::Arc;
 
-use factory_board_engine::{agent_choices, AgentChoice, Command, OrchestratorView, ORCHESTRATOR_RUN};
+use factory_board_engine::{agent_choices, AgentChoice, OrchestratorView};
 use tauri::{AppHandle, State};
 
 use crate::claude_runner::ClaudeRunner;
 use crate::host::AppEngine;
-
-/// Turn the Orchestrator on or off (`repo` is the local checkout). On wakes it once; off stops it.
-#[tauri::command(async)]
-pub fn set_orchestrator(
-    app: AppHandle,
-    engine: State<AppEngine>,
-    runner: State<Arc<ClaudeRunner>>,
-    repo: String,
-    enabled: bool,
-) -> Result<OrchestratorView, String> {
-    engine.lock().dispatch(Command::SetOrchestrator { repo: repo.clone(), enabled }).map_err(|e| e.to_string())?;
-    if enabled {
-        // A turn already running carries on; there is never a second one.
-        let turn = engine.lock().start_turn(&repo);
-        if let Ok(turn) = turn {
-            crate::jobs::spawn(app, turn);
-        }
-    } else {
-        runner.stop(ORCHESTRATOR_RUN);
-    }
-    Ok(engine.lock().orchestrator_view())
-}
 
 /// Wake it for one turn.
 #[tauri::command(async)]
 pub fn wake_orchestrator(app: AppHandle, engine: State<AppEngine>) -> Result<OrchestratorView, String> {
     let turn = {
         let mut engine = engine.lock();
-        let repo = engine.state().orchestrator.repo.clone().ok_or("The Orchestrator is off. Fix: turn it on first.")?;
+        let repo = engine.open_folder().ok_or("No Project is open. Fix: connect its folder first.")?;
         engine.start_turn(&repo).map_err(|e| e.to_string())?
     };
     crate::jobs::spawn(app, turn);

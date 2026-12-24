@@ -66,21 +66,6 @@ pub fn run_proving(app: AppHandle, engine: State<AppEngine>, card: u64, repo: St
     Ok(())
 }
 
-/// The builder: start the build of the top Ready cards whose blockers are closed, up to the
-/// concurrency limit, each in the background like `start_run`. Returns the cards it started.
-#[tauri::command(async)]
-pub fn run_builder(app: AppHandle, engine: State<AppEngine>, repo: String) -> Result<Vec<u64>, String> {
-    let mut engine = engine.lock();
-    let picked = engine.build_candidates(&repo).map_err(|e| e.to_string())?;
-    let mut started = vec![];
-    for card in picked {
-        let Ok(job) = engine.start_build(card, &repo, None, false) else { continue };
-        started.push(card);
-        jobs::spawn(app.clone(), job);
-    }
-    Ok(started)
-}
-
 /// Record the founder's decision on a blocked action, then resume the run with it. The
 /// decision is recorded first, so a refused resume (cap reached, for example) still keeps it.
 #[tauri::command(async)]

@@ -1,6 +1,6 @@
 //! What the founder says to the Orchestrator, and what it says back.
 //!
-//! A message is part of a conversation: it starts a turn, also while the Orchestrator is off, and the
+//! A message is part of a conversation: it starts a turn, and the
 //! turn is given what both sides said before. One the founder means to last becomes an instruction
 //! (`keep_instruction`), which is part of every later turn's prompt until the founder drops it. Asking
 //! what is stuck is answered at once from the board (each stuck Card with its reason) and also wakes it.
@@ -130,13 +130,11 @@ impl Engine {
         if let Some(id) = card.filter(|id| !next.cards.iter().any(|c| c.id == *id)) {
             return Err(Self::no_card(id));
         }
-        let repo = next.orchestrator.repo.clone().or_else(|| next.project.as_ref().map(|p| p.folder.clone())).or_else(|| self.project_folder.clone());
-        let repo = repo.ok_or_else(|| EngineError::Invalid("there is no Codebase to work in yet. Fix: connect one first.".into()))?;
+        let repo = self.home_folder(next).ok_or_else(|| EngineError::Invalid("there is no Codebase to work in yet. Fix: connect one first.".into()))?;
         self.project_config(&repo)?;
         if let Some(why) = next.orchestrator.limit_reached(self.ports.clock.now_unix() / super::SECONDS_PER_DAY) {
             return Err(EngineError::Invalid(why));
         }
-        next.orchestrator.repo = Some(repo);
         // Speaking to it is trying again, as waking it by hand is.
         next.orchestrator.failure = None;
         next.orchestrator.failures = 0;

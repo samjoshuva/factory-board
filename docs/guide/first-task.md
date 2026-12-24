@@ -36,8 +36,8 @@ When the work is done, open the card. You will see the tests that ran, the proof
 - With Git and no GitHub, press **Merge**. Nothing is uploaded.
 - With a plain folder, choose where the finished files go and press **Save to folder**.
 
-Not right yet? Press **Request changes** and say why. The card goes back with your note.
+Not right yet? Press **Request changes** and say why. The card goes back with your note, and the agent starts on it.
 
 ## Then let it run
 
-Once you trust how it works, turn on the [Orchestrator](/docs/orchestrator). It starts waiting cards for you and stops when a decision is yours.
+Factory starts waiting cards by itself, in your order, and stops when a decision is yours. To let it go further, see [Let it go further](/docs/orchestrator#let-it-go-further).

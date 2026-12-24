@@ -158,6 +158,18 @@ pub fn run() {
             });
             Ok(())
         })
+        // Closing the window must not end the agents. On a Mac it hides until the Dock icon is
+        // clicked; elsewhere it minimises while work is running. Quit still quits.
+        .on_window_event(|window, event| {
+            let tauri::WindowEvent::CloseRequested { api, .. } = event else { return };
+            if cfg!(target_os = "macos") {
+                api.prevent_close();
+                let _ = window.hide();
+            } else if jobs::working() {
+                api.prevent_close();
+                let _ = window.minimize();
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             commands::board::dispatch,
             commands::factories::factory_dispatch,
@@ -237,11 +249,9 @@ pub fn run() {
             commands::runs::run_retro,
             commands::runs::ship_retro_changes,
             commands::runs::run_proving,
-            commands::runs::run_builder,
             commands::runs::decide_gate,
             commands::runs::stop_run,
             commands::runs::teardown_run,
-            orchestrator::set_orchestrator,
             orchestrator::wake_orchestrator,
             orchestrator::orchestrator_status,
             orchestrator::orchestrator_agents,
@@ -262,8 +272,17 @@ pub fn run() {
             updates::install_update,
             updates::decline_update,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Factory");
+        .build(tauri::generate_context!())
+        .expect("error while running Factory")
+        .run(|_app, _event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = _event {
+                if let Some(window) = _app.get_webview_window("main") {
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                }
+            }
+        });
 }
 
 struct SystemClock;

@@ -32,17 +32,14 @@ impl Actor {
                 Tool::RecordDecision,
                 Tool::StartWorker,
                 Tool::DraftPlan,
-                Tool::RunProving,
                 Tool::ResumeWorker,
-                Tool::OpenPullRequest,
-                Tool::UpdatePullRequest,
                 Tool::TakePath,
                 Tool::AskFounder,
                 Tool::AnswerWorker,
                 Tool::ReadStuck,
                 Tool::ReplyToFounder,
                 Tool::HoldBack,
-                Tool::RecordLesson,
+                Tool::KeepNotes,
                 Tool::AddCard,
                 Tool::KeepInstruction,
             ],
@@ -58,10 +55,7 @@ pub enum Tool {
     RecordDecision,
     StartWorker,
     DraftPlan,
-    RunProving,
     ResumeWorker,
-    OpenPullRequest,
-    UpdatePullRequest,
     TakePath,
     ReportProgress,
     AskFounder,
@@ -70,7 +64,7 @@ pub enum Tool {
     ReadStuck,
     ReplyToFounder,
     HoldBack,
-    RecordLesson,
+    KeepNotes,
     AddCard,
     KeepInstruction,
 }
@@ -81,16 +75,13 @@ impl Tool {
         &Self::ALL
     }
 
-    const ALL: [Tool; 20] = [
+    const ALL: [Tool; 17] = [
         Tool::ReadBoard,
         Tool::ReadCard,
         Tool::RecordDecision,
         Tool::StartWorker,
         Tool::DraftPlan,
-        Tool::RunProving,
         Tool::ResumeWorker,
-        Tool::OpenPullRequest,
-        Tool::UpdatePullRequest,
         Tool::TakePath,
         Tool::ReportProgress,
         Tool::AskFounder,
@@ -99,7 +90,7 @@ impl Tool {
         Tool::ReadStuck,
         Tool::ReplyToFounder,
         Tool::HoldBack,
-        Tool::RecordLesson,
+        Tool::KeepNotes,
         Tool::AddCard,
         Tool::KeepInstruction,
     ];
@@ -111,10 +102,7 @@ impl Tool {
             Tool::RecordDecision => "record_decision",
             Tool::StartWorker => "start_worker",
             Tool::DraftPlan => "draft_plan",
-            Tool::OpenPullRequest => "open_pull_request",
-            Tool::UpdatePullRequest => "update_pull_request",
             Tool::TakePath => "take_path",
-            Tool::RunProving => "run_proving",
             Tool::ResumeWorker => "resume_worker",
             Tool::ReportProgress => "report_progress",
             Tool::AskFounder => "ask_founder",
@@ -123,7 +111,7 @@ impl Tool {
             Tool::ReadStuck => "read_stuck",
             Tool::ReplyToFounder => "reply_to_founder",
             Tool::HoldBack => "hold_back",
-            Tool::RecordLesson => "record_lesson",
+            Tool::KeepNotes => "keep_notes",
             Tool::AddCard => "add_card",
             Tool::KeepInstruction => "keep_instruction",
         }
@@ -143,10 +131,7 @@ impl Tool {
             Tool::RecordDecision => format!("Noting a decision on {card}"),
             Tool::StartWorker => format!("Starting work on {card}"),
             Tool::DraftPlan => format!("Asking for a plan for {card}"),
-            Tool::OpenPullRequest => format!("Opening the pull request for {card}"),
-            Tool::UpdatePullRequest => format!("Updating the pull request for {card}"),
             Tool::TakePath => format!("Moving {card} on"),
-            Tool::RunProving => format!("Starting the Checks on {card}"),
             Tool::ResumeWorker => format!("Sending {card} back with feedback"),
             Tool::ReportProgress => "Reporting progress".into(),
             Tool::AskFounder => format!("Asking you about {card}"),
@@ -155,7 +140,7 @@ impl Tool {
             Tool::ReadStuck => "Looking for what is stuck".into(),
             Tool::ReplyToFounder => "Writing to you".into(),
             Tool::HoldBack => format!("Holding {card} back"),
-            Tool::RecordLesson => "Recording a lesson".into(),
+            Tool::KeepNotes => "Updating its notes".into(),
             Tool::AddCard => match args["title"].as_str() {
                 Some(title) => format!("Adding a card: {title}"),
                 None => "Adding a card".into(),
@@ -176,10 +161,7 @@ impl Tool {
             Tool::RecordDecision => "Record on a Card what you would do next and why. It changes nothing else.",
             Tool::StartWorker => "Start a Worker on one waiting Card with a brief: what to do and why. Refused, with the reason, for a Card that is blocked, Later, running, without an approved plan or over a cap, or when the concurrency limit is full.",
             Tool::DraftPlan => "Draft a plan for a Ticket that has none, for the founder to approve. Never approves it. Refused, with the reason, for an Idea (the founder decides what becomes a Ticket), a Card that already has a plan, is blocked, Later, closed or running, or when the concurrency limit is full.",
-            Tool::OpenPullRequest => "Open the draft pull request for a Card whose Checks passed. Refused, with the reason, unless the project file lets the Orchestrator do it ([autopilot] open_pull_request); otherwise the Card waits for the founder to send it to review. It never merges.",
-            Tool::UpdatePullRequest => "After a rework, bring a Card's open draft pull request up to date: pushes the new commits and rewrites its body, sending the Card back to review. Same guards as open_pull_request: refused, with the reason, unless the project file lets the Orchestrator ([autopilot] open_pull_request) and Checks passed on the Card's current build. It never merges or approves.",
             Tool::TakePath => "Move a Card whose work in its step is done along one of its paths (read_card lists them with their conditions): take the first whose condition fits and give the reason, which is kept on the Card's timeline. When none fits, ask_founder instead. It also sends a Card back to an earlier step (read_card lists those as back_to) when the work shows that step was wrong: the reason goes to whoever does it again, and a plan done again needs the founder's approval again. It also says where a Ticket in the Inbox enters, never an Idea; a Ticket that lacks what the step needs stays and the founder is asked. Refused, with the reason, for a destination that is neither, a Card whose work is not done, one waiting for the founder, a move only the founder may make, or one that would send the Card back more often than the retry limit allows.",
-            Tool::RunProving => "Run the Checks on a Card whose Worker finished its build cleanly. Refused, with the reason, for a Card that is not built, already passed, or that the Checks stopped for the founder.",
             Tool::ResumeWorker => "Send a Card's Worker back with feedback that names what failed or falls short and what to change. Also for a finished build, or after Checks passed, when the work does not meet the request: the Card goes back to its building step and is proved again. If its session is lost or went wrong, a fresh Worker starts in the same worktree. Refused, with the reason, at the retry limit or over a cap: then the founder decides.",
             Tool::ReportProgress => "Tell the board in one line what you have done or are doing on your Card.",
             Tool::AskFounder => "Ask the founder one clear question on a Card when you cannot decide. It shows on the Card and in the Morning review; their answer wakes you. Other Cards carry on meanwhile. Pass `about` to hand on a Worker's question.",
@@ -187,7 +169,7 @@ impl Tool {
             Tool::ReadStuck => "Every Card that cannot go on by itself (failed, needing the founder, blocked) with the reason.",
             Tool::ReplyToFounder => "Say something to the founder on the board, such as an answer to what is stuck. It is recorded; they read it when they look.",
             Tool::HoldBack => "Hold a waiting Card back because it overlaps a Card that is running, so it goes after it. The reason is kept on the Card's timeline. It changes nothing else; start the Card later.",
-            Tool::RecordLesson => "Record a lesson learned on a Card that later Workers and later turns should know, such as a Check that keeps failing for one reason. It is kept on the board and included in later briefs.",
+            Tool::KeepNotes => "Rewrite your page of notes, which you are given in every turn: what you are watching and why, what you decided, what comes next. Send the whole page, short; it replaces the last one.",
             Tool::AddCard => "Add a Card to the Inbox because the founder asked for it in the chat: a title, what is wanted, and acceptance criteria where they are clear, each one something that can be checked. It is always an Idea, which the founder promotes. Refused in a turn where the founder wrote nothing.",
             Tool::KeepInstruction => "Keep the founder's newest message as a standing instruction, told to you in every later turn. Only when they say something should hold from now on, not for a single request.",
             Tool::AskOrchestrator => "Ask the Orchestrator one question about your Card, such as a choice the plan leaves open. Do not stop for the answer; carry on with what does not depend on it.",
@@ -218,7 +200,7 @@ impl Tool {
                 "properties": {"card": card, "brief": {"type": "string", "description": "What the Worker should do first, and anything learned on other Cards that helps"}, "reason": {"type": "string", "description": "Why this Card goes before an earlier one in the founder's order. Required only when it does"}},
                 "required": ["card", "brief"]
             }),
-            Tool::RunProving | Tool::DraftPlan | Tool::OpenPullRequest | Tool::UpdatePullRequest => {
+            Tool::DraftPlan => {
                 json!({"type": "object", "properties": {"card": card}, "required": ["card"]})
             }
             Tool::TakePath => json!({
@@ -254,10 +236,10 @@ impl Tool {
                 },
                 "required": ["card", "behind", "reason"]
             }),
-            Tool::RecordLesson => json!({
+            Tool::KeepNotes => json!({
                 "type": "object",
-                "properties": {"lesson": {"type": "string"}, "card": {"type": "integer", "description": "The Card it was learned on, if any"}},
-                "required": ["lesson"]
+                "properties": {"notes": {"type": "string", "description": "The whole page"}},
+                "required": ["notes"]
             }),
             Tool::AskFounder => json!({
                 "type": "object",
@@ -342,7 +324,6 @@ impl Engine {
             None => Err(format!(
                 "{tool} is not one of your tools, so nothing happened. Approving, merging, delivering and changing settings are the founder's."
             )),
-            Some(_) if directing && !next.orchestrator.enabled && !next.orchestrator.answering() => Err("The founder turned the Orchestrator off. Stop now.".into()),
             Some(_) if directing && !next.orchestrator.working => Err("No Orchestrator turn is running.".into()),
             Some(Tool::ReadBoard) => Ok(self.read_board(next)),
             Some(Tool::ReadCard) => match card {
@@ -352,10 +333,7 @@ impl Engine {
             Some(Tool::RecordDecision) => self.record_decision(next, card, &args),
             Some(Tool::StartWorker) => self.start_worker(next, card, &args),
             Some(Tool::DraftPlan) => self.draft_plan(next, card, &args),
-            Some(Tool::OpenPullRequest) => self.open_pull_request_tool(next, card, &args),
-            Some(Tool::UpdatePullRequest) => self.update_pull_request_tool(next, card, &args),
             Some(Tool::TakePath) => self.take_path(next, card, &args),
-            Some(Tool::RunProving) => self.run_proving(next, card, &args),
             Some(Tool::ResumeWorker) => self.resume_worker(next, card, &args),
             Some(Tool::ReportProgress) => self.report_progress(next, card, &args),
             Some(Tool::AskFounder) => self.ask_founder(next, card, &args),
@@ -364,7 +342,7 @@ impl Engine {
             Some(Tool::ReadStuck) => Ok(self.read_stuck(next)),
             Some(Tool::ReplyToFounder) => self.reply_to_founder(next, &args),
             Some(Tool::HoldBack) => self.hold_back(next, card, &args),
-            Some(Tool::RecordLesson) => self.record_lesson(next, &args),
+            Some(Tool::KeepNotes) => self.keep_notes(next, &args),
             Some(Tool::AddCard) => self.add_card(next, &args),
             Some(Tool::KeepInstruction) => self.keep_instruction(next),
         };
@@ -420,7 +398,7 @@ impl Engine {
             .filter(|c| c.kind != CardKind::Spec && !c.phase.is_done())
             .map(|c| self.card_line(state, c))
             .collect();
-        let project = state.orchestrator.repo.as_deref().and_then(|repo| self.readiness_in(state, repo));
+        let project = self.home_folder(state).and_then(|repo| self.readiness_in(state, &repo));
         json!({
             "project_ready": project.as_ref().map(|v| v.ready),
             "project_not_ready": project.map(|v| v.items.iter().filter(|i| i.state == crate::ReadyState::NotReady).map(|i| i.name.clone()).collect::<Vec<_>>()),
@@ -469,7 +447,7 @@ impl Engine {
             let retries = self.state_retries(state, id);
             json!({"runs": p.runs.len(), "last": last, "retries_used": p.retries_used, "retries_allowed": retries, "stopped": p.stopped})
         });
-        let phase = state.orchestrator.repo.clone().and_then(|repo| self.card_blueprint(id, &repo).ok()).and_then(|flow| {
+        let phase = self.home_folder(state).and_then(|repo| self.card_blueprint(id, &repo).ok()).and_then(|flow| {
             let s = flow.step(card.phase.as_str())?;
             (s.who == crate::blueprint::Who::Agent).then(|| json!({"name": s.name, "do": s.work_text(), "check": s.check}))
         });
@@ -494,7 +472,7 @@ impl Engine {
     }
 
     fn state_retries(&self, state: &BoardState, id: u64) -> Option<u32> {
-        let repo = state.orchestrator.repo.clone()?;
+        let repo = self.home_folder(state)?;
         self.card_config(id, &repo).ok().map(|c| c.limits.retries)
     }
 

@@ -1,4 +1,4 @@
-//! The chat with the Orchestrator: it remembers, it answers while switched off, and it adds Cards
+//! The chat with the Orchestrator: it remembers, and it adds Cards
 //! only when the founder asked.
 
 use factory_board_engine::fakes::{Attempt, Fakes, ScriptedRun};
@@ -19,13 +19,8 @@ fn engine(fakes: &Fakes) -> Engine {
         origin: Default::default(),
     });
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
-    // Names the Codebase and leaves it off.
-    engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: false }).unwrap();
+    engine.dispatch(Command::ConnectFolder { folder: "/repo".into() }).unwrap();
     engine
-}
-
-fn on(engine: &mut Engine) {
-    engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: true }).unwrap();
 }
 
 fn say(engine: &mut Engine, text: &str) {
@@ -48,22 +43,6 @@ fn last(engine: &Engine) -> String {
 }
 
 #[test]
-fn it_answers_while_off_and_only_when_written_to() {
-    let fakes = Fakes::new();
-    let mut engine = engine(&fakes);
-    assert!(!engine.orchestrator_wanted());
-    say(&mut engine, "What is card 7?");
-    assert!(engine.orchestrator_wanted());
-
-    turn(&fakes, &mut engine, vec![], "It is the export.");
-
-    assert_eq!(last(&engine), "It is the export.");
-    assert!(!engine.orchestrator_wanted());
-    assert!(!engine.state().orchestrator.enabled);
-    assert!(engine.dispatch(Command::WakeOrchestrator { repo: "/repo".into() }).is_err());
-}
-
-#[test]
 fn a_turn_is_told_what_both_said_before() {
     let fakes = Fakes::new();
     let mut engine = engine(&fakes);
@@ -79,7 +58,6 @@ fn a_turn_is_told_what_both_said_before() {
 fn a_message_is_dealt_with_once_unless_it_is_kept_and_a_kept_one_can_be_dropped() {
     let fakes = Fakes::new();
     let mut engine = engine(&fakes);
-    on(&mut engine);
     say(&mut engine, "Add a login card");
     turn(&fakes, &mut engine, vec![Attempt::board("read_board", json!({}))], "Added.");
     turn(&fakes, &mut engine, vec![Attempt::board("read_board", json!({}))], "Nothing to do.");
@@ -115,7 +93,6 @@ fn it_adds_a_card_as_an_idea_with_its_criteria_when_asked() {
 fn it_adds_nothing_the_founder_did_not_ask_for() {
     let fakes = Fakes::new();
     let mut engine = engine(&fakes);
-    on(&mut engine);
     turn(&fakes, &mut engine, vec![Attempt::board("add_card", json!({"title": "Mine"})), Attempt::board("keep_instruction", json!({}))], "");
     assert_eq!(engine.state().cards.len(), 1);
     assert_eq!(engine.state().orchestrator.refused.len(), 2);
@@ -139,33 +116,26 @@ fn a_message_about_a_card_names_it_and_one_that_is_gone_is_refused() {
 }
 
 #[test]
-fn a_failed_or_stopped_answer_is_said_in_the_chat_and_not_tried_again_by_itself() {
+fn a_failed_answer_keeps_the_message_and_says_why_and_a_stopped_one_says_stopped() {
     let fakes = Fakes::new();
     let mut engine = engine(&fakes);
-    for (outcome, words) in [(RunOutcome::Failed { reason: "no network".into() }, "no network"), (RunOutcome::Stopped, "Stopped.")] {
-        say(&mut engine, "Hello");
+    let ends = |engine: &mut Engine, outcome: RunOutcome| {
         let mut run = ScriptedRun::attempting("s", vec![]);
         run.outcome = outcome;
         fakes.agent.scripted.lock().unwrap().push(run);
         engine.dispatch(Command::WakeOrchestrator { repo: "/repo".into() }).unwrap();
-        assert!(last(&engine).contains(words), "{}", last(&engine));
-        assert_eq!(engine.orchestrator_messages().last().unwrap().from, MessageFrom::Orchestrator);
-        assert!(!engine.orchestrator_wanted());
-        assert_eq!(engine.orchestrator_status().state, StatusKind::Stopped);
-    }
-}
-
-#[test]
-fn while_off_other_news_is_left_for_when_it_is_switched_on() {
-    let fakes = Fakes::new();
-    let mut engine = engine(&fakes);
-    on(&mut engine);
-    engine.dispatch(Command::AddComment { card: 7, text: "Use tabs".into() }).unwrap();
-    engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: false }).unwrap();
-    let waiting = engine.state().orchestrator.wakes.len();
-    assert!(waiting > 0 && !engine.orchestrator_wanted());
+    };
     say(&mut engine, "Hello");
-    turn(&fakes, &mut engine, vec![], "Hello.");
-    assert!(!prompt(&fakes).contains("Use tabs"));
-    assert_eq!(engine.state().orchestrator.wakes.len(), waiting);
+
+    ends(&mut engine, RunOutcome::Failed { reason: "no network".into() });
+    let status = engine.orchestrator_status();
+    assert_eq!(status.state, StatusKind::Stopped);
+    assert!(status.reason.unwrap().contains("no network"));
+    assert!(!engine.orchestrator_wanted(), "not straight away");
+    assert!(engine.state().orchestrator.wakes.iter().any(|w| w.text.contains("Hello")), "still to be answered");
+
+    ends(&mut engine, RunOutcome::Stopped);
+    assert_eq!(last(&engine), "Stopped.");
+    assert_eq!(engine.orchestrator_messages().last().unwrap().from, MessageFrom::Orchestrator);
+    assert!(!engine.orchestrator_wanted());
 }

@@ -73,7 +73,7 @@ impl Engine {
 
     /// A Card's first build, with the Project not ready: keep it back. A person's start is held and
     /// goes on by itself; the Orchestrator's is refused with the reason and nothing is kept, since
-    /// it is woken when the Project becomes ready.
+    /// the board starts the Card itself once the Project is ready.
     pub(crate) fn hold_for_project(&mut self, card: CardId, repo: &str, asked: HeldKind, by_orchestrator: bool) -> Result<(), EngineError> {
         if self.state.start_anyway.contains_key(&card) {
             // Said once: it lasts until the build has started.
@@ -163,22 +163,8 @@ impl Engine {
         if self.readiness_running || self.readiness_stopped {
             return None;
         }
-        let held = self.state.usage.held.values().find(|h| h.waits.iter().any(|w| w == NOT_TRIED_YET));
-        let repo = match held {
-            Some(work) => work.repo.clone(),
-            None => self.orchestrator_wants_a_try()?,
-        };
+        let repo = self.state.usage.held.values().find(|h| h.waits.iter().any(|w| w == NOT_TRIED_YET))?.repo.clone();
         self.readiness_in(&self.state, &repo).filter(|v| v.trusted).is_none().then_some(repo)
-    }
-
-    /// A start the Orchestrator was refused holds nothing, so nothing else would ask for the try
-    /// it was told to wait for. With it on and a Card to start, an untried Project is tried.
-    fn orchestrator_wants_a_try(&self) -> Option<String> {
-        let o = &self.state.orchestrator;
-        let repo = o.repo.clone().filter(|_| o.enabled)?;
-        let to_start = self.state.cards.iter().any(|c| c.waiting || self.as_written_allowed(&self.state, c));
-        let holds = to_start && self.project_config(&repo).is_ok_and(|c| self.before_build_of(&c) == BeforeBuild::Hold);
-        holds.then_some(repo)
     }
 
     /// `StartAnyway`: a person builds although the Project is not ready.

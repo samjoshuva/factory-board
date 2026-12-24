@@ -14,7 +14,7 @@
         },
         "merge_when_proved": {
           "default": false,
-          "description": "The board itself merges what is fully proved, with no click: every check, proof and\ncriterion passed, a reviewer cleared it, no gated path or rule file changed, and on GitHub\nnothing has failed, is running, or was asked for. Anything else waits for a person. Needs\nthe Orchestrator on. Absent: off, and merging is always the founder's.",
+          "description": "The board itself merges what is fully proved, with no click: every check, proof and\ncriterion passed, a reviewer cleared it, no gated path or rule file changed, and on GitHub\nnothing has failed, is running, or was asked for. Anything else waits for a person.\nAbsent: off, and merging is always the founder's.",
           "type": "boolean"
         },
         "open_pull_request": {
@@ -28,11 +28,6 @@
             "string",
             "null"
           ]
-        },
-        "routine_by_rules": {
-          "default": false,
-          "description": "The routine moves are made by the board's own rules, not by an Orchestrator turn: a Worker\nthat finished is proved, a failed Proving sends the Worker back with the failure, a Card\nthat may start as written starts when a slot is free. The Orchestrator is woken only for\nwhat needs judgement: a plan to draft, a path to choose, a question, the founder's words.\nNeeds the Orchestrator on. Absent: off.",
-          "type": "boolean"
         }
       },
       "type": "object"

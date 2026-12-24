@@ -54,7 +54,7 @@
 <li>Read it in Factory or on GitHub. The pull request gets its own card, and the board draws the tickets it carries inside it.</li>
 <li>Press <strong>Merge pull request</strong>. Factory asks GitHub in the background, so you can close the card and keep working. A notice says when it is merged, or why GitHub refused. The issue is then closed and the card moves to Done.</li>
 </ol>
-<p>If GitHub finds conflicts with your main branch, the card goes back to the agent by itself while the Orchestrator is on. With the Orchestrator off, press <strong>Fix merge conflicts</strong>, on the card or on its row in Morning review. The agent merges your main branch into its work, the card is proved again and comes back to Review. Then update the pull request and merge.</p>
+<p>If GitHub finds conflicts with your main branch, the card goes back to the agent by itself. If it cannot, press <strong>Fix merge conflicts</strong>, on the card or on its row in Morning review. The agent merges your main branch into its work, the card is proved again and comes back to Review. Then update the pull request and merge.</p>
 <p>If you merge or close the pull request on GitHub, the card follows.</p>
 <h2 id="weakened-tests">Weakened tests</h2>
 <p>The Checks read the change and flag, on the card:</p>
@@ -65,7 +65,7 @@
 </ul>
 <p>It does not fail the run. It tells you to look, and Factory will not merge the change by itself.</p>
 <h2 id="let-factory-merge">Let Factory merge</h2>
-<p>Turn on <strong>Merge when proved</strong> in <a href="/docs/project-settings#the-orchestrator">Project settings</a> and Factory merges by itself, with the Orchestrator on. It does so only when every check, proof and acceptance criterion passed and a reviewer cleared the work. It works without GitHub too.</p>
+<p>Turn on <strong>Merge when proved</strong> in <a href="/docs/project-settings#the-orchestrator">Project settings</a> and Factory merges by itself. It does so only when every check, proof and acceptance criterion passed and a reviewer cleared the work. It works without GitHub too.</p>
 <p>These still wait for you, and the card says why:</p>
 <ul>
 <li>a change to gated paths, Factory&#x27;s own rules or CI files;</li>

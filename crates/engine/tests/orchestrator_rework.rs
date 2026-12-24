@@ -1,12 +1,15 @@
 //! The Orchestrator judging a Worker's result: woken by a finished Worker or Proving, it runs
 //! Proving and sends a failure back with feedback. Through the engine interface, with fakes.
 
+mod support;
+
 use factory_board_engine::fakes::{Attempt, Fakes, ScriptedRun};
 use factory_board_engine::ports::RunOutcome;
 use factory_board_engine::{
     Actor, Card, CardKind, Command, Engine, Event, Phase, Plan, PlanState, ProofKind, Status, TimelineKind,
 };
 use serde_json::json;
+use support::run_on;
 
 const BODY: &str = "Export the board.\n\n## Acceptance criteria\n\n1. Export writes a file\n";
 const BRIEF: &str = "Add the export first, then its test.";
@@ -53,7 +56,7 @@ fn engine_with(fakes: &Fakes, retries: u32, concurrency: u32, cards: &[u64]) -> 
     }
     fakes.agent.reviewer_finds_nothing();
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
-    engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: true }).unwrap();
+    engine.dispatch(Command::ConnectFolder { folder: "/repo".into() }).unwrap();
     engine
 }
 
@@ -65,12 +68,16 @@ fn worker(fakes: &Fakes, session: &str) {
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean(session, &["Working"], 0.1, 2));
 }
 
-fn start(card: u64) -> Attempt {
-    Attempt::board("start_worker", json!({"card": card, "brief": BRIEF}))
+fn crash(fakes: &Fakes) {
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun {
+        messages: vec![],
+        outcome: RunOutcome::Failed { reason: "the session broke".into() },
+        attempts: vec![],
+    });
 }
 
-fn prove(card: u64) -> Attempt {
-    Attempt::board("run_proving", json!({ "card": card }))
+fn start(card: u64) -> Attempt {
+    Attempt::board("start_worker", json!({"card": card, "brief": BRIEF}))
 }
 
 fn resume(card: u64, feedback: &str) -> Attempt {
@@ -120,64 +127,15 @@ fn refusals(engine: &Engine, card: u64, tool: &str) -> Vec<String> {
 }
 
 #[test]
-fn a_finished_worker_wakes_it_and_it_runs_proving_which_then_wakes_it_again() {
-    let fakes = Fakes::new();
-    let mut engine = engine_with(&fakes, 2, 1, &[1]);
-    orch(&fakes, vec![start(1)]);
-    worker(&fakes, "s1");
-    orch(&fakes, vec![read_board(), prove(1)]);
-    orch(&fakes, vec![read_board()]);
-
-    wake(&mut engine);
-
-    assert_eq!(orchestrator_turns(&fakes), 3);
-    let proving = engine.state().proving.get(&1).expect("the Checks ran");
-    assert_eq!(proving.runs.len(), 1);
-    assert!(proving.runs[0].passed);
-    // The project file does not let it open the pull request, so a pass waits for the founder.
-    assert_eq!(at(&engine, 1), (Phase::new("Checks"), Status::NeedsYou));
-    assert!(engine.state().orchestrator.wakes.is_empty());
-    assert_eq!(engine.state().orchestrator.failure, None);
-}
-
-#[test]
-fn a_failed_check_leads_to_a_resumed_worker_whose_feedback_names_what_failed() {
-    let fakes = Fakes::new();
-    fakes.worktrees.script_check("cargo build", false, "error[E0432]: unresolved import");
-    let mut engine = engine_with(&fakes, 2, 1, &[1]);
-    orch(&fakes, vec![start(1)]);
-    worker(&fakes, "s1");
-    orch(&fakes, vec![read_board(), prove(1)]);
-    orch(&fakes, vec![read_board(), resume(1, "Fix the import the build complains about.")]);
-    worker(&fakes, "s1");
-    orch(&fakes, vec![read_board()]);
-
-    wake(&mut engine);
-
-    let runs = worker_requests(&fakes, 1);
-    assert_eq!(runs.len(), 2);
-    assert_eq!(runs[1].resume_session.as_deref(), Some("s1"), "the same session carries on");
-    assert!(runs[1].prompt.contains("Fix the import the build complains about."), "{}", runs[1].prompt);
-    assert!(runs[1].prompt.contains("build"), "names the failed Check: {}", runs[1].prompt);
-    assert!(runs[1].prompt.contains("unresolved import"), "{}", runs[1].prompt);
-    assert_eq!(at(&engine, 1), (Phase::new("Build"), Status::Idle));
-    assert!(engine.timeline(1).iter().any(|e| e.kind == TimelineKind::Decision && e.text.contains("Fix the import")));
-}
-
-#[test]
 fn rework_stops_at_the_retry_limit_and_the_card_waits_for_the_founder_with_a_plain_reason() {
     let fakes = Fakes::new();
     fakes.worktrees.script_check("cargo build", false, "error: broken");
     let mut engine = engine_with(&fakes, 1, 1, &[1]);
-    orch(&fakes, vec![start(1)]);
     worker(&fakes, "s1");
-    orch(&fakes, vec![prove(1)]);
-    orch(&fakes, vec![resume(1, "Fix it.")]);
     worker(&fakes, "s1");
-    orch(&fakes, vec![prove(1)]);
+    run_on(&mut engine);
     // Proving has stopped the card: asking for more rework is refused.
-    orch(&fakes, vec![resume(1, "Try once more."), prove(1)]);
-
+    orch(&fakes, vec![resume(1, "Try once more.")]);
     wake(&mut engine);
 
     assert_eq!(at(&engine, 1), (Phase::new("Checks"), Status::NeedsYou));
@@ -185,7 +143,6 @@ fn rework_stops_at_the_retry_limit_and_the_card_waits_for_the_founder_with_a_pla
     assert_eq!(card_runs(&fakes, 1), 2, "no third Worker run");
     assert_eq!(engine.state().proving[&1].runs.len(), 2, "and Proving is not run again");
     assert!(!refusals(&engine, 1, "resume_worker").is_empty());
-    assert!(!refusals(&engine, 1, "run_proving").is_empty());
 }
 
 #[test]
@@ -244,7 +201,7 @@ fn wakes_survive_a_restart_even_from_a_turn_that_was_cut_short() {
     let fakes = Fakes::new();
     let mut engine = engine_with(&fakes, 2, 1, &[1]);
     orch(&fakes, vec![start(1)]);
-    worker(&fakes, "s1");
+    crash(&fakes);
     let turn = engine.start_turn("/repo").unwrap();
     let report = turn.execute(&mut |_| {}, &mut |c| engine.dispatch(c).unwrap());
     engine.finish_job_alone(&turn, report).unwrap();
@@ -268,20 +225,20 @@ fn events_that_arrive_together_or_during_a_turn_are_handled_by_the_next_turn() {
     let fakes = Fakes::new();
     let mut engine = engine_with(&fakes, 2, 2, &[1, 2]);
     orch(&fakes, vec![start(1), start(2)]);
-    worker(&fakes, "s1");
-    worker(&fakes, "s2");
+    crash(&fakes);
+    crash(&fakes);
     orch(&fakes, vec![read_board()]);
 
     wake(&mut engine);
 
-    assert_eq!(orchestrator_turns(&fakes), 2, "two finished Workers, one turn");
+    assert_eq!(orchestrator_turns(&fakes), 2, "two failed Workers, one turn");
     assert!(engine.state().orchestrator.wakes.is_empty());
 
-    // A Worker that finishes while a turn runs wakes the next turn, not this one.
+    // A Worker that fails while a turn runs wakes the next turn, not this one.
     let fakes = Fakes::new();
     let mut engine = engine_with(&fakes, 2, 1, &[1]);
     orch(&fakes, vec![start(1)]);
-    worker(&fakes, "s1");
+    crash(&fakes);
     let turn = engine.start_turn("/repo").unwrap();
     let report = turn.execute(&mut |_| {}, &mut |c| engine.dispatch(c).unwrap());
     let starts = engine.take_workers();
@@ -319,9 +276,8 @@ fn the_founders_move_wins_over_proving_or_a_resume_it_had_queued() {
     let mut engine = engine_with(&fakes, 2, 1, &[1]);
     orch(&fakes, vec![start(1)]);
     worker(&fakes, "s1");
-    orch(&fakes, vec![prove(1)]);
-    orch(&fakes, vec![read_board()]);
     wake(&mut engine);
+    engine.dispatch(Command::RunProving { card: 1, repo: "/repo".into() }).unwrap();
     // Proving failed and sent the card back; the Orchestrator asks for a resume.
     orch(&fakes, vec![resume(1, "Fix it.")]);
     let turn = engine.start_turn("/repo").unwrap();
@@ -399,7 +355,7 @@ fn pinned_board() -> (Fakes, Engine) {
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::planning("plan", draft));
     engine.dispatch(Command::PlanCard { card: 1, repo: "/repo".into() }).unwrap();
     engine.dispatch(Command::ApprovePlan { card: 1 }).unwrap();
-    engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: true }).unwrap();
+    engine.dispatch(Command::ConnectFolder { folder: "/repo".into() }).unwrap();
     // Everything is edited after the Card started.
     engine
         .dispatch(Command::SaveSkill { repo: "/repo".into(), name: "write".into(), text: SKILL_NEW.into(), previous: Some(SKILL_OLD.into()) })
@@ -451,24 +407,19 @@ fn a_fresh_worker_after_a_lost_session_gets_the_text_the_card_started_with() {
 fn a_reworked_worker_keeps_the_text_the_card_started_with() {
     let (fakes, mut engine) = pinned_board();
     fakes.worktrees.script_check("cargo build", false, "error: broken");
-    orch(&fakes, vec![start(1)]);
-    worker(&fakes, "s1");
-    orch(&fakes, vec![read_board(), prove(1)]);
-    orch(&fakes, vec![read_board(), resume(1, "Fix the build.")]);
-    worker(&fakes, "s1");
-    orch(&fakes, vec![read_board()]);
+    for _ in 0..3 {
+        worker(&fakes, "s1");
+    }
 
-    wake(&mut engine);
+    run_on(&mut engine);
 
     // The first request on the Card is its planning run.
     let runs = worker_requests(&fakes, 1).split_off(1);
-    assert_eq!(runs.len(), 2);
+    assert_eq!(runs.len(), 3, "two retries");
     assert_eq!(runs[1].resume_session.as_deref(), Some("s1"));
     holds_what_the_card_started_with(&runs[0].prompt);
     let rework = &runs[1].prompt;
     for part in ["Keep sentences long.", "Goal as it is now.", "Done as it is now."] {
         assert!(!rework.contains(part), "leaked {part}: {rework}");
     }
-    let turns = worker_requests(&fakes, 0);
-    assert!(turns.iter().all(|t| !t.prompt.contains("Never ask, just do it.")));
 }

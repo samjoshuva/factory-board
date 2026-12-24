@@ -10,7 +10,7 @@ const BODY: &str = "Export the board.\n\n## Acceptance criteria\n\n1. Export wri
 const FACTORY: &str = "[repo]\nbase_branch = \"main\"\n\n[[checks]]\nname = \"tests\"\ncommand = \"cargo test\"\n";
 
 /// A board with card #7 waiting to start the build under `blueprint`, with an approved plan.
-fn board(blueprint: &str, orchestrator: bool) -> (Fakes, Engine) {
+fn board(blueprint: &str) -> (Fakes, Engine) {
     let fakes = Fakes::new();
     fakes.repo.put("factory.toml", &format!("{FACTORY}\n[limits]\nretries = 2\n"));
     fakes.repo.put("blueprint.toml", blueprint);
@@ -43,8 +43,16 @@ fn board(blueprint: &str, orchestrator: bool) -> (Fakes, Engine) {
     }
     fakes.agent.reviewer_finds_nothing();
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
-    engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: orchestrator }).unwrap();
+    engine.dispatch(Command::ConnectFolder { folder: "/repo".into() }).unwrap();
     (fakes, engine)
+}
+
+/// The Orchestrator has spent its day's money, so it cannot take a turn.
+fn spent(engine: &mut Engine, fakes: &Fakes) {
+    let mut run = ScriptedRun::attempting("o", vec![Attempt::board("read_board", json!({}))]);
+    run.messages.push(factory_board_engine::ports::AgentMessage::Usage { cost_usd: 6.0, turns: 1 });
+    fakes.agent.scripted.lock().unwrap().push(run);
+    engine.dispatch(Command::WakeOrchestrator { repo: "/repo".into() }).unwrap();
 }
 
 /// The founder starts the build, whose agent asks `questions` and stops.
@@ -70,7 +78,8 @@ fn with_docs() -> String {
 
 #[test]
 fn a_question_goes_to_the_person_and_holds_the_card_where_it_is() {
-    let (fakes, mut engine) = board(&with_docs(), false);
+    let (fakes, mut engine) = board(&with_docs());
+    spent(&mut engine, &fakes);
 
     asks(&fakes, &mut engine, &["Which export format?"]);
 
@@ -82,7 +91,8 @@ fn a_question_goes_to_the_person_and_holds_the_card_where_it_is() {
 
 #[test]
 fn the_answer_starts_the_work_again_and_the_agent_reads_it() {
-    let (fakes, mut engine) = board(&with_docs(), false);
+    let (fakes, mut engine) = board(&with_docs());
+    spent(&mut engine, &fakes);
     asks(&fakes, &mut engine, &["Which export format?", "Which folder?"]);
 
     answer(&mut engine, "CSV, please.");
@@ -101,8 +111,8 @@ fn the_answer_starts_the_work_again_and_the_agent_reads_it() {
 }
 
 #[test]
-fn with_the_orchestrator_on_the_question_is_for_it_to_answer_first() {
-    let (fakes, mut engine) = board(&with_docs(), true);
+fn the_question_is_for_the_orchestrator_to_answer_first() {
+    let (fakes, mut engine) = board(&with_docs());
     asks(&fakes, &mut engine, &["Which export format?"]);
     assert!(engine.founder_questions().is_empty());
     assert!(engine.orchestrator_wanted());

@@ -105,7 +105,7 @@ impl PreparedPlan {
                 plan = Some(draft);
                 true
             }
-            AgentMessage::Retro(_) | AgentMessage::Setup(_) | AgentMessage::Scores(_) | AgentMessage::Verdicts(_) | AgentMessage::Done(_) | AgentMessage::Review(_) | AgentMessage::ToolCall { .. } | AgentMessage::ModelRejected => true,
+            AgentMessage::Retro(_) | AgentMessage::Setup(_) | AgentMessage::Scores(_) | AgentMessage::Verdicts(_) | AgentMessage::Review(_) | AgentMessage::ToolCall { .. } | AgentMessage::ModelRejected => true,
             AgentMessage::GateBlocked { action, approvable, .. } => {
                 if approvable && blocked.is_none() {
                     blocked = Some(action);
@@ -729,42 +729,58 @@ its acceptance criteria. Otherwise leave split empty.\n\nEnd with one fenced blo
         Ok(vec![Event::ReadyReordered { card }])
     }
 
-    /// The cards the builder would start now, top of Ready first: idle, with every blocker
-    /// closed, no more than the project's concurrency limit minus the runs already going.
-    pub fn build_candidates(&self, repo: &str) -> Result<Vec<CardId>, EngineError> {
-        if self.usage_paused() {
-            return Ok(vec![]);
-        }
-        let config = self.project_config(repo)?;
-        let running = self
-            .state
-            .cards
-            .iter()
-            .filter(|c| self.state.stage_of(c) == crate::placement::Stage::Build && c.status == Status::Running)
-            .count();
-        let slots = (config.limits.concurrency as usize).saturating_sub(running);
-        Ok(ordered_waiting(&self.state)
-            .into_iter()
-            .filter(|c| c.status == Status::Idle && !self.state.usage.held.contains_key(&c.id) && !has_open_blocker(&self.state, c.id) && !issue_closed(&self.state, c.id))
-            .map(|c| c.id)
-            .take(slots)
-            .collect())
-    }
-
-    /// `Command::RunBuilder`: start the build of each candidate through the existing run
-    /// machinery. A card whose run cannot start is skipped; the others still go.
-    pub(crate) fn run_builder(&mut self, repo: &str, emit: &mut dyn FnMut(&Event)) -> Result<Vec<Event>, EngineError> {
-        let picked = self.build_candidates(repo)?;
-        if picked.is_empty() {
-            return Ok(vec![]);
-        }
-        let mut events = vec![Event::BuilderPicked { cards: picked.clone() }];
-        emit(&events[0]);
-        for card in picked {
-            if let Ok(more) = self.run_blocking(card, repo, None, false, false, emit) {
-                events.extend(more);
+    /// Every card that may start does, while a slot is free, in the founder's order: approved
+    /// plans first, then work labelled ready that the project file lets be built as written.
+    pub(crate) fn start_ready(&mut self, repo: &str) -> Vec<crate::job::Job> {
+        let mut jobs = vec![];
+        for card in self.startable(&self.state) {
+            if self.free_slots(&self.state) == 0 {
+                break;
+            }
+            // A running Spec starts its own tickets.
+            if self.state.spec_of(card).is_some_and(|(spec, _)| self.state.spec_runs.contains_key(&spec)) {
+                continue;
+            }
+            let asked = match self.go_as_written(card) {
+                // It has a choice of paths first, which is the Orchestrator's.
+                Ok(false) => continue,
+                Ok(true) => self.start_build(card, repo, None, false),
+                Err(e) => Err(e),
+            };
+            match asked {
+                Ok(job) => jobs.push(job),
+                // Kept back for the Project, it goes on by itself; `stall` leaves a held card alone.
+                Err(e) => self.stall(card, &format!("it could not start: {e}")),
             }
         }
-        Ok(events)
+        jobs
+    }
+
+    /// Stand a card that is labelled ready as its own plan. True when it can be built now.
+    fn go_as_written(&mut self, card: CardId) -> Result<bool, EngineError> {
+        let Some(c) = self.state.cards.iter().find(|c| c.id == card) else { return Ok(false) };
+        if !self.as_written_allowed(&self.state, c) {
+            return Ok(true);
+        }
+        let mut next = self.state.clone();
+        self.build_as_written(&mut next, card)?;
+        let choice = next.cards.iter().find(|c| c.id == card).is_some_and(|c| !c.waiting && next.has_choice(c));
+        if choice {
+            self.wake_for(&mut next, format!("Card #{card} is labelled ready and has a choice of paths: read_card, then take_path, or ask_founder if none fits."), false);
+        }
+        self.commit(next)?;
+        Ok(!choice)
+    }
+
+    /// The label is the founder's go-ahead: approve the card as written, saying why.
+    pub(crate) fn build_as_written(&self, next: &mut BoardState, card: CardId) -> Result<(), EngineError> {
+        let label = self.ready_label(next);
+        self.approve_as_written(next, card, vec![], Mover::Agent)?;
+        // Nobody chose "no Proof" here: the project's default is settled when the build starts.
+        if let Some(plan) = next.plans.get_mut(&card) {
+            plan.proof_kinds.clear();
+        }
+        self.record(next, card, TimelineKind::Decision, format!("Started as written: it is labelled {label} and has acceptance criteria, so there is no plan to approve."));
+        Ok(())
     }
 }
