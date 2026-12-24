@@ -4,6 +4,19 @@ The one plan. Drafted 2026-12-16 and 2026-12-17 with the founder, updated 2026-1
 
 The goal: a person plans, Factory executes and delivers, and what it delivers can be trusted.
 
+Factory is not only for software. It is a general factory that a person shapes to their own work: their steps, their skills, what counts as proof, and where the result goes. Software is the first kind of work it is proved on, not the limit. Nothing new may assume code, Git or a pull request unless it belongs to a software Template, and the safety rules hold for every kind of work.
+
+The ambition is 100x better, judged from the side of the person using it. Every change starts from what that person sees, waits for or has to do, and an item that improves none of those goes below one that does.
+
+Two numbers say whether we are getting there:
+
+| Number | What it counts | Goal | Today |
+| --- | --- | --- | --- |
+| Stops per delivered Card | Times a Card waits for the person after the plan is approved, leaving out the merge | Towards 0 | No baseline. The app counts stops (#200), but its total includes plan approval and the merge, so read it by kind |
+| Cards that reach Review without help | Share of started Cards that get from plan approval to Review with no stop on the way | Towards 100% | No baseline. The app does not show it yet |
+
+Both count for every kind of work; where there is no merge, leave out the person's final approval instead. The first 10 real delivered Cards after 2026-12-20 set the baseline (milestone M1). Fewer stops never come from weaker checks: failed proofs and failures after merge must not rise.
+
 ## Where things stand
 
 0.1.0-beta.9 runs on Macs with Apple silicon, with Claude Code as the only agent. The Orchestrator, the reviewer, conditional paths, skills, the criteria judge, Specs that run as their own Cards, dpaperwork Tasks as a Source, Try the Project, the updater (#195), the release workflow and CI are built. Real runs on dpaperwork are in progress (#32, #152).
@@ -51,14 +64,15 @@ Exit: someone who is not the founder goes from download to a proved result witho
 More agents, more places, better rules. The W and WF items come from Warp's Open Factory; how each is built there, what it changes here and what it deletes is in `research/open-factory-adaptation.md`. Read it before planning or building any of them.
 
 ```text
-M1 See where time and money go ──┬──> M2 Your rules in files ──┬──> M2a The Retro improves itself
+M1 See where time and money go ──> M1a Proof for any work
+                                 ├──> M2 Your rules in files ──┬──> M2a The Retro improves itself
                                  │                              ├──> M5 Measure and improve
                                  └──> M3 Any agent, per phase ──┤
                                                                 └──> M4 Run anywhere
 M6 On demand (any time a user asks)
 ```
 
-M1 comes first. M2 and M3 can run side by side. M2a follows M1 and M2 and does not wait for M3. M4 follows M3, and M5 follows M2 and M3. Each milestone has a test that says it is done. The tables list only what is left; what is done is named under each. A ticket in brackets is not filed yet.
+M1 comes first, then M1a. M2 and M3 follow M1a and can run side by side; they do not need its code, only its turn. M2a follows M1 and M2 and does not wait for M3. M4 follows M3, and M5 follows M2 and M3. Each milestone has a test that says it is done. The tables list only what is left; what is done is named under each. A ticket in brackets is not filed yet.
 
 ### M1. See where time and money go
 
@@ -67,10 +81,27 @@ Why first: cheap, and its figures decide what M3 to M5 are worth.
 | Item | Ticket |
 | --- | --- |
 | W14 pre-work check skill | #201 |
+| Show the share of Cards that reach Review without help, and stops without plan approval and merge | [not filed] |
 
-Done when: the figures from #200 are read on at least 10 real delivered Cards.
+Done when: the figures from #200 are read on at least 10 real delivered Cards, and both goal numbers have a baseline.
 
 Already done: cost, time and stops per delivered Card (#200), CI on pull requests and one version source (#194), JSON Schemas with a CI check (#203), refusing a Workflow whose Done cannot be reached (#204).
+
+### M1a. Proof for any work
+
+Why: work that is not code can run today, but Factory cannot properly show that its result is good. Proof kinds are fixed to UI, performance, behaviour and none.
+
+| Item | Ticket |
+| --- | --- |
+| A Template or Project declares its own proof kinds: a name, the evidence to keep, and who settles it (a command, a judge or a person) | [not filed] |
+| Software's kinds become defaults of the software Template, with no change for existing Projects | [not filed] |
+| The plan, Proving and the Card page show a declared kind by its own name | [not filed] |
+
+Done when: one real piece of work that is not code reaches Done with a proof kind its person declared (such as "every claim has a source"), with no app change, and the software scenarios still pass.
+
+A person's check is a stop, so it counts in the goal numbers. A Template uses a command or a judge where one can settle it.
+
+Deletes: the fixed list of proof kinds.
 
 ### M2. Your rules in files
 
@@ -174,7 +205,6 @@ Not ordered among themselves or against the milestones. Pick by what early users
 | Grok as Orchestrator | #82 |
 | Work across Codebases becomes a Spec | #220 |
 | Work beyond software: what Templates declare, a first-run path by what you make | #98, #192, #193 |
-| Proof kinds are declared (a command, a judge or a person's check, with a name and evidence); software's four become defaults | |
 | More Templates (research report, support triage, data analysis, social posts), and making one from a Workflow in use | |
 | Delivery targets as declared steps (a CMS, email, a drive) under the delivery sandbox and network lists | |
 | Another Source (Linear, Jira), only when someone asks, through the existing adapter | |
