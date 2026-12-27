@@ -2,7 +2,6 @@
 //! in a folder Project with no Git, GitHub or password. The Blueprint is one an earlier version
 //! copied into projects (the SEO article), which must go on loading and running.
 
-use factory_board_engine::done_check::{DoneAnswer, DoneState};
 use factory_board_engine::fakes::{Fakes, ScriptedRun};
 use factory_board_engine::ports::{AgentMessage, RunOutcome};
 use factory_board_engine::{Card, Command, Engine, Event, Mover, Phase, Status, TimelineKind};
@@ -57,8 +56,8 @@ fn board() -> (Fakes, Engine) {
 }
 
 /// The second agent's answer about the draft.
-fn checked(verdict: DoneState) -> ScriptedRun {
-    ScriptedRun { messages: vec![AgentMessage::Done(DoneAnswer { verdict, reason: "noted".into() })], outcome: RunOutcome::Completed, attempts: vec![] }
+fn checked(pass: bool) -> ScriptedRun {
+    ScriptedRun { messages: vec![AgentMessage::Scores((1..=5).map(|number| factory_board_engine::ItemScore { number, pass, reason: "noted".into(), ask: None }).collect())], outcome: RunOutcome::Completed, attempts: vec![] }
 }
 
 fn phase_of(engine: &Engine) -> Phase {
@@ -68,7 +67,7 @@ fn phase_of(engine: &Engine) -> Phase {
 /// Drafts, and the draft is checked where it was made: a pass goes on to the person.
 fn to_review(fakes: &Fakes, engine: &mut Engine) {
     engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Draft"), by: Mover::Founder }).unwrap();
-    fakes.agent.scripted.lock().unwrap().extend([ScriptedRun::clean("s1", &["Drafting"], 0.1, 2), checked(DoneState::Done)]);
+    fakes.agent.scripted.lock().unwrap().extend([ScriptedRun::clean("s1", &["Drafting"], 0.1, 2), checked(true)]);
     fakes.folders.put_file(CARD_DIR, "article.md", "# Standing desks");
     engine.dispatch(Command::RunChain { card: 7, repo: NOTES.into(), prompt: None, resume: false }).unwrap();
 }
@@ -81,7 +80,7 @@ fn a_typed_brief_is_drafted_scored_approved_and_saved() {
 
     // A second agent read the draft against the step's five lines.
     let checked = fakes.agent.requests.lock().unwrap()[1].clone();
-    assert!(checked.gate.read_only && checked.prompt.matches("\n- ").count() >= 5, "{}", checked.prompt);
+    assert!(checked.gate.read_only && (1..=5).all(|n| checked.prompt.contains(&format!("\n{n}. "))), "{}", checked.prompt);
 
     assert_eq!(phase_of(&engine), Phase::new("Review"));
     let events = engine
@@ -114,7 +113,7 @@ fn asking_for_changes_returns_the_card_to_drafting_with_the_note() {
 #[test]
 fn a_draft_that_falls_short_is_drafted_again_with_the_reason() {
     let (fakes, mut engine) = board();
-    fakes.agent.scripted.lock().unwrap().extend([ScriptedRun::clean("s1", &["Drafting"], 0.1, 2), checked(DoneState::NotDone)]);
+    fakes.agent.scripted.lock().unwrap().extend([ScriptedRun::clean("s1", &["Drafting"], 0.1, 2), checked(false)]);
     to_review(&fakes, &mut engine);
     let requests = fakes.agent.requests.lock().unwrap();
     assert_eq!(requests.len(), 4);

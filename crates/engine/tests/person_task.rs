@@ -99,9 +99,9 @@ fn the_agent_cannot_move_a_card_out_of_a_task() {
 #[test]
 fn the_orchestrator_never_completes_a_task() {
     let (fakes, mut engine) = at_the_task();
-    engine.dispatch(Command::SetOrchestrator { repo: REPO.into(), enabled: true }).unwrap();
+    engine.dispatch(Command::ConnectFolder { folder: REPO.into() }).unwrap();
     let card = serde_json::json!({"card": 1, "brief": "Do it.", "feedback": "Do it."});
-    let calls = ["read_board", "start_worker", "run_proving", "resume_worker", "draft_plan", "open_pull_request"]
+    let calls = ["read_board", "start_worker", "resume_worker", "draft_plan"]
         .map(|tool| Attempt::board(tool, card.clone()))
         .to_vec();
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::attempting("orch", calls));

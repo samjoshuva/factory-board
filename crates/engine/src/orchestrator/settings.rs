@@ -18,13 +18,17 @@ pub struct OrchestratorSettings {
     pub models: BTreeMap<String, String>,
     /// How hard it thinks. `None`: the agent's own default.
     pub effort: Option<Effort>,
-    /// What its own turns may cost in one day (UTC). `None`: no limit.
+    /// What its own turns may cost in one day (UTC). `None`: the founder chose no limit.
     pub daily_limit_usd: Option<f64>,
 }
 
+/// The daily limit until the founder sets their own. It is always there to be woken, so it does
+/// not start without one.
+const DAILY_LIMIT_USD: f64 = 5.0;
+
 impl Default for OrchestratorSettings {
     fn default() -> Self {
-        Self { agent: "claude".into(), models: BTreeMap::new(), effort: None, daily_limit_usd: None }
+        Self { agent: "claude".into(), models: BTreeMap::new(), effort: None, daily_limit_usd: Some(DAILY_LIMIT_USD) }
     }
 }
 

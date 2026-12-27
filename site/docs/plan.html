@@ -54,15 +54,15 @@
 <p>Until the first run starts you can also pick another one from the <strong>Codebase</strong> field; after that it is fixed, so make a new card for work in the other Codebase. The worktree, the Checks, the Services and the Proof all come from that Codebase&#x27;s file, and the agent can write only inside it.</p>
 <p>If one Codebase cannot be built (a Check fails on its base branch), only its cards wait. The others go on. <a href="/docs/how-you-work">Try the Project</a> once for each Codebase.</p>
 <h2 id="get-a-plan">Get a plan</h2>
-<p>Open a card in Plan and press <strong>Draft a plan</strong>. The <a href="/docs/orchestrator">Orchestrator</a> can do this for you.</p>
+<p>Open a card in Plan and press <strong>Draft a plan</strong>. You can also ask the <a href="/docs/orchestrator">Orchestrator</a> to.</p>
 <h2 id="decide">Decide</h2>
-<table><thead><tr><th>Press</th><th>What happens</th></tr></thead><tbody><tr><td><strong>Approve plan</strong></td><td>The card is ready to build</td></tr><tr><td><strong>Deny with a note</strong></td><td>The agent plans again, and reads your note</td></tr></tbody></table>
+<table><thead><tr><th>Press</th><th>What happens</th></tr></thead><tbody><tr><td><strong>Approve plan</strong></td><td>The build starts. If too many cards are running, it waits its turn and starts by itself</td></tr><tr><td><strong>Deny with a note</strong></td><td>The agent plans again, and reads your note</td></tr></tbody></table>
 <p>If the request leaves something open, the plan asks you a question first. Your answer goes into the plan and the build.</p>
 <h2 id="when-the-work-is-too-big">When the work is too big</h2>
 <p>The plan may suggest splitting the card into smaller tickets. Press <strong>Create these tickets</strong> to accept. The original card becomes the parent and shows their progress. This needs a connected GitHub repo.</p>
 <p>When the work needs more than one Codebase, the plan splits it into one ticket for each Codebase, in the order they must be built (the API change before the screen that uses it). Each ticket shows its Codebase. Each later ticket waits for the one before it, then goes through the Blueprint in its own Codebase and opens its own pull request in that repo. If the plan does not say a Codebase for every ticket, it is refused and planned again.</p>
 <h2 id="skip-the-plan">Skip the plan</h2>
-<p>If a ticket already says exactly what to do, press <strong>Build as written</strong>. You choose how it will be proved:</p>
+<p>If a ticket already says exactly what to do, press <strong>Build as written</strong>. The build starts the same way. You choose how it will be proved:</p>
 <ul>
 <li><strong>UI.</strong> Screenshots from before and after.</li>
 <li><strong>Performance.</strong> The same measurement before and after.</li>

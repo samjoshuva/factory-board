@@ -45,7 +45,10 @@ export function NeedsYouList() {
                 }}
               >
                 <CardNumber id={c.id} className="min-w-9 shrink-0" />
-                <span className="min-w-0 flex-1 truncate">{c.title}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate">{c.title}</span>
+                  {review?.why?.[c.id] ? <span className="block whitespace-normal text-xs text-muted-foreground">{review.why[c.id]}</span> : null}
+                </span>
                 <Age since={review?.since[c.id] ?? c.created_at} />
               </Button>
             </li>

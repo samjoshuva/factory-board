@@ -26,8 +26,6 @@ function OrchestratorChip() {
   const state = status.status.state;
   const [dot, text] = asked
     ? ["bg-status-warning", asked === 1 ? "1 question for you" : `${asked} questions for you`]
-    : !status.enabled
-    ? ["bg-muted-foreground/50", "Orchestrator off"]
     : state === "working"
       ? ["bg-status-info", "Orchestrator working"]
       : state === "paused"
@@ -49,7 +47,7 @@ function OrchestratorChip() {
           {text}
         </Button>
       </TooltipTrigger>
-      <TooltipContent className="max-w-64 whitespace-normal">{(status.enabled && status.status.reason) || "Open the Orchestrator"}</TooltipContent>
+      <TooltipContent className="max-w-64 whitespace-normal">{status.status.reason || "Open the Orchestrator"}</TooltipContent>
     </Tooltip>
   );
 }

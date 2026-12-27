@@ -127,8 +127,11 @@ fn board_with(extra: &str, changed: &[&str], on_github: bool, criteria_proved: b
     engine.dispatch(Command::RunProving { card: id, repo: "/repo".into() }).unwrap();
     let run = engine.card_page(id).unwrap().proving.unwrap().runs.last().unwrap().clone();
     assert!(run.passed, "{:?}", run.explanation);
-    engine.dispatch(Command::SendToReview { card: id, approve_unproved: !criteria_proved }).unwrap();
-    engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: true }).unwrap();
+    // Proved and with no GitHub, it went to review by itself.
+    if on_github || !criteria_proved {
+        engine.dispatch(Command::SendToReview { card: id, approve_unproved: !criteria_proved }).unwrap();
+    }
+    engine.dispatch(Command::ConnectFolder { folder: "/repo".into() }).unwrap();
     let review = if on_github {
         engine.dispatch(Command::OpenPullRequest { card: id, repo: "/repo".into() }).unwrap();
         *engine.state().pull_requests.keys().next().expect("a pull request")
@@ -205,12 +208,11 @@ fn what_is_fully_proved_is_marked_ready_then_merged_with_no_click() {
 }
 
 #[test]
-fn nothing_is_merged_unless_the_project_says_so_and_the_orchestrator_is_on() {
-    for (extra, on) in [("", true), ("\n[autopilot]\nmerge_when_proved = false\n", true), (ON, false)] {
+fn nothing_is_merged_unless_the_project_says_so() {
+    for extra in ["", "\n[autopilot]\nmerge_when_proved = false\n"] {
         let mut b = in_review(extra, &["src/export.rs"]);
-        b.engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: on }).unwrap();
         b.run_on();
-        assert!(!b.merged(), "{extra:?} {on}");
+        assert!(!b.merged(), "{extra:?}");
         assert!(b.engine.card_page(b.review).unwrap().auto_merge.is_none());
     }
 }
@@ -282,8 +284,8 @@ fn a_conflict_goes_back_to_the_agent_by_itself() {
     let mut b = Board::ready();
     b.fakes.github.refuse_merge("Pull Request has merge conflicts");
     b.run_on();
-    assert_eq!(b.engine.card_page(1).unwrap().card.phase, Phase::new("Build"));
-    assert!(b.engine.state().proving[&1].feedback.as_deref().unwrap().contains("git merge origin/main"));
+    let rework = b.fakes.agent.requests.lock().unwrap().iter().any(|r| r.card == 1 && r.prompt.contains("git merge origin/main"));
+    assert!(rework, "the agent was told what to do");
     assert!(!b.merged());
 }
 

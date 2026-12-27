@@ -2,7 +2,7 @@
 //!
 //! A client holds the engine only to take a [`Job`] and to record how it ended. In between it
 //! runs [`Job::execute`] with no engine held. [`Engine::finish_job`] records the report and says
-//! which jobs follow: after a build the done check, then proving, and back to the build while
+//! which jobs follow: after a build the check of its lines, then proving, and back to the build while
 //! either sends it back. Nothing outside this module decides that order.
 //!
 //! The same lifecycle has two drivers: [`Engine::drive`] runs a job and everything that follows
@@ -10,7 +10,7 @@
 //! a thread of its own.
 
 use crate::auto_merge::{AutoMergeReport, PreparedAutoMerge};
-use crate::done_check::{DoneReport, PreparedDoneCheck};
+use crate::checklist::{PreparedStepCheck, Scored};
 use crate::merge::{MergeReport, PreparedMerge};
 use crate::readiness::{PreparedReadiness, ReadinessReport};
 use crate::setup::{PreparedSetup, SetupReport};
@@ -19,13 +19,13 @@ use crate::{
     PreparedWork, ProvingReport, RetroReport, RunReport, Status, TimelineKind, TurnReport, WorkReport,
 };
 
-/// The most jobs one chain runs. Done check and proving have their own retry limits; this stops
+/// The most jobs one chain runs. That check and proving have their own retry limits; this stops
 /// anything that stays ready through a fault from spinning.
 pub(crate) const CHAIN_CAP: u32 = 200;
 
 pub(crate) enum Kind {
     Run(PreparedRun),
-    DoneCheck(PreparedDoneCheck),
+    StepCheck(PreparedStepCheck),
     Proving(PreparedProving),
     Plan(PreparedPlan),
     Retro(PreparedRetro),
@@ -49,7 +49,7 @@ pub struct Job {
 /// What [`Job::execute`] produced, for [`Engine::finish_job`].
 pub enum JobReport {
     Run(RunReport),
-    DoneCheck(DoneReport),
+    StepCheck(Scored),
     Proving(ProvingReport),
     Plan(PlanReport),
     Retro(RetroReport),
@@ -84,7 +84,7 @@ impl Job {
     pub fn card(&self) -> Option<CardId> {
         match &self.kind {
             Kind::Run(p) => Some(p.card),
-            Kind::DoneCheck(p) => Some(p.card),
+            Kind::StepCheck(p) => Some(p.card),
             Kind::Proving(p) => Some(p.card),
             Kind::Work(p) => Some(p.card()),
             Kind::Plan(p) => Some(p.card),
@@ -99,7 +99,7 @@ impl Job {
     pub fn execute(&self, emit: &mut dyn FnMut(Event), call: &mut dyn FnMut(Command) -> Vec<Event>) -> JobReport {
         match &self.kind {
             Kind::Run(p) => JobReport::Run(p.execute(emit)),
-            Kind::DoneCheck(p) => JobReport::DoneCheck(p.execute(emit)),
+            Kind::StepCheck(p) => JobReport::StepCheck(p.execute(emit)),
             Kind::Proving(p) => JobReport::Proving(p.execute(emit)),
             Kind::Plan(p) => JobReport::Plan(p.execute(emit)),
             Kind::Retro(p) => JobReport::Retro(p.execute(emit)),
@@ -117,7 +117,7 @@ impl std::fmt::Debug for Job {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let kind = match self.kind {
             Kind::Run(_) => "run",
-            Kind::DoneCheck(_) => "done check",
+            Kind::StepCheck(_) => "step check",
             Kind::Proving(_) => "proving",
             Kind::Plan(_) => "plan",
             Kind::Retro(_) => "retro",
@@ -135,7 +135,7 @@ impl std::fmt::Debug for Job {
 macro_rules! kind_from {
     ($($t:ty => $k:ident),*) => {$(impl From<$t> for Kind { fn from(p: $t) -> Self { Kind::$k(p) } })*};
 }
-kind_from!(PreparedRun => Run, PreparedDoneCheck => DoneCheck, PreparedProving => Proving, PreparedPlan => Plan,
+kind_from!(PreparedRun => Run, PreparedStepCheck => StepCheck, PreparedProving => Proving, PreparedPlan => Plan,
     PreparedRetro => Retro, PreparedSetup => Setup, PreparedReadiness => Readiness, PreparedWork => Work, PreparedTurn => Turn, PreparedMerge => Merge, PreparedAutoMerge => AutoMerge);
 
 impl Engine {
@@ -177,7 +177,7 @@ impl Engine {
     fn record_job(&mut self, job: &Job, report: JobReport) -> Result<Vec<Event>, EngineError> {
         match (&job.kind, report) {
             (Kind::Run(p), JobReport::Run(r)) => self.finish_run(p, r),
-            (Kind::DoneCheck(p), JobReport::DoneCheck(r)) => self.finish_done_check(p, r),
+            (Kind::StepCheck(p), JobReport::StepCheck(r)) => self.finish_step_check(p, r),
             (Kind::Proving(p), JobReport::Proving(r)) => self.finish_proving(p, r),
             (Kind::Plan(p), JobReport::Plan(r)) => self.finish_plan(p, r),
             (Kind::Retro(p), JobReport::Retro(r)) => self.finish_retro(p, r),
@@ -191,10 +191,9 @@ impl Engine {
         }
     }
 
-    /// The jobs that follow a finished one. A card's chain is: the build, its done check where
+    /// The jobs that follow a finished one. A card's chain is: the build, the check of its lines where
     /// the Blueprint has no checks phase, its proving where it has, and back to the build while
-    /// either sends it back. A Worker's result is the Orchestrator's to judge, so its chain
-    /// stops after the done check. The Orchestrator's turn is followed by the work it asked for.
+    /// either sends it back. The Orchestrator's turn is followed by the work it asked for.
     fn follow(&mut self, job: &Job, chain: bool, eager: bool) -> Vec<Kind> {
         let repo = job.repo.as_str();
         let Some(card) = job.card() else {
@@ -204,15 +203,14 @@ impl Engine {
             return vec![];
         }
         match &job.kind {
-            Kind::Run(_) => self.after_build(card, repo, true),
-            // A Worker the Orchestrator started is proved by it, unless the rules do that.
-            Kind::Work(w) if w.is_run() => self.after_build(card, repo, self.routine_by_rules()),
-            Kind::DoneCheck(_) => match self.prepare_rebuild(card, repo) {
+            Kind::Run(_) => self.after_build(card, repo),
+            Kind::Work(w) if w.is_run() => self.after_build(card, repo),
+            Kind::StepCheck(_) => match self.prepare_rebuild(card, repo) {
                 Ok(Some(rebuild)) => vec![Kind::Run(rebuild)],
-                Ok(None) => self.after_check(card, repo, true),
+                Ok(None) => self.after_check(card, repo),
                 Err(e) => self.cannot_go_on(card, &e),
             },
-            Kind::Proving(_) if !self.directed_by_orchestrator(card) => match self.prepare_rebuild(card, repo) {
+            Kind::Proving(_) => match self.prepare_rebuild(card, repo) {
                 Ok(rebuild) => rebuild.map(Kind::Run).into_iter().collect(),
                 Err(e) => self.cannot_go_on(card, &e),
             },
@@ -225,20 +223,17 @@ impl Engine {
         vec![]
     }
 
-    /// After a build: its done check if one is due, else on to proving.
-    fn after_build(&mut self, card: CardId, repo: &str, then_prove: bool) -> Vec<Kind> {
-        match self.prepare_done_check(card, repo) {
-            Ok(Some(check)) => vec![Kind::DoneCheck(check)],
-            Ok(None) => self.after_check(card, repo, then_prove),
+    /// After a build: the check of its lines if one is due, else on to proving.
+    fn after_build(&mut self, card: CardId, repo: &str) -> Vec<Kind> {
+        match self.prepare_step_check(card, repo) {
+            Ok(Some(check)) => vec![Kind::StepCheck(check)],
+            Ok(None) => self.after_check(card, repo),
             Err(e) => self.cannot_go_on(card, &e),
         }
     }
 
-    /// The work is checked or needs none: proving follows, unless the Orchestrator judges it.
-    fn after_check(&mut self, card: CardId, repo: &str, then_prove: bool) -> Vec<Kind> {
-        if !then_prove || self.directed_by_orchestrator(card) {
-            return vec![];
-        }
+    /// The work is checked or needs none: proving follows.
+    fn after_check(&mut self, card: CardId, repo: &str) -> Vec<Kind> {
         match self.prepare_follow_up(card, repo) {
             Ok(proving) => proving.map(Kind::Proving).into_iter().collect(),
             Err(e) => self.cannot_go_on(card, &e),
@@ -344,7 +339,7 @@ impl Engine {
         self.start_setup(repo, &words)
     }
 
-    /// Start one Orchestrator turn. Refused while it is off, working, or over its limit.
+    /// Start one Orchestrator turn. Refused while it is working or over its limit.
     pub fn start_turn(&mut self, repo: &str) -> Result<Job, EngineError> {
         Ok(Job::new(self.prepare_turn(repo)?, repo))
     }
@@ -352,7 +347,7 @@ impl Engine {
     /// Start the work the Orchestrator asked for (see [`Engine::take_workers`]). Work that cannot
     /// start puts its card in front of the founder with the reason.
     pub fn job_for_worker(&mut self, start: &crate::WorkerStart) -> Result<Job, EngineError> {
-        let repo = self.state.orchestrator.repo.clone().unwrap_or_default();
+        let repo = self.home_folder(&self.state).unwrap_or_default();
         Ok(Job::new(self.prepare_worker(start)?, &repo))
     }
 
@@ -362,15 +357,10 @@ impl Engine {
         Ok(self.prepare_follow_up(card, repo)?.map(|p| Job::new(p, repo)))
     }
 
-    /// The agent going back to work with what a failed Proving or done check found. `None` when
+    /// The agent going back to work with what a failed Proving or check found. `None` when
     /// there is nothing to rebuild.
     pub fn start_rebuild(&mut self, card: CardId, repo: &str) -> Result<Option<Job>, EngineError> {
         Ok(self.prepare_rebuild(card, repo)?.map(|p| Job::new(p, repo)))
-    }
-
-    /// The check of finished work against its done-when. `None` when none is due.
-    pub fn start_done_check(&mut self, card: CardId, repo: &str) -> Result<Option<Job>, EngineError> {
-        Ok(self.prepare_done_check(card, repo)?.map(|p| Job::new(p, repo)))
     }
 
     /// Record a job and nothing more: no job follows it, and the work a turn asked for is left
@@ -380,12 +370,12 @@ impl Engine {
     }
 
     /// What follows a founder's answer to a question on a card: the agent goes back to work if
-    /// the done check was waiting on it, and the chain goes on from there.
+    /// a check was waiting on it, and the chain goes on from there.
     pub fn jobs_after_answer(&mut self, card: CardId) -> Vec<Job> {
         let Some(repo) = self.state.project.as_ref().map(|p| p.folder.clone()) else { return vec![] };
         let kinds = match self.prepare_rebuild(card, &repo) {
             Ok(Some(rebuild)) => vec![Kind::Run(rebuild)],
-            Ok(None) => self.after_check(card, &repo, true),
+            Ok(None) => self.after_check(card, &repo),
             Err(e) => self.cannot_go_on(card, &e),
         };
         kinds.into_iter().map(|kind| Job { kind, repo: repo.clone(), step: 0 }).collect()
@@ -405,15 +395,11 @@ impl Engine {
                 crate::ResumedJob::Plan(p) => vec![Kind::Plan(p)],
                 crate::ResumedJob::Proving(p) => vec![Kind::Proving(p)],
                 crate::ResumedJob::Retro(p) => vec![Kind::Retro(p)],
-                crate::ResumedJob::DoneCheck => self.after_build(work.card, &repo, true),
+                crate::ResumedJob::DoneCheck => self.after_build(work.card, &repo),
             };
             jobs.extend(kinds.into_iter().map(|kind| Job { kind, repo: repo.clone(), step: 0 }));
         }
-        // Cards waiting for the Project to be tried: try it, with no engine held.
-        if let Some(repo) = self.wants_a_try() {
-            jobs.extend(self.start_try(&repo));
-        }
-        if let Some(repo) = self.state.project.as_ref().map(|p| p.folder.clone()).or_else(|| self.project_folder.clone()) {
+        if let Some(repo) = self.home_folder(&self.state) {
             for work in self.prepare_spec_work(&repo) {
                 jobs.push(match work {
                     crate::SpecWork::Build(_, p) => Job::new(p, &repo),
@@ -422,22 +408,21 @@ impl Engine {
                 });
             }
         }
-        // By the rules: what the Orchestrator's turn would only have started or proved.
-        if let Some(repo) = self.state.orchestrator.repo.clone().filter(|_| self.routine_by_rules()) {
+        if let Some(repo) = self.home_folder(&self.state) {
+            // A finished build whose checks never started, for one because the app closed in between.
             for card in self.awaiting_proving(&self.state) {
-                if let Ok(Some(proving)) = self.prepare_follow_up(card, &repo) {
-                    jobs.push(Job::new(proving, &repo));
-                }
+                jobs.extend(self.after_build(card, &repo).into_iter().map(|kind| Job { kind, repo: repo.clone(), step: 0 }));
             }
-            for start in self.start_by_rules() {
-                if let Ok(work) = self.prepare_worker(&start) {
-                    jobs.push(Job::new(work, &repo));
-                }
-            }
+            jobs.extend(self.start_ready(&repo));
+            jobs.extend(self.workers_asked().into_iter().map(|kind| Job { kind, repo: repo.clone(), step: 0 }));
+        }
+        // Cards waiting for the Project to be tried: try it, with no engine held.
+        if let Some(repo) = self.wants_a_try() {
+            jobs.extend(self.start_try(&repo));
         }
         jobs.extend(self.take_auto_merges());
         if self.orchestrator_wanted() {
-            if let Some(repo) = self.state.orchestrator.repo.clone() {
+            if let Some(repo) = self.home_folder(&self.state) {
                 jobs.extend(self.start_turn(&repo).ok());
             }
         }

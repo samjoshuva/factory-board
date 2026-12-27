@@ -146,17 +146,14 @@ pub struct AutopilotSection {
     pub open_pull_request: bool,
     /// The board itself merges what is fully proved, with no click: every check, proof and
     /// criterion passed, a reviewer cleared it, no gated path or rule file changed, and on GitHub
-    /// nothing has failed, is running, or was asked for. Anything else waits for a person. Needs
-    /// the Orchestrator on. Absent: off, and merging is always the founder's.
+    /// nothing has failed, is running, or was asked for. Anything else waits for a person.
+    /// Absent: off, and merging is always the founder's.
     #[serde(default)]
     pub merge_when_proved: bool,
-    /// The routine moves are made by the board's own rules, not by an Orchestrator turn: a Worker
-    /// that finished is proved, a failed Proving sends the Worker back with the failure, a Card
-    /// that may start as written starts when a slot is free. The Orchestrator is woken only for
-    /// what needs judgement: a plan to draft, a path to choose, a question, the founder's words.
-    /// Needs the Orchestrator on. Absent: off.
-    #[serde(default)]
-    pub routine_by_rules: bool,
+    /// Accepted so project files that set it still load. The routine moves are always the board's.
+    #[serde(default, skip_serializing)]
+    #[schemars(skip)]
+    pub routine_by_rules: Option<bool>,
 }
 
 /// The ready label when a project file names none.
@@ -475,7 +472,7 @@ pub struct LimitsSection {
     #[serde(default = "default_max_turns")]
     pub max_turns_per_card: Option<u32>,
     /// Accepted so project files written for the old Autopilot still load. It no longer starts
-    /// anything: the Orchestrator's switch is the founder's and is off until they turn it on.
+    /// anything.
     #[serde(default)]
     pub autopilot: Option<bool>,
 }

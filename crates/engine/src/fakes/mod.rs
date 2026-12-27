@@ -316,7 +316,6 @@ impl AgentRunner for FakeAgentRunner {
                 | AgentMessage::Setup(_)
                 | AgentMessage::Scores(_)
                 | AgentMessage::Verdicts(_)
-                | AgentMessage::Done(_)
                 | AgentMessage::Review(_)
                 | AgentMessage::ToolCall { .. }
                 | AgentMessage::ModelRejected => {}

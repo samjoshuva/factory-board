@@ -122,7 +122,7 @@ fn an_override_of_a_run_older_than_the_agents_work_does_not_count_as_the_checks_
     engine.dispatch(Command::StartRun { card: 7, repo: "/repo".into(), prompt: None }).unwrap();
     moved(&mut engine, "Checks");
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun {
-        messages: vec![AgentMessage::Scores(vec![ItemScore { number: 1, pass: false, reason: "not there".into() }])],
+        messages: vec![AgentMessage::Scores(vec![ItemScore { number: 1, pass: false, reason: "not there".into(), ask: None }])],
         outcome: RunOutcome::Completed,
         attempts: vec![],
     });
@@ -201,7 +201,7 @@ fn an_override_after_a_run_cut_off_by_a_restart_does_not_count_as_the_checks_pas
     engine.dispatch(Command::StartRun { card: 7, repo: "/repo".into(), prompt: None }).unwrap();
     moved(&mut engine, "Checks");
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun {
-        messages: vec![AgentMessage::Scores(vec![ItemScore { number: 1, pass: false, reason: "not there".into() }])],
+        messages: vec![AgentMessage::Scores(vec![ItemScore { number: 1, pass: false, reason: "not there".into(), ask: None }])],
         outcome: RunOutcome::Completed,
         attempts: vec![],
     });

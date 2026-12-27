@@ -8,8 +8,6 @@ import { FounderQuestion } from "@/components/QuestionsPanel";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { Composer } from "@/components/ui/composer";
-import { Switch } from "@/components/ui/switch";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { agoOf } from "@/lib/age";
 import { useBoard } from "@/lib/board";
 import { cardRef, orchestrator } from "@/lib/engine";
@@ -25,7 +23,7 @@ const usd = (n: number) => `$${n.toFixed(2)}`;
  * you for at the end of the thread and one box to write in.
  */
 export function OrchestratorPanel() {
-  const { status, busy, set, wake, send, dropInstruction, stop, choose, askStuck } = useOrchestrator();
+  const { status, busy, wake, send, dropInstruction, stop, choose, askStuck } = useOrchestrator();
   const { review, kanban } = useBoard();
   const { toggleOrchestrator, chatCard, setChatCard } = useUi();
   const [text, setText] = useState("");
@@ -34,13 +32,12 @@ export function OrchestratorPanel() {
   const thread = useRef<HTMLDivElement>(null);
   const messages = status?.messages ?? [];
   const questions = [...(review?.questions ?? [])].sort((a, b) => a.asked_at - b.asked_at || a.id - b.id);
-  const on = status?.enabled ?? false;
   const stopped = status?.status.state === "stopped";
   const paused = status?.status.state === "paused";
   const working = status?.status.state === "working";
   // Something you wrote that no turn has taken up: it waits for a running turn, or for the usage limit.
   const queued = (status?.wakes ?? []).some((w) => w.chat);
-  const reason = (on || queued) && (stopped || paused) ? (status?.status.reason ?? null) : null;
+  const reason = stopped || paused ? (status?.status.reason ?? null) : null;
   const state = working ? "Working" : paused ? "Paused" : stopped ? "Stopped" : status?.last_turn_at ? `Looked ${agoOf(status.last_turn_at)}` : "Waiting";
   const limit = status?.status.daily_limit_usd ?? null;
   const spent = status?.status.spend_today_usd ?? 0;
@@ -79,7 +76,7 @@ export function OrchestratorPanel() {
         <h2 className="font-mono text-xs uppercase tracking-widest text-muted-foreground">Orchestrator</h2>
         <span aria-live="polite" className="flex items-center gap-1.5 text-xs text-muted-foreground">
           {working && <RunningDot />}
-          {on || working || queued ? state : "Off"}
+          {state}
         </span>
         <span className="flex-1" />
         <IconButton dense label="Close" onClick={toggleOrchestrator}>
@@ -88,17 +85,6 @@ export function OrchestratorPanel() {
       </header>
 
       <div className="flex items-center gap-3 border-b px-4 py-2">
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <label className="flex cursor-pointer items-center gap-2 text-sm font-medium">
-              <Switch checked={on} disabled={status === null || busy} onCheckedChange={set} aria-label="Orchestrator" />
-              <span>{on ? "On" : "Turn on"}</span>
-            </label>
-          </TooltipTrigger>
-          <TooltipContent className="max-w-64 whitespace-normal">
-            An agent that directs the board: it drafts plans, starts a Worker on each ready card, runs the Checks and sends failures back. It never approves, merges or completes your tasks, and opens the draft pull request only where the project file lets it. Each look is a paid model run.
-          </TooltipContent>
-        </Tooltip>
         {status && (
           <span className="font-mono text-xs tabular-nums text-muted-foreground" title="What the Orchestrator's own runs cost, apart from the Workers'">
             {usd(spent)}
@@ -106,11 +92,9 @@ export function OrchestratorPanel() {
           </span>
         )}
         <span className="ml-auto flex items-center">
-          {on && (
-            <IconButton label="Wake the Orchestrator now" variant="ghost" disabled={busy || !status?.status.can_wake} onClick={wake}>
-              <Zap />
-            </IconButton>
-          )}
+          <IconButton label="Wake the Orchestrator now" variant="ghost" disabled={busy || !status?.status.can_wake} onClick={wake}>
+            <Zap />
+          </IconButton>
           <OrchestratorInstructionsDialog>
             <Button size="icon" variant="ghost" aria-label="Orchestrator instructions" title="Instructions per blueprint">
               <NotebookPen aria-hidden />
@@ -130,7 +114,7 @@ export function OrchestratorPanel() {
       <div ref={thread} className="min-h-0 flex-1 overflow-y-auto p-4">
         {messages.length === 0 && questions.length === 0 && (
           <p className="text-sm text-muted-foreground">
-            Ask about the board or the code, or say what to add or start. It answers whether it is on or off. Turned on, it also plans, starts builds and sends failures back by itself.
+            Ask about the board or the code, or say what to add or start. The board does the routine work by itself; the Orchestrator settles what needs judgement and writes only when it needs you.
           </p>
         )}
         <ol aria-label="Messages with the Orchestrator" className="flex flex-col gap-4 text-sm">

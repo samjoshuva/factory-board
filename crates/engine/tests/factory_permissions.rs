@@ -2,9 +2,12 @@
 //! come from the Factory file, `.factory/factory.toml`; a board with no Factory file keeps
 //! reading them from its Codebase file. Through the engine interface, with the fakes.
 
+mod support;
+
 use factory_board_engine::fakes::{Attempt, Fakes, ScriptedRun};
 use factory_board_engine::{Card, CardKind, Command, Engine, Event, Phase, Plan, PlanState, ProofKind, Status};
 use serde_json::json;
+use support::run_on;
 
 const BODY: &str = "Export the board.\n\n## Acceptance criteria\n\n1. Export writes a file\n";
 const CODEBASE: &str = "[repo]\nbase_branch = \"main\"\n\n[[checks]]\nname = \"build\"\ncommand = \"cargo build\"\n\n[limits]\nretries = 2\nconcurrency = 1\n";
@@ -27,7 +30,7 @@ fn engine_on(fakes: &Fakes, codebase: &str) -> Engine {
     fakes.repo.put("factory.toml", codebase);
     fakes.agent.reviewer_finds_nothing();
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
-    engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: true }).unwrap();
+    engine.dispatch(Command::ConnectFolder { folder: "/repo".into() }).unwrap();
     engine
 }
 
@@ -120,7 +123,7 @@ fn a_factory_file_that_cannot_be_read_lets_the_orchestrator_do_nothing_on_its_ow
 }
 
 #[test]
-fn the_factory_file_decides_whether_the_orchestrator_may_open_the_pull_request() {
+fn the_factory_file_decides_whether_the_board_may_open_the_pull_request() {
     for (file, opened) in [(FACTORY_LETS_IT, 1), (FACTORY_SAYS_NO, 0)] {
         let fakes = Fakes::new();
         card(7, Phase::new("Build"), &fakes);
@@ -144,14 +147,9 @@ fn the_factory_file_decides_whether_the_orchestrator_may_open_the_pull_request()
         }
         fakes.repo.put(".factory/factory.toml", file);
         let mut engine = engine_on(&fakes, &format!("{CODEBASE}{CODEBASE_LETS_IT}"));
-        let orch = |calls: Vec<Attempt>| fakes.agent.scripted.lock().unwrap().push(ScriptedRun::attempting("orch", calls));
-        let tool = |t: &str| Attempt::board(t, json!({"card": 7}));
-        orch(vec![Attempt::board("start_worker", json!({"card": 7, "brief": "Add the export."}))]);
         fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("s1", &["Working"], 0.1, 2));
-        orch(vec![Attempt::board("read_board", json!({})), tool("run_proving")]);
-        orch(vec![tool("open_pull_request")]);
 
-        wake(&mut engine);
+        run_on(&mut engine);
 
         assert_eq!(fakes.github.pull_requests().len(), opened, "{file}");
     }

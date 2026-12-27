@@ -1,5 +1,5 @@
 import { cardRef } from "@/lib/engine";
-import { Hammer, X } from "lucide-react";
+import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -93,11 +93,6 @@ export function RunActivity() {
         ) : running.length === 0 ? (
           <div className="flex flex-col items-start gap-3 p-1 text-sm text-muted-foreground">
             <p>Nothing is running.{ready > 0 ? ` ${ready} ${ready === 1 ? "card is" : "cards are"} waiting to build.` : ""}</p>
-            {ready > 0 && (
-              <Button size="sm" variant="outline" onClick={() => void actions.runBuilder()}>
-                <Hammer /> Run builder
-              </Button>
-            )}
           </div>
         ) : (
           <ul className="flex flex-col gap-3">

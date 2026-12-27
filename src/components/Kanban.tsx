@@ -1,6 +1,6 @@
 import { cardRef } from "@/lib/engine";
 import { useMemo, useState, type ReactNode } from "react";
-import { ArrowDown, ArrowUp, CheckCheck, Hammer, TriangleAlert, Hourglass, ListFilter, Loader, Pause, Rows3, Search, StretchHorizontal, X, type LucideIcon } from "lucide-react";
+import { ArrowDown, ArrowUp, CheckCheck, TriangleAlert, Hourglass, ListFilter, Loader, Pause, Rows3, Search, StretchHorizontal, X, type LucideIcon } from "lucide-react";
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -14,7 +14,6 @@ import { BuildAsWritten } from "@/components/BuildAsWritten";
 import { GettingStarted, useGettingStarted } from "@/components/GettingStarted";
 import { NeedsYouList } from "@/components/NeedsYouList";
 import { ProjectNotReadyRow } from "@/components/ReadinessPanel";
-import { useActions } from "@/lib/actions";
 import { useBoard } from "@/lib/board";
 import { repoForRun, useRepoFolder } from "@/lib/repoFolder";
 import { navigate, openCard } from "@/lib/route";
@@ -65,7 +64,7 @@ interface StartOrder {
  * Claude's usage limit stopped: it carries on by itself. `carried` are the Tickets of a Review card
  * that stand in the same column: they are drawn inside it, so a pull request and its work read as one.
  */
-function KanbanCard({ card, since, compact, waitingAt, held, sameTitleAs, carried, codebase, order }: { card: Card; since?: number; compact: boolean; waitingAt?: number; held: boolean; sameTitleAs?: string; carried?: ReactNode; codebase?: string; order?: StartOrder }) {
+function KanbanCard({ card, since, compact, waitingAt, held, sameTitleAs, carried, codebase, order, why }: { card: Card; since?: number; compact: boolean; waitingAt?: number; held: boolean; sameTitleAs?: string; carried?: ReactNode; codebase?: string; order?: StartOrder; why?: string }) {
   const { focusedId } = useUi();
   const s = STATUS_META[card.status];
   const Icon = s.icon;
@@ -140,6 +139,7 @@ function KanbanCard({ card, since, compact, waitingAt, held, sameTitleAs, carrie
                 </span>
               ) : null}
             </span>
+            {why && !held && !waitingAt ? <span className="whitespace-normal text-xs text-muted-foreground">{why}</span> : null}
           </>
         )}
       </Button>
@@ -160,7 +160,6 @@ function KanbanCard({ card, since, compact, waitingAt, held, sameTitleAs, carrie
 
 export function Kanban() {
   const { kanban, review, cards: known, error, refresh, moveToColumn, reorderReady, chooseBlueprint } = useBoard();
-  const actions = useActions();
   useRepoFolder();
   const folder = repoForRun();
   const starting = useGettingStarted(kanban !== null && known.length === 0) && !!folder && kanban !== null;
@@ -294,11 +293,6 @@ export function Kanban() {
         )}
         <span className="flex-1" />
         <BuildAsWritten />
-        {(review?.ready.length ?? 0) > 0 && (
-          <Button size="sm" variant="outline" onClick={() => void actions.runBuilder()}>
-            <Hammer aria-hidden /> Run builder
-          </Button>
-        )}
         <NeedsYouList />
         <SegmentedControl<Density>
           label="Card density"
@@ -406,7 +400,7 @@ export function Kanban() {
                     <ul className={cn("flex min-h-0 flex-1 flex-col overflow-y-auto", compact ? "gap-1" : "gap-2")}>
                       {col.groups.map(({ card, tickets }) => {
                         const draw = (c: Card, extra?: { sameTitleAs?: string; carried?: ReactNode }) => (
-                          <KanbanCard key={c.id} card={c} since={kanban?.since[c.id]} compact={compact} waitingAt={col.waiting.indexOf(c.id) + 1 || undefined} held={kanban?.usage.held.includes(c.id) ?? false} codebase={kanban?.codebases?.[c.id]} order={orderOf(c.id, col.waiting)} {...extra} />
+                          <KanbanCard key={c.id} card={c} since={kanban?.since[c.id]} compact={compact} waitingAt={col.waiting.indexOf(c.id) + 1 || undefined} held={kanban?.usage.held.includes(c.id) ?? false} codebase={kanban?.codebases?.[c.id]} why={review?.why?.[c.id]} order={orderOf(c.id, col.waiting)} {...extra} />
                         );
                         return draw(card, {
                           carried: tickets.length > 0 && (

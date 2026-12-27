@@ -439,8 +439,8 @@ impl Engine {
         if !passed {
             return vec![];
         }
-        // The Orchestrator reads this to know the current build has passed.
+        next.withdraw_check_question(card);
         self.record(next, card, TimelineKind::ProvingPassed, format!("Checks run {run} passed with your override"));
-        self.leave_finished_phase(next, card)
+        self.go_on_after_pass(next, card)
     }
 }

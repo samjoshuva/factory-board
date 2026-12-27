@@ -1,8 +1,8 @@
 # A project may let the board merge what is proved
 
-Status: accepted, 2026-12-20. Changes the rule that only a person merges.
+Status: accepted, 2026-12-20. Changes the rule that only a person merges. [ADR 0023](0023-the-orchestrator-is-one-ongoing-agent.md) removed the Orchestrator's switch, which this also needed.
 
-Merging was the last routine wait after a plan was approved, against the goal that a person plans and Factory delivers. We decided a project may turn on `[autopilot] merge_when_proved`. It is off unless the file says so, needs the Orchestrator on, and the file that holds it is itself gated, so no agent can turn it on.
+Merging was the last routine wait after a plan was approved, against the goal that a person plans and Factory delivers. We decided a project may turn on `[autopilot] merge_when_proved`. It is off unless the file says so, and the file that holds it is itself gated, so no agent can turn it on.
 
 The board merges, never an agent: there is no tool for it, and agents still cannot approve or merge. It merges only when all of this holds, from its own records and from GitHub:
 

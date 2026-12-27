@@ -2,12 +2,11 @@ import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { useBoard } from "@/lib/board";
 import { onRunEvent, orchestrator, type OrchestratorState } from "@/lib/engine";
-import { adoptRepoFolder, readRepoFolder } from "@/lib/repoFolder";
-import { openSettings } from "@/lib/route";
+import { adoptRepoFolder } from "@/lib/repoFolder";
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** The Orchestrator's switch and last turn, kept current by run events and polling. */
+/** The Orchestrator's state and last turn, kept current by run events and polling. */
 export function useOrchestrator() {
   const { refresh } = useBoard();
   const [status, setStatus] = useState<OrchestratorState | null>(null);
@@ -50,19 +49,6 @@ export function useOrchestrator() {
     [refresh],
   );
 
-  const set = useCallback(
-    (enabled: boolean) => {
-      const repo = enabled ? readRepoFolder() : (status?.repo ?? readRepoFolder());
-      if (!repo) {
-        toast.error("Connect a project first", { description: "The Orchestrator reads the project's folder." });
-        openSettings("project");
-        return;
-      }
-      void run(() => orchestrator.set(repo, enabled), enabled ? "Could not turn the Orchestrator on" : "Could not turn the Orchestrator off");
-    },
-    [status, run],
-  );
-
   const wake = useCallback(() => void run(orchestrator.wake, "Could not wake the Orchestrator"), [run]);
 
   const send = useCallback((text: string, card: number | null) => run(() => orchestrator.send(text, card), "Could not send the message"), [run]);
@@ -72,5 +58,5 @@ export function useOrchestrator() {
   const choose = useCallback((act: () => Promise<OrchestratorState>) => void run(act, "Could not change the model"), [run]);
   const askStuck = useCallback(() => run(orchestrator.askStuck, "Could not ask what is stuck"), [run]);
 
-  return { status, busy, set, wake, send, dropInstruction, stop, choose, askStuck };
+  return { status, busy, wake, send, dropInstruction, stop, choose, askStuck };
 }

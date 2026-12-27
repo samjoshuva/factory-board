@@ -1,11 +1,14 @@
 //! A Card's first build waits for what the Project is missing, then starts by itself.
 
+mod support;
+
 use factory_board_engine::fakes::{Attempt, Fakes, ScriptedRun};
 use factory_board_engine::{
     Card, CardKind, Command, Engine, Event, Phase, Plan, PlanDraft, PlanState, ProofKind, Status, TimelineKind,
 };
 use factory_board_engine::ports::ProofFolder;
 use serde_json::json;
+use support::run_on;
 
 const DIR: &str = "/repo";
 const BODY: &str = "Export the board.\n\n## Acceptance criteria\n\n1. Export writes a file\n";
@@ -202,11 +205,11 @@ fn tell_and_off_hold_nothing() {
 }
 
 #[test]
-fn the_orchestrator_sees_readiness_is_refused_for_a_held_card_and_is_woken_once_when_ready() {
+fn the_orchestrator_sees_readiness_and_is_refused_for_a_held_card() {
     let (fakes, mut engine) = board(&toml(""), &[(7, &[ProofKind::None])]);
     fakes.worktrees.script_check("cargo build", false, "broken");
     try_it(&mut engine);
-    engine.dispatch(Command::SetOrchestrator { repo: DIR.into(), enabled: true }).unwrap();
+    engine.dispatch(Command::ConnectFolder { folder: DIR.into() }).unwrap();
 
     let before = fakes.agent.replies().len();
     fakes
@@ -219,14 +222,6 @@ fn the_orchestrator_sees_readiness_is_refused_for_a_held_card_and_is_woken_once_
     let replies: Vec<_> = fakes.agent.replies()[before..].to_vec();
     assert!(replies[0].text.contains("\"project_ready\":false") && replies[0].text.contains("Check build"), "{}", replies[0].text);
     assert!(replies[1].is_error && replies[1].text.contains("waits for the Project"), "{:?}", replies[1]);
-
-    fakes.worktrees.script_check("cargo build", true, "ok");
-    try_it(&mut engine);
-    let wakes = engine.state().orchestrator.wakes.iter().filter(|w| w.text.contains("The Project is ready")).count();
-    assert_eq!(wakes, 1);
-    try_it(&mut engine);
-    let again = engine.state().orchestrator.wakes.iter().filter(|w| w.text.contains("The Project is ready")).count();
-    assert_eq!(again, 1, "said once");
 }
 
 #[test]
@@ -416,41 +411,16 @@ fn every_try_keeps_the_whole_of_what_it_printed_beside_the_proof_files() {
     assert!(item.output.unwrap().len() < 9_000, "the item keeps the end of it");
 }
 
-fn run_ready_jobs(engine: &mut Engine) -> usize {
-    let jobs = engine.take_ready_jobs().jobs;
-    for job in &jobs {
-        let report = job.execute(&mut |_| {}, &mut |_| vec![]);
-        engine.finish_job(job, report).unwrap();
-    }
-    jobs.len()
-}
-
-fn told_ready(engine: &Engine) -> usize {
-    engine.state().orchestrator.wakes.iter().filter(|w| w.text.contains("The Project is ready")).count()
-}
-
 #[test]
-fn a_changed_project_file_is_tried_again_by_itself_and_the_orchestrator_is_woken() {
+fn a_changed_project_file_is_tried_again_by_itself_before_a_card_starts() {
     let (fakes, mut engine) = board(&toml(""), &[(7, &[ProofKind::None])]);
     try_it(&mut engine);
-    engine.dispatch(Command::SetOrchestrator { repo: DIR.into(), enabled: true }).unwrap();
-    assert_eq!(run_ready_jobs(&mut engine), 0, "nothing to try while the result holds");
-
     fakes.repo.put("factory.toml", &toml("# changed"));
-
     assert!(!engine.readiness(DIR).unwrap().trusted);
-    assert_eq!(run_ready_jobs(&mut engine), 1);
+    fakes.agent.reviewer_finds_nothing();
+
+    run_on(&mut engine);
+
     assert!(engine.readiness(DIR).unwrap().trusted);
-    assert_eq!(told_ready(&engine), 1);
-    engine.take_ready_jobs();
-    assert!(engine.trying().is_none(), "tried once");
-}
-
-#[test]
-fn with_the_orchestrator_off_a_changed_project_file_is_not_tried_by_itself() {
-    let (fakes, mut engine) = board(&toml(""), &[(7, &[ProofKind::None])]);
-    try_it(&mut engine);
-    fakes.repo.put("factory.toml", &toml("# changed"));
-
-    assert_eq!(run_ready_jobs(&mut engine), 0);
+    assert!(engine.card_page(7).unwrap().run.is_some(), "and then it is built");
 }

@@ -128,6 +128,8 @@ pub struct ProvingReport {
     nothing_to_run: bool,
     /// The reviewer used up its looks without ever clearing the work, so a person decides.
     held_for_review: bool,
+    /// What a `check` line needs that only a person can supply, as a question to them.
+    asks: Option<String>,
     /// What the guard refused the scoring agent or the criteria judge, and which overrides were kept.
     scorer_notes: Vec<String>,
     /// What the judge and scorer spent: ledger kind, dollars, turns.
@@ -358,14 +360,16 @@ impl PreparedProving {
         }
         // A rejection is the judge's answer, not a step that failed: the checklist is still scored,
         // so a person's override of the rejections can pass the whole run.
+        let mut asks = None;
         let checklist_blocked = earlier_failed || judge_could_not_run;
         if let Some(job) = &self.checklist {
             if checklist_blocked {
                 run.checklist = crate::checklist::skipped(&job.items, "Not scored: an earlier step failed.");
             } else {
-                let mut scored = job.run();
+                let mut scored = job.run(&mut |_| {});
                 limited = limited.or(scored.limited);
                 scorer_notes.extend(self.kept.on_checklist(&mut scored.results));
+                asks = scored.ask();
                 scorer_notes.extend(scored.notes);
                 spend.push((crate::LedgerKind::Checklist, scored.cost_usd, scored.turns));
                 let scoring = scored.failure.or_else(|| crate::checklist::failure_text(&scored.results));
@@ -445,7 +449,7 @@ impl PreparedProving {
             run.failure = Some(if no_service || could_not_start.is_some() || timed_out.is_some() || environment_proof || nothing_to_run || judge_could_not_run || review_could_not_run { FailureClass::Environment } else { FailureClass::Wrong });
             proved.clear();
         }
-        ProvingReport { run, proved, fails_on_base, could_not_start, timed_out, nothing_to_run, held_for_review, scorer_notes, spend, judge_note, review_notes, limited }
+        ProvingReport { run, proved, fails_on_base, could_not_start, timed_out, nothing_to_run, held_for_review, asks, scorer_notes, spend, judge_note, review_notes, limited }
     }
 
     /// The project's end-to-end suite, run fresh for the reviewer. Its exit status alone decides
@@ -690,7 +694,7 @@ impl Engine {
             })?;
         let phase = found.phase.to_string();
         let config = self.card_config(card, repo)?;
-        let checklist = self.checklist_job(card, &config, &worktree);
+        let checklist = self.checked_in_checks(card).map(|step| self.checklist_job(card, &config, &worktree, step));
         let next_run = number_of_next_run(&self.state, card);
         let judge = Some(self.judge_job(card, repo, next_run, &config, &worktree));
         // A folder without Git has no diff, so a reviewer there could only stop every card.
@@ -774,38 +778,13 @@ impl Engine {
         })
     }
 
-    /// Scoring the work against the `check` of the step that built it, if it has one. A step the
-    /// card never went through is not held against it.
-    fn checklist_job(&self, card: CardId, config: &ProjectConfig, worktree: &str) -> Option<ChecklistJob> {
+    /// The step whose `check` lines are read in Checks: the last that builds. One the card never
+    /// went through is not held against it.
+    fn checked_in_checks(&self, card: CardId) -> Option<&crate::blueprint::Step> {
         let found = self.state.cards.iter().find(|c| c.id == card)?;
         let step = self.state.flow_of(found)?.last_build()?;
         let ran = step.when.is_none() || self.state.has_visited(found, &step.name);
-        let items: Vec<String> = step.check.iter().map(|c| c.trim().to_string()).collect();
-        if items.is_empty() || !ran {
-            return None;
-        }
-        let title = self.state.cards.iter().find(|c| c.id == card).map(|c| c.title.as_str()).unwrap_or("");
-        let body = self.state.github.issues.get(&card).map(|m| m.body.as_str()).unwrap_or("");
-        let gates = self.state.gates.get(&card).cloned().unwrap_or_default();
-        let request = RunRequest {
-            card,
-            prompt: crate::checklist::prompt(card, title, body, &items),
-            cwd: worktree.to_string(),
-            resume_session: None,
-            model: Some(config.review.model().to_string()),
-            effort: Some(config.review.effort()),
-            max_turns: config.limits.max_turns_per_card,
-            max_budget_usd: config.limits.cost_usd_per_card,
-            use_api_key: config.agent.api_key_switch,
-            allowed_env: agent_allowed_env(config),
-            env: agent_env(card),
-            gate: crate::gates::GatePolicy { read_only: true, ..crate::runs::gate_policy(card, self.state.branch_of(card), config, &gates) },
-            tools: vec![],
-            sandbox: false,
-            lean: true,
-            setup: vec![],
-        };
-        Some(ChecklistJob { items, request, agent: self.ports.agent.clone() })
+        (ran && !step.check.is_empty()).then_some(step)
     }
 
     /// The reviewer's job: a fresh read-only session in the card's worktree that resumes nothing.
@@ -1101,6 +1080,12 @@ impl Engine {
                     record.stopped = Some(stopped.clone());
                     record.feedback = None;
                     lines.push((TimelineKind::ProvingFailed, stopped));
+                } else if report.asks.is_some() {
+                    card_status = Status::NeedsYou;
+                    let stopped = format!("Stopped without a retry: only you can supply what is missing. {why}");
+                    record.stopped = Some(stopped.clone());
+                    record.feedback = None;
+                    lines.push((TimelineKind::ProvingFailed, stopped));
                 } else if let Some(limit) = at_limit.filter(|_| record.retries_used < retries) {
                     card_status = Status::NeedsYou;
                     let stopped = format!("{limit} Last failure: {why}");
@@ -1138,6 +1123,10 @@ impl Engine {
         }
         for (kind, text) in lines {
             self.record(&mut next, card, kind, text);
+        }
+        next.withdraw_check_question(card);
+        if let Some(question) = &report.asks {
+            self.check_asks(&mut next, card, question);
         }
         if !run.passed {
             // What Proving found out about the Project holds the next Card that needs the same item.
@@ -1185,48 +1174,8 @@ impl Engine {
             // A review that failed or never ran leaves the card unchecked, whatever passed before.
             next.unchecked.insert(card);
         }
-        let mut sent_on = false;
-        if next.runs.get(&card).is_some_and(|r| r.brief.is_some()) {
-            // With no GitHub there is no pull request to hold back: reaching Review publishes
-            // nothing, and the merge stays the founder's.
-            if run.passed && next.orchestrator.enabled {
-                if let Some(event) = self.send_proved_local_card(&mut next, card) {
-                    events.push(event);
-                    sent_on = true;
-                }
-            }
-            // Where the project file does not let the Orchestrator open the pull request, a pass
-            // ends here: the card waits as ready to send to review, and that is the founder's call.
-            let to_gate = next.cards.iter().find(|c| c.id == card).is_some_and(|c| {
-                next.next_dest(c).is_some_and(|to| {
-                    to.phase.is_done() || to.phase == crate::blueprint::REVIEW
-                })
-            });
-            // A next phase that is not a gate is the Orchestrator's to move on (take_path).
-            let may_open_pr = self.orchestrator_permissions(&prepared.repo).open_pull_request;
-            if run.passed && !sent_on && next.orchestrator.enabled && to_gate && !may_open_pr {
-                let open = unproved_criteria(&next, card);
-                let text = if open.is_empty() {
-                    "Checks passed and every criterion is proved: ready to send to review. The project file does not let the Orchestrator open the pull request, so sending it is your call.".to_string()
-                } else {
-                    format!(
-                        "Checks passed, but criteria {} are not proved: ready to send to review with your approval of those. The project file does not let the Orchestrator open the pull request, so sending it is your call.",
-                        open.iter().map(u32::to_string).collect::<Vec<_>>().join(", ")
-                    )
-                };
-                if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
-                    c.status = Status::NeedsYou;
-                }
-                self.record(&mut next, card, TimelineKind::Decision, text);
-            }
-            // By the rules a failure is already on its way back to the Worker, and a pass is news
-            // only where the Orchestrator may open the pull request.
-            if !self.routine_by_rules() || (run.passed && may_open_pr) {
-                self.wake_for(&mut next, format!("Card #{card}: Checks finished."), false);
-            }
-        }
-        if run.passed && !sent_on {
-            events.extend(self.leave_finished_phase(&mut next, card));
+        if run.passed {
+            events.extend(self.go_on_after_pass(&mut next, card));
         }
         // The original record of the run, next to its logs. Best effort: the board state is
         // the source for the card page.
@@ -1238,6 +1187,39 @@ impl Engine {
         self.commit(next)?;
         events.extend(self.notices());
         Ok(events)
+    }
+
+    /// The Checks passed, by themselves or with a person's override: the Card goes on as far as the
+    /// project file lets the board take it, and otherwise says that sending it on is the founder's.
+    pub(crate) fn go_on_after_pass(&self, next: &mut BoardState, card: CardId) -> Vec<Event> {
+        let running_spec = next.spec_of(card).is_some_and(|(spec, _)| next.spec_runs.contains_key(&spec));
+        let Some(c) = next.cards.iter().find(|c| c.id == card).filter(|c| !running_spec && next.stage_of(c) == Stage::Prove) else {
+            return self.leave_finished_phase(next, card);
+        };
+        let to_review = next.next_dest(c).is_some_and(|to| to.phase.is_done() || to.phase == crate::blueprint::REVIEW);
+        // With no GitHub there is no pull request to hold back: reaching Review publishes nothing,
+        // and the merge stays the founder's.
+        if let Some(event) = self.send_proved_local_card(next, card) {
+            return vec![event];
+        }
+        if to_review {
+            if let Err(why) = self.send_pull_request(next, card) {
+                let open = unproved_criteria(next, card);
+                let text = if open.is_empty() {
+                    format!("Checks passed: ready to send to review, which is your call. {why}")
+                } else {
+                    format!(
+                        "Checks passed, but criteria {} are not proved: ready to send to review with your approval of those. {why}",
+                        open.iter().map(u32::to_string).collect::<Vec<_>>().join(", ")
+                    )
+                };
+                if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
+                    c.status = Status::NeedsYou;
+                }
+                self.record(next, card, TimelineKind::Decision, text);
+            }
+        }
+        self.leave_finished_phase(next, card)
     }
 
     /// Move a local Card with every criterion proved on to its approval phase, when that is the
@@ -1275,7 +1257,11 @@ impl Engine {
         repo: &str,
         emit: &mut dyn FnMut(&Event),
     ) -> Result<Vec<Event>, EngineError> {
-        let prepared = self.prepare_proving(card, repo)?;
+        // A finished build moves to its checks first.
+        let prepared = match self.prepare_follow_up(card, repo)? {
+            Some(prepared) => prepared,
+            None => self.prepare_proving(card, repo)?,
+        };
         self.drive(crate::job::Job::new(prepared, repo), false, emit)
     }
 

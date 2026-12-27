@@ -50,9 +50,9 @@ A founder who plans work, hands it to agents and comes back to decide. The board
 
 Columns are the Blueprint's steps between Inbox and Done, with Checks and Review where the board adds them. They share the width (144px to 256px), so a usual Blueprint fits at 1440px. Every column stays open: an empty one keeps its width and says No cards. A Review card draws the Tickets it carries inside itself when they share its column, so a pull request and its work read as one; each Ticket still opens on its own, and one with the same title shows only its number, kind, age and status. A board with no cards says so and offers to capture an idea, and to choose what to import when a repo is connected.
 
-The app opens here. The header says how many cards need you, counting every Blueprint; pressing it lists them and each opens its card, where the decision is made with its evidence. Beside it are Run builder, while a card waits to start, and Build as written, when a Ticket qualifies. Waiting cards carry their place in the start order: drag one onto another, or use the arrows at Comfortable density. When the Project is not ready, one row above the columns says so.
+The app opens here. The header says how many cards need you, counting every Blueprint; pressing it lists them and each opens its card, where the decision is made with its evidence. Beside it is Build as written, when a Ticket qualifies. A started card that stands still says why, on its tile and in that list. Waiting cards carry their place in the start order: drag one onto another, or use the arrows at Comfortable density. When the Project is not ready, one row above the columns says so.
 
-The Orchestrator is not a page. The indicator at the right of the title bar opens it on every page as a panel beside the content (24rem, in the same place as Run activity; one of the two shows at a time). The panel is a chat: switch, spend, Wake, instructions and Settings in one row; messages oldest first; the questions waiting for you at the end of the thread with their answer boxes; and one message box at the foot (Cmd+Enter sends, and what you send is kept for every later turn). While a question waits, the indicator turns to the warning colour and says how many.
+The Orchestrator is not a page. The indicator at the right of the title bar opens it on every page as a panel beside the content (24rem, in the same place as Run activity; one of the two shows at a time). The panel is a chat: spend, Wake, instructions and Settings in one row; messages oldest first; the questions waiting for you at the end of the thread with their answer boxes; and one message box at the foot (Cmd+Enter sends, and what you send is kept for every later turn). While a question waits, the indicator turns to the warning colour and says how many.
 
 ### Settings
 
@@ -104,7 +104,6 @@ shadcn components in `src/components/ui`; add new ones in the same style (Radix,
 ## Keyboard and access
 
 - The box that asks what needs doing: Enter makes the card and starts it, Shift+Enter is a new line, a long or many-lined text becomes the card's text, and the clock button keeps it for later. A card nothing has started on shows one Start button, on its row and at the top of its page. Criteria are optional.
-- The Orchestrator is one switch until it is turned on or has messages.
 - Show what a day's work needs and keep the rest one press away: the sidebar lists Board and Blueprint, with the other pages under More; Settings lists every section, and the Project file shows all of its own; How you work shows the summary, with the diagram, file and sharing under one button.
 - `g` then `k`, `s`, `a`, `t` to move between pages; `Cmd+K` to search; `c` to capture; `a` for Run activity; `?` for the list.
 - `j` and `k` move the selection and focus together; Enter opens. Nothing is approved or merged from a single key.

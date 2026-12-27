@@ -5,7 +5,6 @@ import { IconButton } from "@/components/ui/icon-button";
 import { Tray, TrayHeader } from "@/components/ui/card";
 import { openProjectFileAt } from "@/components/ProjectSettingsView";
 import { browser, engine, onBrowserStatus } from "@/lib/engine";
-import { useOrchestrator } from "@/lib/orchestrator";
 import { useRawPref, writePref } from "@/lib/prefs";
 import { openSettings } from "@/lib/route";
 import { useSyncSnapshot } from "@/lib/syncStatus";
@@ -68,10 +67,8 @@ export function GettingStarted({ folder, hasWork }: { folder: string; hasWork: b
   const needs = useProjectNeeds(folder);
   const snap = useSyncSnapshot();
   const tasks = snap?.source.kind === "dpaperwork" ? snap.source : null;
-  const orchestrator = useOrchestrator();
   const browserMissing = useBrowserMissing();
   const checks = needs?.checks ?? 0;
-  const on = orchestrator.status?.enabled ?? false;
 
   const steps: Step[] = [
     { done: hasWork, title: "Add your first piece of work", detail: "A sentence or two is enough. It goes through the steps you accepted.", action: "Add work", go: focusCapture },
@@ -92,13 +89,6 @@ export function GettingStarted({ folder, hasWork }: { folder: string; hasWork: b
           : "Only if the work comes from GitHub issues or dpaperwork Tasks. A folder works without either.",
       action: "Project and GitHub",
       go: () => openSettings("project"),
-    },
-    {
-      done: on,
-      title: "Let the Orchestrator run the board (optional)",
-      detail: on ? "It is on." : "It is off, so nothing starts or spends by itself. Set a daily limit before you turn it on.",
-      action: "Orchestrator",
-      go: () => openSettings("orchestrator"),
     },
     ...(needs?.screenshots && browserMissing
       ? [{ done: false, title: "Install the screenshot browser", detail: "This Project proves work with screenshots.", action: "Install", go: () => openSettings("computer") }]

@@ -222,13 +222,12 @@ fn a_restored_version_has_to_pass_the_checks_again() {
     engine.dispatch(Command::ResumeRun { card: 7, repo: NOTES.into() }).unwrap();
     engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Checks"), by: Mover::Agent }).unwrap();
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun {
-        messages: vec![AgentMessage::Scores(vec![ItemScore { number: 1, pass: true, reason: "done".into() }])],
+        messages: vec![AgentMessage::Scores(vec![ItemScore { number: 1, pass: true, reason: "done".into(), ask: None }])],
         outcome: RunOutcome::Completed,
         attempts: vec![],
     });
     engine.dispatch(Command::RunProving { card: 7, repo: NOTES.into() }).unwrap();
     let first = engine.card_versions(7, NOTES).unwrap().last().unwrap().id.clone();
-    engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Review"), by: Mover::Founder }).unwrap();
     assert_eq!(engine.state().cards[0].phase, Phase::new("Review"), "{:#?}", engine.timeline(7).iter().map(|t| &t.text).collect::<Vec<_>>());
     engine.dispatch(Command::RestoreVersion { card: 7, repo: NOTES.into(), version: first }).unwrap();
 
@@ -251,7 +250,7 @@ fn a_pass_over_work_that_changed_while_it_was_proved_does_not_count() {
     engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Checks"), by: Mover::Agent }).unwrap();
     let first = engine.card_versions(7, NOTES).unwrap().last().unwrap().id.clone();
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun {
-        messages: vec![AgentMessage::Scores(vec![ItemScore { number: 1, pass: true, reason: "done".into() }])],
+        messages: vec![AgentMessage::Scores(vec![ItemScore { number: 1, pass: true, reason: "done".into(), ask: None }])],
         outcome: RunOutcome::Completed,
         attempts: vec![],
     });
@@ -265,12 +264,11 @@ fn a_pass_over_work_that_changed_while_it_was_proved_does_not_count() {
     assert!(events.iter().any(|e| matches!(e, Event::MoveRefused { reason, .. } if reason.contains("checks"))), "{events:?}");
     // It can be proved again as it now stands.
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun {
-        messages: vec![AgentMessage::Scores(vec![ItemScore { number: 1, pass: true, reason: "done".into() }])],
+        messages: vec![AgentMessage::Scores(vec![ItemScore { number: 1, pass: true, reason: "done".into(), ask: None }])],
         outcome: RunOutcome::Completed,
         attempts: vec![],
     });
     engine.dispatch(Command::RunProving { card: 7, repo: NOTES.into() }).unwrap();
-    engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Review"), by: Mover::Founder }).unwrap();
     assert_eq!(engine.state().cards[0].phase, Phase::new("Review"));
 }
 
@@ -342,7 +340,7 @@ fn planning_and_the_orchestrator_read_a_plain_folder_itself() {
     let card = engine.state().cards[0].id;
     engine.dispatch(Command::TakeOn { card }).unwrap();
     engine.dispatch(Command::PlanCard { card, repo: NOTES.into() }).unwrap();
-    engine.dispatch(Command::SetOrchestrator { repo: NOTES.into(), enabled: true }).unwrap();
+    engine.dispatch(Command::ConnectFolder { folder: NOTES.into() }).unwrap();
     engine.dispatch(Command::WakeOrchestrator { repo: NOTES.into() }).unwrap();
     assert!(fakes.worktrees.checkouts().is_empty(), "nothing to check out");
     let requests = fakes.agent.requests.lock().unwrap();

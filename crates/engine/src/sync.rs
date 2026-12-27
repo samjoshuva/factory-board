@@ -559,10 +559,6 @@ impl Engine {
                     let criteria = !crate::engine::parse_criteria(&remote.body).is_empty();
                     if !shipped && kind != crate::GITHUB_SOURCE && criteria {
                         self.make_ticket(next, id);
-                    } else if !shipped && !(self.routine_by_rules() && next.cards.iter().any(|c| c.id == id && self.as_written_allowed(next, c))) {
-                        // The title is GitHub text: it reaches the Orchestrator as information.
-                        let what = noun.to_lowercase();
-                        self.wake_for(next, format!("A new {what} #{id} arrived in Inbox: {}", remote.title), false);
                     }
                 }
             }
@@ -623,7 +619,8 @@ impl Engine {
         }
         for id in was_blocked {
             if !crate::plans::has_open_blocker(next, id) && !crate::plans::issue_closed(next, id) {
-                self.wake_for(next, format!("Card #{id} is no longer blocked: its blockers are closed."), false);
+                // With a plan it starts by itself; without one, that is drafted now.
+                self.draft_missing_plan(next, id);
             }
         }
         events.extend(self.follow_issue_states(next, &was_closed, kind, name, noun));
@@ -694,7 +691,6 @@ impl Engine {
                 });
             }
         }
-        self.tell_ready(next);
         events.push(Event::Synced { imported, pending_writes: pending, error });
         Ok(events)
     }
@@ -754,7 +750,8 @@ impl Engine {
         Self::refresh_derived(next);
         for id in was_blocked {
             if !crate::plans::has_open_blocker(next, id) && !crate::plans::issue_closed(next, id) {
-                self.wake_for(next, format!("Card #{id} is no longer blocked: its blockers are closed."), false);
+                // With a plan it starts by itself; without one, that is drafted now.
+                self.draft_missing_plan(next, id);
             }
         }
         next.github.sync_status.pending_writes = next.github.outbox.len();

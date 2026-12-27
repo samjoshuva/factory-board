@@ -19,7 +19,7 @@ pub enum Asker {
     // A board saved before steps can hold a phase's own question.
     #[serde(alias = "phase")]
     Orchestrator,
-    /// The done check, which needs something only the founder has.
+    /// The check of a step, which needs something only the founder has.
     Check,
 }
 
@@ -70,7 +70,7 @@ pub struct Wake {
     pub text: String,
     /// The founder said it. Anything else is information.
     pub founder: bool,
-    /// The founder wrote it in the chat, so it is answered even while the Orchestrator is off.
+    /// The founder wrote it in the chat, so the closing words of a turn may be the answer.
     #[serde(default)]
     pub chat: bool,
 }
@@ -119,12 +119,12 @@ impl Engine {
         let o = &self.state.orchestrator;
         // A failure is often the agent's service being away for a while: it tries again later.
         let may = o.failure.is_none() || o.tries_again_at().is_some_and(|at| self.ports.clock.now_unix() >= at);
-        (if o.enabled { !o.wakes.is_empty() } else { o.asked() }) && !o.working && !self.usage_paused() && may
+        !o.wakes.is_empty() && !o.working && !self.usage_paused() && may
     }
 
     pub(crate) fn wake_for(&self, next: &mut BoardState, text: String, founder: bool) {
         // The same news twice in one batch is one wake.
-        if next.orchestrator.enabled && !next.orchestrator.wakes.iter().any(|w| w.text == text && w.founder == founder) {
+        if !next.orchestrator.wakes.iter().any(|w| w.text == text && w.founder == founder) {
             next.orchestrator.wakes.push(Wake { at: self.ports.clock.now_unix(), text, founder, chat: false });
         }
     }
@@ -155,11 +155,13 @@ impl Engine {
         id
     }
 
-    /// A Worker's question to the Orchestrator, from its own run. Wakes the Orchestrator; with the
-    /// Orchestrator off it goes to the founder, and the card waits for the answer when the run ends.
+    /// A Worker's question to the Orchestrator, from its own run. Wakes the Orchestrator; when that
+    /// cannot take a turn it goes to the founder, and the card waits for the answer when the run ends.
     pub(crate) fn worker_asks(&self, next: &mut BoardState, card: CardId, question: &str) {
         let question = defang(question.trim());
-        if !next.orchestrator.enabled {
+        let o = &next.orchestrator;
+        let day = self.ports.clock.now_unix() / super::SECONDS_PER_DAY;
+        if o.limit_reached(day).is_some() || (o.failure.is_some() && o.tries_again_at().is_none()) {
             self.ask(next, card, Asker::Worker, Addressee::Founder, &question, None);
             return;
         }
@@ -243,7 +245,7 @@ impl Engine {
         let events = vec![Event::QuestionAnswered { card, question: id }];
         if let Some(q) = next.orchestrator.questions.iter().find(|q| q.id == id && q.from == Asker::Check) {
             let asked = q.text.clone();
-            self.done_check_answered(next, card, &asked, text);
+            self.check_answered(next, card, &asked, text);
             return Ok(events);
         }
         if next.orchestrator.questions.iter().any(|q| q.id == id && q.from == Asker::Worker) {

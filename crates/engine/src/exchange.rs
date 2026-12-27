@@ -496,7 +496,7 @@ impl Engine {
             .collect();
         let summary = match (card.phase.is_done(), state.github.results.get(&card.id)) {
             (true, Some(result)) => clip(&result.text, 3800),
-            _ if not_started => "Waiting to be started in Factory. With the Orchestrator on, it starts by itself.".into(),
+            _ if not_started => "Waiting to be started in Factory.".into(),
             _ => String::new(),
         };
         let link = crate::pr::pull_request_of(state, card.id)

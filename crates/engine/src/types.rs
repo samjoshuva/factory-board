@@ -440,6 +440,9 @@ pub struct ItemScore {
     pub number: u32,
     pub pass: bool,
     pub reason: String,
+    /// A question to the founder, when only they can supply what is missing.
+    #[serde(default)]
+    pub ask: Option<String>,
 }
 
 /// What the criteria judge says one criterion's evidence does.
@@ -805,7 +808,7 @@ pub struct RunRecord {
     /// The Worker's brief; the card's run is a Worker's while this is set.
     #[serde(default)]
     pub brief: Option<String>,
-    /// The finished work still has to be checked against the phase's done-when.
+    /// The finished work still has to be checked against its step's `check` lines.
     #[serde(default)]
     pub check_due: bool,
     /// How many times in a row the check found it not done.
@@ -934,7 +937,7 @@ pub enum TimelineKind {
     CommentsDelivered,
     RunStarted,
     RunProgress,
-    /// The finished work was checked against the phase's done-when.
+    /// The finished work was checked against its step's `check` lines.
     DoneChecked,
     RunEnded,
     RunCapReached,
@@ -1409,8 +1412,8 @@ pub enum BodyChoice {
     GitHub,
 }
 
-/// The queue on the Morning review screen. Each card is in at most one group; blocked
-/// cards and cards that are idle outside Inbox and Ready are not in the queue.
+/// The queue on the Morning review screen. Each card is in at most one group; every card that
+/// was started and is not finished is in one, unless the person put it in Later.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MorningReview {
     /// When each listed card entered its current phase and status.
@@ -1424,6 +1427,9 @@ pub struct MorningReview {
     /// Idle cards in the Review phase: waiting for the founder to merge or send back.
     #[serde(default)]
     pub in_review: Vec<Card>,
+    /// Why a listed card has nothing running on it, in one line.
+    #[serde(default)]
+    pub why: std::collections::BTreeMap<CardId, String>,
     /// Questions the Orchestrator asked the founder and nobody has answered.
     #[serde(default)]
     pub questions: Vec<crate::Question>,
@@ -1505,8 +1511,6 @@ pub enum Command {
     /// Pause or resume a running Spec, or one of its children (`card` is either). Work already
     /// running carries on; nothing new starts on what is paused.
     PauseSpec { card: CardId, paused: bool },
-    /// Turn the Orchestrator on or off for the project (`repo` is the local checkout).
-    SetOrchestrator { repo: String, enabled: bool },
     /// The agent the Orchestrator runs on, from its next wake. The founder's only: no board tool.
     SetOrchestratorAgent { agent: String },
     /// The model the Orchestrator uses when it runs on `agent`; empty means the agent's default.
@@ -1613,7 +1617,7 @@ pub enum Command {
     /// run ends; progress arrives as events while it runs (see `Engine::dispatch_with`).
     StartRun { card: CardId, repo: String, prompt: Option<String> },
     /// [`Command::StartRun`] (or [`Command::ResumeRun`] with `resume`), and then everything the board does after a build, as the app does:
-    /// the done check, proving, and back to the agent while either sends it back.
+    /// the check of its lines, proving, and back to the agent while either sends it back.
     RunChain { card: CardId, repo: String, prompt: Option<String>, resume: bool },
     /// Continue a stopped run from its stored session, in the same worktree.
     ResumeRun { card: CardId, repo: String },
@@ -1664,9 +1668,6 @@ pub enum Command {
     DenyPlan { card: CardId, note: String },
     /// Move a card one place up or down the Ready order.
     MoveInReady { card: CardId, direction: Direction },
-    /// Start the build of the top waiting cards whose blockers are all closed, up to the
-    /// project's concurrency limit minus the runs already going.
-    RunBuilder { repo: String },
     /// Run the project's ordered Checks and the plan's Proof kinds in the card's worktree. The
     /// card must be in Proving. Blocks until done; see `Engine::prepare_proving` for the
     /// three-step form. A failure sends the card back to its build step up to `[limits] retries`,
@@ -1900,8 +1901,6 @@ pub enum Event {
     PlanApproved { card: CardId },
     PlanDenied { card: CardId, note: String },
     ReadyReordered { card: CardId },
-    /// The builder chose these cards to start, top of Ready first.
-    BuilderPicked { cards: Vec<CardId> },
     /// A Proving run ended. `explanation` is set when it did not pass.
     ProvingEnded { card: CardId, run: u32, passed: bool, explanation: Option<String> },
     /// A draft pull request was opened; `review` is its Review card.
@@ -2004,7 +2003,6 @@ impl Command {
             | Command::TeardownRun { repo, .. }
             | Command::RestoreVersion { repo, .. }
             | Command::PlanCard { repo, .. }
-            | Command::RunBuilder { repo }
             | Command::RunProving { repo, .. }
             | Command::TryProject { repo }
             | Command::OpenPullRequest { repo, .. }
@@ -2016,7 +2014,6 @@ impl Command {
             | Command::RunRetroNow { repo }
             | Command::Tick { repo }
             | Command::ShipApprovedProposals { repo, .. }
-            | Command::SetOrchestrator { repo, .. }
             | Command::WakeOrchestrator { repo } => Some(repo),
             _ => None,
         }

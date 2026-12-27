@@ -16,7 +16,7 @@ Each step says what is done there, and where it stops for you. The board adds th
 
 At the top of the Summary, **The Project** says in one line whether your project is ready. Press **Details** for the list; it opens by itself when something needs fixing. It lists what a card needs from your project to be built and proved: the Codebase file, the agent, the command sandbox, services, setup, each check, the screenshot recipes and the secrets a delivery step names. Each item says whether it works, what was run, what it printed and what to do about it.
 
-Factory tries all of it by itself after you accept how you work and after you save the Codebase file. With the Orchestrator on, it also tries again when the file was changed some other way and a card is waiting to start. Press **Try the Project** (or **Try again**) to do it now. It runs in the background, so you can keep working, and the item being tried shows how long it has taken. **Stop work** ends it after the item it is at and keeps the last whole result.
+Factory tries all of it by itself after you accept how you work and after you save the Codebase file. It also tries again when the file was changed some other way and a card is waiting to start. Press **Try the Project** (or **Try again**) to do it now. It runs in the background, so you can keep working, and the item being tried shows how long it has taken. **Stop work** ends it after the item it is at and keeps the last whole result.
 
 It starts no agent and spends nothing. It checks out your base branch to a temporary folder, runs your checks there, and removes the folder.
 

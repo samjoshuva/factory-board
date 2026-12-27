@@ -18,13 +18,13 @@ If one Codebase cannot be built (a Check fails on its base branch), only its car
 
 ## Get a plan
 
-Open a card in Plan and press **Draft a plan**. The [Orchestrator](/docs/orchestrator) can do this for you.
+Open a card in Plan and press **Draft a plan**. You can also ask the [Orchestrator](/docs/orchestrator) to.
 
 ## Decide
 
 | Press | What happens |
 | --- | --- |
-| **Approve plan** | The card is ready to build |
+| **Approve plan** | The build starts. If too many cards are running, it waits its turn and starts by itself |
 | **Deny with a note** | The agent plans again, and reads your note |
 
 If the request leaves something open, the plan asks you a question first. Your answer goes into the plan and the build.
@@ -37,7 +37,7 @@ When the work needs more than one Codebase, the plan splits it into one ticket f
 
 ## Skip the plan
 
-If a ticket already says exactly what to do, press **Build as written**. You choose how it will be proved:
+If a ticket already says exactly what to do, press **Build as written**. The build starts the same way. You choose how it will be proved:
 
 - **UI.** Screenshots from before and after.
 - **Performance.** The same measurement before and after.

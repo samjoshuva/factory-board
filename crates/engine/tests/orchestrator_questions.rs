@@ -40,7 +40,7 @@ fn ready_card(fakes: &Fakes, id: u64) {
 fn engine_on(fakes: &Fakes) -> Engine {
     fakes.repo.put("factory.toml", "[repo]\nbase_branch = \"main\"\n");
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
-    engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: true }).unwrap();
+    engine.dispatch(Command::ConnectFolder { folder: "/repo".into() }).unwrap();
     engine
 }
 
@@ -163,18 +163,6 @@ fn a_comment_wakes_the_orchestrator_and_reaches_it() {
 }
 
 #[test]
-fn nothing_wakes_an_orchestrator_that_is_off() {
-    let fakes = Fakes::new();
-    ready_card(&fakes, 1);
-    let mut engine = engine_on(&fakes);
-    engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: false }).unwrap();
-
-    engine.dispatch(Command::AddComment { card: 1, text: "hello".into() }).unwrap();
-
-    assert!(!engine.orchestrator_wanted());
-}
-
-#[test]
 fn a_worker_asks_the_orchestrator_which_answers_and_the_worker_hears_it() {
     let fakes = Fakes::new();
     ready_card(&fakes, 1);
@@ -292,7 +280,7 @@ fn board(fakes: &Fakes, engine: &mut Engine) -> String {
 }
 
 #[test]
-fn work_that_settles_its_own_question_lets_it_run_proving_and_withdraws_the_question() {
+fn its_own_question_is_withdrawn_once_work_done_since_goes_on_to_the_checks() {
     let fakes = Fakes::new();
     ready_card(&fakes, 1);
     let mut engine = engine_on(&fakes);
@@ -300,24 +288,23 @@ fn work_that_settles_its_own_question_lets_it_run_proving_and_withdraws_the_ques
     assert_eq!(engine.founder_questions().len(), 1);
     assert!(board(&fakes, &mut engine).contains("\"recheck_your_question\":true"), "it is told to look again");
 
-    turn(&fakes, &mut engine, vec![Attempt::board("run_proving", json!({"card": 1}))]);
+    engine.dispatch(Command::RunProving { card: 1, repo: "/repo".into() }).unwrap();
 
     assert!(engine.founder_questions().is_empty(), "nothing is left for the founder to answer");
     assert!(engine.card_questions(1)[0].withdrawn);
-    assert!(engine.timeline(1).iter().any(|e| e.text.contains("withdrew its question") && e.text.contains("Which database")));
+    assert!(engine.timeline(1).iter().any(|e| e.text.contains("question was withdrawn") && e.text.contains("Which database")));
     assert!(engine.timeline(1).iter().any(|e| e.kind == TimelineKind::ProvingStarted));
 }
 
 #[test]
-fn it_does_not_go_past_its_own_question_while_nothing_has_happened_since() {
+fn the_board_does_not_go_past_its_question_while_nothing_has_happened_since() {
     let fakes = Fakes::new();
     ready_card(&fakes, 1);
     let mut engine = engine_on(&fakes);
     built_and_asked(&fakes, &mut engine, false);
     assert!(board(&fakes, &mut engine).contains("\"recheck_your_question\":false"));
 
-    turn(&fakes, &mut engine, vec![Attempt::board("run_proving", json!({"card": 1}))]);
+    assert!(engine.take_ready_jobs().jobs.iter().all(|j| j.card() != Some(1)), "its checks wait for the answer");
 
     assert_eq!(engine.founder_questions().len(), 1, "still waiting");
-    assert!(engine.timeline(1).iter().any(|e| e.text.contains("nothing has run on it since you asked")));
 }

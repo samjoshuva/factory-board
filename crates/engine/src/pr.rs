@@ -764,9 +764,9 @@ impl Engine {
         if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
             c.status = Status::Idle;
         }
+        self.go_on(next, card);
         let text = format!("You asked for changes: {note}");
         self.record(next, card, TimelineKind::ChangesRequested, text.clone());
-        self.wake_for(next, format!("The founder asked for changes on card #{card}: {text}"), true);
         let (from, to) = (found.phase, rework.phase);
         self.record(next, card, TimelineKind::Moved { from: from.clone(), to: to.clone(), by: Mover::Founder }, format!("Moved from {from} to {to}"));
         Ok(vec![Event::CardMoved { card, from, to, by: Mover::Founder }])
@@ -867,6 +867,7 @@ impl Engine {
         if let Some(c) = next.cards.iter_mut().find(|c| c.id == pr.lead) {
             c.status = Status::Idle;
         }
+        self.go_on(next, pr.lead);
         if let Some(p) = next.pull_requests.get_mut(&pr.number) {
             p.delivered_comments.extend(trusted.iter().map(|c| c.id.clone()));
         }
@@ -878,7 +879,6 @@ impl Engine {
             text.push_str(&format!(". {} comment(s) from people without write access were not passed on", other.len()));
         }
         self.record(next, pr.number, TimelineKind::ChangesRequested, text.clone());
-        self.wake_for(next, format!("The founder asked for changes on card #{}: {text}", pr.lead), true);
         self.record(next, pr.lead, TimelineKind::ChangesRequested, text);
         self.record(
             next,

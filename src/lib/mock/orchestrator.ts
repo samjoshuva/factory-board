@@ -16,8 +16,7 @@ export function createOrchestrator(decide: () => void, stuck: () => string[], pa
     setTimeout(() => (choices[0].signed_in = true), 24_000);
   }
   const state: Omit<OrchestratorState, "status"> = {
-    settings: { agent: "claude", models: {}, effort: null, daily_limit_usd: null },
-    enabled: false,
+    settings: { agent: "claude", models: {}, effort: null, daily_limit_usd: 5 },
     repo: null,
     working: false,
     failure: null,
@@ -42,11 +41,10 @@ export function createOrchestrator(decide: () => void, stuck: () => string[], pa
     let kind: OrchestratorStatus["state"] = "waiting";
     let reason: string | null = null;
     if (state.working) kind = "working";
-    else if (!state.enabled) [kind, reason] = ["stopped", "It is switched off."];
     else if (paused()) [kind, reason] = ["paused", "Claude's usage limit is reached. It carries on by itself when the limit resets."];
     else if (limitReached()) [kind, reason] = ["stopped", `It reached its daily limit of $${(limit() as number).toFixed(2)} and stops until tomorrow. Fix: raise the limit in Settings to carry on today.`];
     else if (state.failure) [kind, reason] = ["stopped", state.failure];
-    const can_wake = state.enabled && !state.working && !paused() && !limitReached();
+    const can_wake = !state.working && !paused() && !limitReached();
     return { state: kind, reason, can_wake, spend_today_usd: spentToday, spend_total_usd: spentTotal, daily_limit_usd: limit() };
   };
   const copy = async (): Promise<OrchestratorState> => ({ ...state, messages: [...state.messages], status: status() });
@@ -64,18 +62,7 @@ export function createOrchestrator(decide: () => void, stuck: () => string[], pa
   };
 
   return {
-    set: (repo: string, enabled: boolean) => {
-      state.enabled = enabled;
-      state.repo = repo;
-      if (!enabled) {
-        clearTimeout(timer);
-        talk++;
-        state.working = false;
-      } else if (!state.working && !limitReached()) turn();
-      return copy();
-    },
     wake: async () => {
-      if (!state.enabled) throw new Error("The Orchestrator is off. Fix: turn it on first.");
       if (state.working) throw new Error("The Orchestrator is already working. Fix: wait for it to finish.");
       if (limitReached()) throw new Error(status().reason as string);
       turn();
@@ -83,9 +70,9 @@ export function createOrchestrator(decide: () => void, stuck: () => string[], pa
     },
     /** You answered or commented: it wakes at once, unless it is already looking. */
     hear: () => {
-      if (state.enabled && !state.working) turn();
+      if (!state.working) turn();
     },
-    /** Answered also while it is off. The demo keeps a message that says "from now on". */
+    /** The demo keeps a message that says "from now on". */
     send: async (text: string, card: number | null) => {
       if (!text.trim()) throw new Error("The message is empty. Fix: write something first.");
       if (limitReached()) throw new Error(status().reason as string);
@@ -133,7 +120,7 @@ export function createOrchestrator(decide: () => void, stuck: () => string[], pa
       say("founder", "ask", "What is stuck, and why?");
       const lines = stuck();
       say("orchestrator", "reply", lines.length === 0 ? "Nothing is stuck." : `${lines.length} stuck. ${lines.join(" | ")}`);
-      if (state.enabled && !state.working) turn();
+      if (!state.working) turn();
       return copy();
     },
     status: copy,

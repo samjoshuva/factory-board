@@ -437,18 +437,13 @@ fn a_background_merge_github_refuses_leaves_everything_and_can_be_asked_again() 
 }
 
 #[test]
-fn a_merge_refused_over_conflicts_can_be_sent_back_to_fix_them() {
+fn a_merge_refused_over_conflicts_goes_back_to_the_agent_by_itself() {
     let fakes = Fakes::new();
     let mut engine = clean(&fakes);
     let review = review_of(&engine);
-    assert!(!engine.card_page(review).unwrap().conflicted);
     fakes.github.refuse_merge("Pull Request has merge conflicts");
     merge(&mut engine, review).unwrap();
-    assert!(engine.card_page(review).unwrap().conflicted);
 
-    engine.dispatch(Command::FixConflicts { card: review, repo: "/repo".into() }).unwrap();
-
-    assert!(!engine.card_page(review).unwrap().conflicted);
     assert_eq!(engine.card_page(1).unwrap().card.phase, Phase::new("Build"));
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("s2", &["Merged it"], 0.1, 3));
     engine.dispatch(Command::ResumeRun { card: 1, repo: "/repo".into() }).unwrap();
@@ -463,7 +458,7 @@ fn with_the_orchestrator_on_a_conflict_goes_back_by_itself() {
         let fakes = Fakes::new();
         let mut engine = clean(&fakes);
         let review = review_of(&engine);
-        engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: true }).unwrap();
+        engine.dispatch(Command::ConnectFolder { folder: "/repo".into() }).unwrap();
         fakes.github.refuse_merge("Pull Request has merge conflicts");
 
         let events = if background {
@@ -489,7 +484,7 @@ fn with_the_orchestrator_on_another_refusal_moves_nothing() {
     let fakes = Fakes::new();
     let mut engine = clean(&fakes);
     let review = review_of(&engine);
-    engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: true }).unwrap();
+    engine.dispatch(Command::ConnectFolder { folder: "/repo".into() }).unwrap();
     let before = engine.state().cards.clone();
     fakes.github.refuse_merge("Required status check is expected.");
 

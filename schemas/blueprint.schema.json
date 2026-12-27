@@ -141,7 +141,7 @@
           "type": "string"
         },
         "end_when": {
-          "description": "When the card ends after this step with nothing delivered, in plain words. The\nOrchestrator judges it; with that off the card goes on.",
+          "description": "When the card ends after this step with nothing delivered, in plain words. The\nOrchestrator judges it.",
           "type": [
             "string",
             "null"
@@ -179,7 +179,7 @@
           "type": "array"
         },
         "when": {
-          "description": "When a card goes through this step, in plain words. Absent: always. The Orchestrator\njudges it; with that off the step is never skipped.",
+          "description": "When a card goes through this step, in plain words. Absent: always. The Orchestrator\njudges it.",
           "type": [
             "string",
             "null"

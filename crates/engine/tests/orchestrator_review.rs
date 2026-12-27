@@ -4,7 +4,7 @@
 
 use factory_board_engine::fakes::{Attempt, Fakes, ScriptedRun};
 use factory_board_engine::ports::RunOutcome;
-use factory_board_engine::{Card, CardKind, Command, Engine, IssueState, Phase, Plan, PlanState, ProofKind, Status, TimelineKind};
+use factory_board_engine::{Card, CardKind, Command, Engine, Phase, Plan, PlanState, ProofKind, Status, TimelineKind};
 use serde_json::json;
 
 const BODY: &str = "Export the board.\n\n## Acceptance criteria\n\n1. Export writes a file\n";
@@ -41,7 +41,7 @@ fn ready_card(fakes: &Fakes, id: u64) {
 fn engine_on(fakes: &Fakes) -> Engine {
     fakes.repo.put("factory.toml", "[repo]\nbase_branch = \"main\"\n\n[limits]\nconcurrency = 3\n");
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
-    engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: true }).unwrap();
+    engine.dispatch(Command::ConnectFolder { folder: "/repo".into() }).unwrap();
     engine
 }
 
@@ -87,7 +87,7 @@ fn connected(fakes: &Fakes) -> Engine {
 }
 
 #[test]
-fn a_new_inbox_ticket_from_sync_wakes_it_once() {
+fn an_arriving_issue_is_no_reason_to_wake_it() {
     let fakes = Fakes::new();
     let mut engine = connected(&fakes);
     turn(&fakes, &mut engine, vec![read_board()]);
@@ -97,29 +97,7 @@ fn a_new_inbox_ticket_from_sync_wakes_it_once() {
     engine.dispatch(Command::Sync).unwrap();
     engine.dispatch(Command::Sync).unwrap();
 
-    assert!(engine.orchestrator_wanted());
-    assert_eq!(engine.state().orchestrator.wakes.len(), 1);
-    turn(&fakes, &mut engine, vec![read_board()]);
-    assert!(last_prompt(&fakes).contains("Add export"));
-}
-
-#[test]
-fn a_card_whose_blocker_closes_wakes_it() {
-    let fakes = Fakes::new();
-    let blocker = fakes.github.file_issue("First", BODY, &["inbox"]);
-    let blocked = fakes.github.file_issue("Second", BODY, &["inbox"]);
-    fakes.github.block(blocked, blocker);
-    let mut engine = connected(&fakes);
-    engine.dispatch(Command::Sync).unwrap();
-    turn(&fakes, &mut engine, vec![read_board()]);
-    assert!(!engine.orchestrator_wanted());
-
-    fakes.github.set_issue_state(blocker, IssueState::Closed);
-    engine.dispatch(Command::Sync).unwrap();
-
-    assert!(engine.orchestrator_wanted());
-    turn(&fakes, &mut engine, vec![read_board()]);
-    assert!(last_prompt(&fakes).contains(&format!("#{blocked}")));
+    assert!(!engine.orchestrator_wanted(), "a card for the founder to look at, not for an agent");
 }
 
 #[test]

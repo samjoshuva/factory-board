@@ -1,16 +1,15 @@
-//! Work nothing else proves is checked against its phase's done-when, and carried on until it passes.
+//! A step outside Checks has its `check` lines read as soon as its agent finishes, and is carried on until they hold.
 
-use factory_board_engine::done_check::{DoneAnswer, DoneState};
 use factory_board_engine::fakes::{Fakes, ScriptedRun};
 use factory_board_engine::ports::{AgentMessage, RunOutcome};
-use factory_board_engine::{Command, Engine, Status};
+use factory_board_engine::{Command, Engine, ItemScore, Status};
 
 const NOTES: &str = "/notes";
 const FLOW: &str = "version = 2\n\n[blueprints.letter]\n\n[[blueprints.letter.steps]]\nname = \"Reply\"\ncheck = [\"reply.txt answers the letter\"]\n";
 
-fn says(verdict: DoneState, reason: &str) -> ScriptedRun {
+fn scored(pass: bool, reason: &str, ask: Option<&str>) -> ScriptedRun {
     ScriptedRun {
-        messages: vec![AgentMessage::Done(DoneAnswer { verdict, reason: reason.into() })],
+        messages: vec![AgentMessage::Scores(vec![ItemScore { number: 1, pass, reason: reason.into(), ask: ask.map(String::from) }])],
         outcome: RunOutcome::Completed,
         attempts: vec![],
     }
@@ -41,7 +40,7 @@ fn here(engine: &Engine) -> (String, Status) {
 
 #[test]
 fn work_that_is_not_done_is_carried_on_until_it_is() {
-    let (fakes, engine, _) = started(vec![work(), says(DoneState::NotDone, "no sign-off"), work(), says(DoneState::Done, "all there")]);
+    let (fakes, engine, _) = started(vec![work(), scored(false, "no sign-off", None), work(), scored(true, "all there", None)]);
 
     assert_eq!(here(&engine), ("Review".into(), Status::Idle));
     let requests = fakes.agent.requests.lock().unwrap();
@@ -51,12 +50,12 @@ fn work_that_is_not_done_is_carried_on_until_it_is() {
 
 #[test]
 fn what_only_a_person_has_is_asked_for_and_the_answer_starts_it_again() {
-    let (fakes, mut engine, card) = started(vec![work(), says(DoneState::NeedsYou, "What does the letter say?")]);
+    let (fakes, mut engine, card) = started(vec![work(), scored(false, "The letter is not here", Some("What does the letter say?"))]);
     assert_eq!(here(&engine), ("Reply".into(), Status::NeedsYou));
     assert_eq!(engine.state().orchestrator.open_questions(card).count(), 1);
 
     let question = engine.state().orchestrator.questions[0].id;
-    fakes.agent.scripted.lock().unwrap().extend([work(), says(DoneState::Done, "answered")]);
+    fakes.agent.scripted.lock().unwrap().extend([work(), scored(true, "answered", None)]);
     engine.dispatch(Command::AnswerQuestion { question, text: "The tap leaks".into() }).unwrap();
     engine.dispatch(Command::RunChain { card, repo: NOTES.into(), prompt: None, resume: true }).unwrap();
 
@@ -66,10 +65,19 @@ fn what_only_a_person_has_is_asked_for_and_the_answer_starts_it_again() {
 }
 
 #[test]
-fn it_stops_and_asks_once_the_retry_limit_is_used() {
-    let again = || says(DoneState::NotDone, "still empty");
+fn it_stops_and_asks_when_the_retry_limit_is_used() {
+    let again = || scored(false, "still empty", None);
     let (_fakes, engine, _) = started(vec![work(), again(), work(), again(), work(), again()]);
 
     assert_eq!(here(&engine), ("Reply".into(), Status::NeedsYou));
     assert_eq!(engine.state().orchestrator.questions.len(), 1);
+}
+
+#[test]
+fn a_line_left_without_an_answer_does_not_pass() {
+    let silent = ScriptedRun { messages: vec![AgentMessage::Scores(vec![])], outcome: RunOutcome::Completed, attempts: vec![] };
+    let (fakes, engine, _) = started(vec![work(), silent, work(), scored(true, "all there", None)]);
+
+    assert_eq!(here(&engine).0, "Review");
+    assert_eq!(fakes.agent.requests.lock().unwrap().len(), 4, "it went back once");
 }

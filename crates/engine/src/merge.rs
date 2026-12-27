@@ -255,11 +255,10 @@ impl Engine {
         Ok(crate::Job::new(prepared, repo))
     }
 
-    /// With the Orchestrator on, a merge refused over conflicts sends the work back by itself:
-    /// the person has already said to merge it. Off, nobody would pick the card up, so it waits
-    /// for [`crate::Command::FixConflicts`].
+    /// A merge refused over conflicts sends the work back by itself: the person has already said
+    /// to merge it.
     pub(crate) fn prepared_merge(&self, state: &BoardState, review: CardId, repo: &str, pr: &PullRequest, method: MergeMethod) -> Result<PreparedMerge, EngineError> {
-        let worktree = state.runs.get(&pr.lead).and_then(|r| r.worktree.clone()).filter(|_| state.orchestrator.enabled);
+        let worktree = state.runs.get(&pr.lead).and_then(|r| r.worktree.clone());
         let rework = match worktree {
             Some(worktree) => Some(Rework { worktree, base: self.project_config(repo)?.repo.base_branch, worktrees: self.ports.worktrees.clone() }),
             None => None,

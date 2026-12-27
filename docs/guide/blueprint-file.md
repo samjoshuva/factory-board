@@ -34,7 +34,7 @@ Only `name` is required.
 | --- | --- |
 | `do` | What to do, in plain words |
 | `skills` | Names of [skills](/docs/skills) the agent must follow |
-| `check` | What must be true of the result. A second agent judges each line, and work that falls short is done again |
+| `check` | What must be true of the result. A second agent judges each line, and work that falls short is done again. If only you can supply what is missing, it asks you |
 | `approve = true` | You approve the result before the card goes on. On the first step, when a later one builds, that result is a plan |
 | `when` | Go through this step only when this holds |
 | `end_when` | End the card here, delivering nothing, when this holds |
@@ -42,7 +42,7 @@ Only `name` is required.
 | `tools` | Connected tools the agent may use |
 | `provider`, `model` | The agent that does the step, and its model |
 
-The Orchestrator judges `when` and `end_when`. With it off, a step is never skipped and a card does not end early.
+The Orchestrator judges `when` and `end_when`. If it has reached its daily limit, the card waits until the next day.
 
 Name your steps whatever you like, except `Inbox`, `Checks`, `Review` and `Done`, which the board keeps.
 

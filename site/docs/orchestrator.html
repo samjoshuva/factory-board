@@ -47,26 +47,27 @@
 <h1>The Orchestrator</h1>
 <p class="intro">An agent that keeps work moving and stops when a decision is yours.</p>
 <div class="body">
-<p>Without the Orchestrator you start each card yourself. With it on, an agent looks at the board and decides what to do next. It is off until you turn it on, with the switch in the Orchestrator panel. Open it from the Orchestrator indicator at the top right of the window: it is a chat beside whatever page you are on, and the indicator tells you when a question is waiting for you.</p>
+<p>Factory does the routine work by itself: it starts cards that are ready, runs the checks, sends failures back and opens pull requests where you allow it. That uses no Orchestrator.</p>
+<p>The Orchestrator is one agent that stays with the project for what needs judgement. There is nothing to turn on. It stays quiet until something needs it, or you write to it. Open it from the Orchestrator indicator at the top right of the window: it is a chat beside whatever page you are on, and the indicator tells you when a question is waiting for you.</p>
 <h2 id="talk-to-it">Talk to it</h2>
-<p>Write in the box and press <strong>Send</strong>. It answers whether it is on or off. While it is off it does only what you ask, and starts nothing else.</p>
+<p>Write in the box and press <strong>Send</strong>.</p>
 <ul>
 <li>Ask about the board or your code: &quot;What is left before the export ships?&quot;</li>
 <li>Say what to add: &quot;Add a card for CSV export, one row per invoice.&quot; The card arrives in the Inbox as an idea, and you promote it. With dpaperwork connected it also becomes a Task.</li>
 <li>Say what to start, plan or send back.</li>
 <li>Open a card and press <strong>Discuss</strong> to talk about that card. For a dpaperwork Task it also reads what people wrote on it, if you turned on <a href="/docs/dpaperwork#give-agents-what-your-team-knows">context</a>.</li>
 </ul>
-<p>It remembers the recent conversation, also after a restart. You see each step while it works, and <strong>Stop</strong> ends it.</p>
+<p>It remembers the recent conversation and keeps one page of its own notes about the project, also after a restart. You see each step while it works, and <strong>Stop</strong> ends it.</p>
 <p>Pick the provider, model and effort under the message box. The same choice is in its settings, and it applies from the next answer. Claude is the only provider today.</p>
 <p>It reads your code and cannot change it. Changes are made by the agent on a card.</p>
-<h2 id="what-it-does">What it does</h2>
+<h2 id="what-wakes-it">What wakes it</h2>
 <ul>
-<li>Drafts plans for tickets that need one.</li>
-<li>Starts cards that are ready, in your order.</li>
-<li>Runs the checks when a build ends, and sends failures back with the reason.</li>
-<li>Answers an agent&#x27;s question when it can, and passes it to you when it cannot.</li>
-<li>Moves cards along the steps you set.</li>
+<li>You write to it, answer its question, comment on a card or send one back.</li>
+<li>An agent asks a question. It answers when it can, and passes the question to you when it cannot.</li>
+<li>A card has more than one way to go next.</li>
+<li>An agent&#x27;s run failed. A failed check does not wake it: the card goes back to its agent by itself.</li>
 </ul>
+<p>It then settles that one thing and goes quiet again. It can draft a plan, start or send back a card, and move one along the steps you set.</p>
 <h2 id="what-it-never-does">What it never does</h2>
 <p>It cannot approve a plan, merge, deliver work or mark your own tasks as done. No setting changes that.</p>
 <h2 id="give-it-directions">Give it directions</h2>
@@ -80,19 +81,19 @@
 <p>Three options in <a href="/docs/project-settings#the-orchestrator">Project settings</a> are off by default:</p>
 <ul>
 <li><strong>Build ready issues as written.</strong> An issue or dpaperwork Task with the ready label and acceptance criteria is built without a plan for you to approve. The label is <code>ready-for-agent</code> unless you set <strong>Ready label</strong> to another one.</li>
-<li><strong>Open pull requests.</strong> It opens the draft pull request when the proof passes.</li>
+<li><strong>Open pull requests.</strong> Factory opens the draft pull request when the proof passes, and updates it after changes.</li>
 <li><strong>Merge when proved.</strong> Factory itself, not an agent, merges what is fully proved. See <a href="/docs/review#let-factory-merge">Let Factory merge</a>.</li>
 </ul>
 <h2 id="what-it-costs">What it costs</h2>
-<p>Each answer, and each time the Orchestrator looks at the board, is a paid run on your Claude account, on top of the work itself. Turned on, it looks when something changes, not all the time.</p>
-<p>Open its settings to choose the model and set a daily spending limit. At the limit it stops, and starts again the next day. The day is counted in UTC.</p>
+<p>Each answer, and each time it wakes, is a paid run on your Claude account, on top of the work itself. The routine work costs none of these.</p>
+<p>Its daily limit starts at $5. Open its settings to change or clear it, and to choose the model. At the limit it stops, replies included, and starts again the next day. The routine work goes on, and an agent&#x27;s question comes to you. The day is counted in UTC.</p>
 </div>
 <nav class="turn" aria-label="Next and previous page">
 <a class="back" href="/docs/review"><span>Back</span>Review and deliver</a>
 <a class="next" href="/docs/how-you-work"><span>Next</span>Your Blueprint</a>
 </nav>
 </main>
-<nav class="toc" aria-label="On this page"><p class="cat">On this page</p><a href="#talk-to-it">Talk to it</a><a href="#what-it-does">What it does</a><a href="#what-it-never-does">What it never does</a><a href="#give-it-directions">Give it directions</a><a href="#let-it-go-further">Let it go further</a><a href="#what-it-costs">What it costs</a></nav>
+<nav class="toc" aria-label="On this page"><p class="cat">On this page</p><a href="#talk-to-it">Talk to it</a><a href="#what-wakes-it">What wakes it</a><a href="#what-it-never-does">What it never does</a><a href="#give-it-directions">Give it directions</a><a href="#let-it-go-further">Let it go further</a><a href="#what-it-costs">What it costs</a></nav>
 </div>
 <footer>
 <div class="wrap">

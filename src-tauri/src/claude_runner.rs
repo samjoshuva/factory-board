@@ -305,17 +305,13 @@ pub fn parse_line(line: &str) -> Parsed {
                         if let Some(retro) = factory_board_engine::parse_retro(full) {
                             out.push(AgentMessage::Retro(retro));
                         }
-                        // A checklist scoring run ends with a fenced factory-scores block.
+                        // The check of a step's lines ends with a fenced factory-scores block.
                         if let Some(scores) = factory_board_engine::checklist::parse_scores(full) {
                             out.push(AgentMessage::Scores(scores));
                         }
                         // The criteria judge ends with a fenced factory-criteria block.
                         if let Some(verdicts) = factory_board_engine::judge::parse_verdicts(full) {
                             out.push(AgentMessage::Verdicts(verdicts));
-                        }
-                        // A done check ends with a fenced factory-done block.
-                        if let Some(answer) = factory_board_engine::done_check::parse_done(full) {
-                            out.push(AgentMessage::Done(answer));
                         }
                         // The reviewer ends with a fenced factory-review block. A broken one is
                         // reported too, so it cannot leave an earlier answer standing.

@@ -144,7 +144,7 @@ fn proving_runs_the_checks_in_order_and_stores_each_result_with_its_log() {
     assert!(stored.contains("cargo test") && stored.contains("12 passed"), "{stored}");
     assert_eq!(tests.log, "proof/card-7/run-1/checks/02-engine-tests.log");
     // The card stays in Checks, idle: the founder decides on review.
-    assert_eq!(phase(&engine), (Phase::new("Checks"), Status::Idle));
+    assert_eq!(phase(&engine), (Phase::new("Checks"), Status::NeedsYou));
     assert!(events.iter().any(|e| matches!(e, Event::ProvingEnded { card: 7, run: 1, passed: true, .. })));
 }
 
@@ -253,7 +253,7 @@ fn a_pass_clears_the_retry_count() {
     let record = page(&engine).proving.unwrap();
     assert!(record.runs[1].passed);
     assert_eq!(record.retries_used, 0);
-    assert_eq!(phase(&engine), (Phase::new("Checks"), Status::Idle));
+    assert_eq!(phase(&engine), (Phase::new("Checks"), Status::NeedsYou));
 }
 
 #[test]
@@ -308,7 +308,7 @@ fn sending_to_review_with_an_unproved_criterion_needs_explicit_approval_recorded
 
     let events = send(&mut engine, false);
     assert!(matches!(events.as_slice(), [Event::MoveRefused { card: 7, .. }]), "{events:?}");
-    assert_eq!(phase(&engine), (Phase::new("Checks"), Status::Idle));
+    assert_eq!(phase(&engine), (Phase::new("Checks"), Status::NeedsYou));
     let refused = engine
         .timeline(7)
         .iter()

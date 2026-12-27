@@ -41,7 +41,7 @@ fn turn_calling(fakes: &Fakes, calls: Vec<Attempt>) {
 }
 
 fn on(engine: &mut Engine) {
-    engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: true }).unwrap();
+    engine.dispatch(Command::ConnectFolder { folder: "/repo".into() }).unwrap();
 }
 
 fn wake(engine: &mut Engine) -> Vec<Event> {
@@ -100,30 +100,6 @@ fn a_turn_reads_the_board_and_records_what_it_would_do_next_on_the_card() {
 }
 
 #[test]
-fn it_is_off_by_default_and_cannot_be_woken_then() {
-    let fakes = Fakes::new();
-    board(&fakes, &[(1, BODY)]);
-    let mut engine = Engine::new(fakes.ports(100)).unwrap();
-    assert!(!engine.state().orchestrator.enabled);
-
-    let refused = engine.dispatch(Command::WakeOrchestrator { repo: "/repo".into() });
-
-    assert!(refused.unwrap_err().to_string().contains("off"));
-    assert!(fakes.agent.requests.lock().unwrap().is_empty());
-}
-
-#[test]
-fn the_switch_survives_a_restart() {
-    let fakes = Fakes::new();
-    ready(&fakes);
-
-    let engine = Engine::new(fakes.ports(200)).unwrap();
-
-    assert!(engine.state().orchestrator.enabled);
-    assert_eq!(engine.state().orchestrator.repo.as_deref(), Some("/repo"));
-}
-
-#[test]
 fn the_run_is_read_only_in_a_throwaway_checkout_of_the_base_branch_with_the_board_tools() {
     let fakes = Fakes::new();
     let mut engine = ready(&fakes);
@@ -146,17 +122,14 @@ fn the_run_is_read_only_in_a_throwaway_checkout_of_the_base_branch_with_the_boar
             "record_decision",
             "start_worker",
             "draft_plan",
-            "run_proving",
             "resume_worker",
-            "open_pull_request",
-            "update_pull_request",
             "take_path",
             "ask_founder",
             "answer_worker",
             "read_stuck",
             "reply_to_founder",
             "hold_back",
-            "record_lesson", "add_card", "keep_instruction"
+            "keep_notes", "add_card", "keep_instruction"
         ]
     );
 }
@@ -311,23 +284,6 @@ fn a_bad_call_inside_a_turn_is_answered_with_the_reason() {
     assert!(replies[0].text.contains("#99"));
     assert!(replies[1].text.contains("decision"));
     assert!(decisions(&engine, 1).is_empty());
-}
-
-#[test]
-fn switched_off_mid_turn_its_tool_calls_are_refused() {
-    let fakes = Fakes::new();
-    let mut engine = ready(&fakes);
-    turn_calling(&fakes, vec![decide(1, "Plan", "why")]);
-    let turn = engine.start_turn("/repo").unwrap();
-    engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: false }).unwrap();
-
-    let report = turn.execute(&mut |_| {}, &mut |command| engine.dispatch(command).unwrap());
-    engine.finish_job_alone(&turn, report).unwrap();
-
-    assert!(fakes.agent.replies()[0].is_error);
-    assert!(decisions(&engine, 1).is_empty());
-    assert!(!engine.state().orchestrator.working);
-    assert_eq!(engine.state().orchestrator.failure, None);
 }
 
 #[test]

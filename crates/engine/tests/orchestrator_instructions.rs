@@ -116,7 +116,7 @@ fn board_with_card(instructions: Option<&str>) -> (Fakes, Engine, String) {
     if let Some(text) = instructions {
         save(&mut engine, &name, text, None).unwrap();
     }
-    engine.dispatch(Command::SetOrchestrator { repo: REPO.into(), enabled: true }).unwrap();
+    engine.dispatch(Command::ConnectFolder { folder: REPO.into() }).unwrap();
     (fakes, engine, name)
 }
 
