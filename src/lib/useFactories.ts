@@ -52,7 +52,7 @@ export function useFactories() {
     }
     setList(l);
     setOpenId(now);
-    navigate("review");
+    navigate("kanban");
     factoryOpened();
   }, [openId]);
 
@@ -69,7 +69,7 @@ export function useFactories() {
         const slug = await repoSync.status().then((s) => s.repo ?? "", () => "");
         writeConnection(slug, first.folder);
       }
-      navigate("review");
+      navigate("kanban");
       factoryOpened();
     }
   }, [openId]);

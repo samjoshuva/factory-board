@@ -96,24 +96,3 @@ export function FounderQuestion({ question: q, title }: { question: Question; ti
     </div>
   );
 }
-
-/** The Morning review's list of questions waiting for you, each with its card and its answer box. */
-export function QuestionsBand({ questions: questionsIn, title }: { questions: Question[]; title: (card: number) => string }) {
-  const questions = newestFirst(questionsIn);
-  if (questions.length === 0) return null;
-  return (
-    <section id="band-questions" aria-label="Questions for you" className="scroll-mt-4 rounded-xl border bg-muted p-1">
-      <div className="flex items-center justify-between px-3 py-2 font-mono text-xs uppercase tracking-widest text-muted-foreground">
-        <h2>Questions for you</h2>
-        <span>{questions.length}</span>
-      </div>
-      <ul className="divide-y rounded-lg border bg-card">
-        {questions.map((q) => (
-          <li key={q.id} className="px-3 py-3">
-            <FounderQuestion question={q} title={title(q.card)} />
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
-}

@@ -1325,6 +1325,15 @@ export interface AgentChoice {
   signed_in: boolean;
 }
 
+/** What setup looks for first: the agents on this computer, and whether one can work. */
+export interface FoundAgents {
+  /** At least one is installed and signed in. */
+  ready: boolean;
+  agents: AgentChoice[];
+  /** Names of agents on this computer that Factory cannot run yet. */
+  not_yet: string[];
+}
+
 /** Working, waiting for something to wake it, or stopped. */
 export interface OrchestratorStatus {
   state: "working" | "waiting" | "paused" | "stopped";
@@ -1376,6 +1385,7 @@ export const orchestrator = {
   wake: (): Promise<OrchestratorState> => (mock ? mock.orchestrator.wake() : invoke<OrchestratorState>("wake_orchestrator")),
   status: (): Promise<OrchestratorState> => (mock ? mock.orchestrator.status() : invoke<OrchestratorState>("orchestrator_status")),
   agents: (): Promise<AgentChoice[]> => (mock ? mock.orchestrator.agents() : invoke<AgentChoice[]>("orchestrator_agents")),
+  findAgents: (): Promise<FoundAgents> => (mock ? mock.orchestrator.findAgents() : invoke<FoundAgents>("find_agents")),
   /** Write in the chat, about `card` if you are looking at one. It is answered also while the Orchestrator is off. */
   send: async (text: string, card: number | null): Promise<OrchestratorState> => {
     if (mock) return mock.orchestrator.send(text, card);

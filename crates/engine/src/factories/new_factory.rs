@@ -389,6 +389,9 @@ impl Factories {
                     codebases_confirmed: true,
                     blueprint_in_home: false,
                 };
+                if start == DraftStart::Scratch {
+                    draft.template = Some("software".into());
+                }
                 if let DraftStart::Link { folder } = &start {
                     self.fill_from_home(&mut draft, &clean(folder))?;
                 }
@@ -495,6 +498,10 @@ impl Factories {
                         d.setup = None;
                     }
                     d.codebases = out;
+                    // Nobody chose a Source yet: the repos' issues when there are repos, else none.
+                    if d.source.is_none() {
+                        d.source = Some(if d.codebases.iter().any(|c| c.repo.is_some()) { SourceChoice::Github } else { SourceChoice::None });
+                    }
                     let names: Vec<String> = d.codebases.iter().map(|c| c.name.clone()).collect();
                     d.github.codebase_repos.retain(|n, _| names.contains(n));
                     d.codebases_confirmed = true;

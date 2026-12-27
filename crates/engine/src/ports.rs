@@ -45,6 +45,12 @@ pub trait AgentRunner: Send + Sync {
 
     /// Whether `agent` is installed and signed in here. May ask the agent's command.
     fn agent_status(&self, agent: &str) -> AgentStatus;
+
+    /// Names of coding agents that are on this computer but have no adapter yet (ADR 0017), so
+    /// setup can say they were found. Cheap: looks for the program, starts nothing.
+    fn found_without_adapter(&self) -> Vec<String> {
+        vec![]
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

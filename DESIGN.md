@@ -10,8 +10,7 @@ A founder who plans work, hands it to agents and comes back to decide. The board
 
 | Page | Question |
 |---|---|
-| Morning review | What needs me now? |
-| Board | Where is everything? |
+| Board (the first page) | Where is everything, and what needs me? |
 | Specs | How far along is each Spec? |
 | Activity | What ran, and what did it cost? |
 | Retro | What should change? |
@@ -39,7 +38,7 @@ A founder who plans work, hands it to agents and comes back to decide. The board
 
 ## Shell
 
-- **Sidebar:** on the canvas, 15rem, collapsible to icons, collapsed by default under 1280px until you choose. It holds navigation, the project and its sync state, Settings and Help. Density is picked in the Board header (and the command palette); it also tightens Morning review rows.
+- **Sidebar:** on the canvas, 15rem, collapsible to icons, collapsed by default under 1280px until you choose. It holds navigation, the project and its sync state, Settings and Help. Density is picked in the Board header (and the command palette).
 - **Content:** one rounded panel. Pages swap at once, with no transition.
 - **Run activity:** opened from the activity button at the right of the title bar (key `a`); a second panel beside the content from 1200px; below that it lies over the page.
 - **Card:** a large dialog over the page, linkable with `?card=`. Esc closes it.
@@ -47,17 +46,13 @@ A founder who plans work, hands it to agents and comes back to decide. The board
 
 ## Pages
 
-### Morning review
-
-Sections in this order: Needs you, Failed, Inbox ideas, Ready, In review, Running. A section with cards is a tray with a heading, a count and a footer such as the oldest wait; an empty section is one quiet line.
-
-The Orchestrator is not part of this page. The indicator at the right of the title bar opens it on every page as a panel beside the content (24rem, in the same place as Run activity; one of the two shows at a time). The panel is a chat: switch, spend, Wake, instructions and Settings in one row; messages oldest first; the questions waiting for you at the end of the thread with their answer boxes; and one message box at the foot (Cmd+Enter sends, and what you send is kept for every later turn). While a question waits, the indicator turns to the warning colour and says how many.
-
-A row shows the number, kind, title, one line saying why it is here, how long it has waited, and its actions. Rows that ask for a decision show the evidence beneath. Row actions are `outline`, with the alternative as `ghost`: a list of filled buttons has no priority.
-
 ### Board
 
-Columns are the Blueprint's steps between Inbox and Done, with Checks and Review where the board adds them. They share the width (144px to 256px), so a usual Blueprint fits at 1440px. An empty column folds to a narrow rail and reopens while a card is dragged over it. A Review card draws the Tickets it carries inside itself when they share its column, so a pull request and its work read as one; each Ticket still opens on its own, and one with the same title shows only its number, kind, age and status. A board with no cards says so and offers to capture an idea, and to choose what to import when a repo is connected.
+Columns are the Blueprint's steps between Inbox and Done, with Checks and Review where the board adds them. They share the width (144px to 256px), so a usual Blueprint fits at 1440px. Every column stays open: an empty one keeps its width and says No cards. A Review card draws the Tickets it carries inside itself when they share its column, so a pull request and its work read as one; each Ticket still opens on its own, and one with the same title shows only its number, kind, age and status. A board with no cards says so and offers to capture an idea, and to choose what to import when a repo is connected.
+
+The app opens here. The header says how many cards need you, counting every Blueprint; pressing it lists them and each opens its card, where the decision is made with its evidence. Beside it are Run builder, while a card waits to start, and Build as written, when a Ticket qualifies. Waiting cards carry their place in the start order: drag one onto another, or use the arrows at Comfortable density. When the Project is not ready, one row above the columns says so.
+
+The Orchestrator is not a page. The indicator at the right of the title bar opens it on every page as a panel beside the content (24rem, in the same place as Run activity; one of the two shows at a time). The panel is a chat: switch, spend, Wake, instructions and Settings in one row; messages oldest first; the questions waiting for you at the end of the thread with their answer boxes; and one message box at the foot (Cmd+Enter sends, and what you send is kept for every later turn). While a question waits, the indicator turns to the warning colour and says how many.
 
 ### Settings
 
@@ -65,7 +60,7 @@ Every setting is reached from this one page; do not add a door to one elsewhere.
 
 ### First run
 
-With no working Project the Morning review is titled "Set up", shows three numbered steps and hides the capture box. After the setup is accepted a Getting started list names what is still worth setting; each line opens its section, and the list can be closed and reopened from Settings.
+With no Factory the app opens the new-factory flow in the whole window. Before anything else it looks for the agent that does the work: when one is ready nothing is asked, and when not the screen shows the one command to run, waits, and goes on by itself (Do this later passes it by). The first screen then has one action, Choose folder, with what was found on this computer under it; other ways to start are folded under it, and the step rail appears once a draft exists. Then come Project, Blueprint, Source, and Review and create, one page each. What most people never change (the description, where the Factory's files live) is folded under More options. Skip to review shows once every answer is filled in; the review is never skipped. After the setup is accepted a Getting started list at the top of the board names what is still worth setting; each line opens its section, and the list can be closed and reopened from Settings.
 
 ### Project file
 
@@ -75,7 +70,7 @@ With no working Project the Morning review is titled "Set up", shows three numbe
 
 One list: what happens to a Card, step by step, each with what is done there and where it stops for you, then what the board adds (Checks, Review, Done), what done means and what runs by itself. Every line comes from a setting in the files. A step is edited where it sits, and the change to the file is shown before it is written. Provider and model are picked on the step, and on the Checks row. A box at the foot, always in view, changes it in words. File (`blueprint.toml`, with its own Save) is the other view.
 
-Without a Project or a way of working, this page is the setup, one question at a time: where the work is, how you work, is this right. Morning review shows the same setup while the board is empty. A draft is read in the same summary, with the agent's note above it and every file in full under Files. "Use this" is the primary button until a change is typed; then it is "Draft again", so an unsent change is never accepted over. A failed draft keeps what was typed and says why at the top.
+Without a Project or a way of working, this page is the setup, one question at a time: where the work is, how you work, is this right. A draft is read in the same summary, with the agent's note above it and every file in full under Files. "Use this" is the primary button until a change is typed; then it is "Draft again", so an unsent change is never accepted over. A failed draft keeps what was typed and says why at the top.
 
 ### Card
 
@@ -110,9 +105,9 @@ shadcn components in `src/components/ui`; add new ones in the same style (Radix,
 
 - The box that asks what needs doing: Enter makes the card and starts it, Shift+Enter is a new line, a long or many-lined text becomes the card's text, and the clock button keeps it for later. A card nothing has started on shows one Start button, on its row and at the top of its page. Criteria are optional.
 - The Orchestrator is one switch until it is turned on or has messages.
-- Show what a day's work needs and keep the rest one press away: the sidebar lists Morning review, Board and Blueprint, with the other pages under More; Settings lists every section, and the Project file shows all of its own; How you work shows the summary, with the diagram, file and sharing under one button.
-- `g` then `r`, `k`, `s`, `a`, `t` to move between pages; `Cmd+K` to search; `c` to capture; `a` for Run activity; `?` for the list.
-- `j` and `k` move the selection and focus together; Enter opens; `y` approves, `d` denies, `p` promotes the selected row. Decision keys act only on a selected row and ignore key repeat. Nothing merges from a single key.
+- Show what a day's work needs and keep the rest one press away: the sidebar lists Board and Blueprint, with the other pages under More; Settings lists every section, and the Project file shows all of its own; How you work shows the summary, with the diagram, file and sharing under one button.
+- `g` then `k`, `s`, `a`, `t` to move between pages; `Cmd+K` to search; `c` to capture; `a` for Run activity; `?` for the list.
+- `j` and `k` move the selection and focus together; Enter opens. Nothing is approved or merged from a single key.
 - Text contrast at least 4.5:1 in both themes. Targets at least 24px. Every control shows a focus ring.
 - Motion shows that something changed or where it went, never decoration, and respects reduced motion.
 
@@ -123,4 +118,3 @@ A desktop app: design at 1440px and keep it usable at 900px. Rows wrap their act
 ## Known gaps
 
 - Dragging a card on the Board moves it without the skip confirmation; the engine's gates still apply.
-- Stopped cards appear in no Morning review section.

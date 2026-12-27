@@ -56,10 +56,10 @@ Factory looks for a newer version when it opens and about once a day. It needs n
 
 ## Sign in to Claude Code
 
-Open a terminal and run this once. Follow what it says to sign in.
+Factory checks this when you first open it and shows you what to run. You can also do it now: open a terminal, run this once and follow your browser.
 
 ```bash
-claude
+claude auth login
 ```
 
 Factory uses the Claude Code on your computer, signed in as you. It never sells you model access, and it never sees your password.

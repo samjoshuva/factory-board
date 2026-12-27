@@ -45,7 +45,7 @@ carry on or stop.
 
 ## Morning review
 
-`engine.morning_review()` derives the queue from the board: Needs you, Failed, Running (by
+No page shows this whole: the UI's board takes from it what needs you, the start order and the open questions. `engine.morning_review()` derives the queue from the board: Needs you, Failed, Running (by
 status, any phase), then Inbox ideas (idle in Inbox) and Ready (cards waiting at the start of an agent phase). Blocked and
 other idle cards are not queued. The shell's store is a JSON file in the app data dir; the
 GitHub adapter is `GhCli` (`src-tauri/src/gh_cli.rs`), which uses the `gh` login; before a repo is
@@ -1391,7 +1391,7 @@ even one left by a Blueprint once called the same. Tests: `tests/blueprint_share
 
 ## Orchestrator settings
 
-`OrchestratorState.settings` holds the Orchestrator's agent, a model per agent and an `effort` (no entry means the agent's default). It is app-level, kept with the board's state, and set only by `Command::SetOrchestratorAgent`, `SetOrchestratorModel` and `SetOrchestratorEffort`, which are not board tools, so no agent can change them. Every other run takes `model` and `effort` from `[agent]` in the project file (`effort` is `low`, `medium`, `high`, `xhigh` or `max`). A change applies from the next `prepare_turn`. `Engine::agent_choices` lists what the adapter offers (`AgentRunner::agents`, `agent_status`); the models and effort levels included, so the UI holds no list of either. A run that ends with `AgentMessage::ModelRejected` fails with an error naming the model and the setting.
+`OrchestratorState.settings` holds the Orchestrator's agent, a model per agent and an `effort` (no entry means the agent's default). It is app-level, kept with the board's state, and set only by `Command::SetOrchestratorAgent`, `SetOrchestratorModel` and `SetOrchestratorEffort`, which are not board tools, so no agent can change them. Every other run takes `model` and `effort` from `[agent]` in the project file (`effort` is `low`, `medium`, `high`, `xhigh` or `max`). A change applies from the next `prepare_turn`. `Engine::agent_choices` lists what the adapter offers (`AgentRunner::agents`, `agent_status`); the models and effort levels included, so the UI holds no list of either. `Engine::find_agents` is what setup looks at first: the same list, `ready` (one is installed and signed in) and `not_yet`, the agents on the computer that have no adapter (`AgentRunner::found_without_adapter`). A run that ends with `AgentMessage::ModelRejected` fails with an error naming the model and the setting.
 
 ## Orchestrator status and spending limit
 

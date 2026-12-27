@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 
-export type View = "review" | "kanban" | "specs" | "activity" | "retro" | "blueprints" | "settings" | "new-factory";
-export const VIEWS: readonly View[] = ["review", "kanban", "specs", "activity", "retro", "blueprints", "settings", "new-factory"];
+export type View = "kanban" | "specs" | "activity" | "retro" | "blueprints" | "settings" | "new-factory";
+export const VIEWS: readonly View[] = ["kanban", "specs", "activity", "retro", "blueprints", "settings", "new-factory"];
 
 /** The parts of the Settings page, in the order its list shows them. */
 export type SettingsSection = "project" | "file" | "skills" | "secrets" | "orchestrator" | "computer" | "appearance";
@@ -27,7 +27,8 @@ function parse(): Route {
   const raw = new URLSearchParams(location.search).get("card");
   const card = raw && /^\d+$/.test(raw) ? Number(raw) : null;
   if (MOVED[head]) return { view: "settings", card, section: MOVED[head], spec: null };
-  const view = VIEWS.includes(head as View) ? (head as View) : "review";
+  // The board is the first page, and where the address of a page that is gone leads.
+  const view = VIEWS.includes(head as View) ? (head as View) : "kanban";
   const section = view !== "settings" ? null : SETTINGS_SECTIONS.includes(sub as SettingsSection) ? (sub as SettingsSection) : "project";
   const spec = view === "specs" && sub && /^\d+$/.test(sub) ? Number(sub) : null;
   return { view, card, section, spec };

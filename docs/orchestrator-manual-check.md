@@ -10,7 +10,7 @@ criteria and no plan.
 ## 1. In the app
 
 1. `pnpm tauri dev`, connect the throwaway repo, and sync.
-2. Morning review: turn the **Orchestrator** switch on. It shows Working, then "Looked ... ago".
+2. Open the Orchestrator from the title bar and turn its switch on. It shows Working, then "Looked ... ago".
 3. Open the Card it chose. Its timeline has an **Orchestrator** entry: "The Orchestrator would:
    ... Why: ...".
 4. Nothing else changed: no Card moved, no worktree was added (`git worktree list` in the repo),

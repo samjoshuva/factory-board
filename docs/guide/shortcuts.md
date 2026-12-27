@@ -21,7 +21,6 @@ Press `g`, then the second key.
 
 | Keys | Screen |
 | --- | --- |
-| `g` `r` | Morning review |
 | `g` `k` | Board |
 | `g` `w` | Blueprint |
 | `g` `a` | Activity |
@@ -37,7 +36,4 @@ Press `g`, then the second key.
 | `j` | Next card |
 | `k` | Previous card |
 | `Enter` | Open the selected card |
-| `y` | Approve the selected plan or action |
-| `d` | Deny it with a note |
-| `p` | Promote the selected idea |
 | `Esc` | Close the card, or clear the selection |

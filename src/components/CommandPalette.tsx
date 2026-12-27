@@ -8,7 +8,6 @@ import { Workflow,
   Columns3,
   Download,
   Hammer,
-  Inbox,
   Keyboard,
   Layers,
   Lightbulb,
@@ -44,7 +43,6 @@ import { useUi } from "@/lib/ui";
 const TITLE_LENGTH = 80;
 
 const GO: { view: View; label: string; icon: LucideIcon; keys: string }[] = [
-  { view: "review", label: "Morning review", icon: Inbox, keys: "g r" },
   { view: "kanban", label: "Board", icon: Columns3, keys: "g k" },
   { view: "specs", label: "Specs", icon: Layers, keys: "g s" },
   { view: "activity", label: "Activity", icon: ChartColumnBig, keys: "g a" },

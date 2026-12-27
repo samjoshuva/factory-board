@@ -3,7 +3,6 @@ import {
   Ellipsis,
   ChartColumnBig,
   Columns3,
-  Inbox,
   Layers,
   Repeat2,
   Settings,
@@ -28,9 +27,8 @@ interface NavItem {
   shortcut: string;
 }
 
-/** The three pages a day's work needs. */
+/** The pages a day's work needs. */
 const MAIN: NavItem[] = [
-  { view: "review", label: "Morning review", icon: Inbox, shortcut: "g r" },
   { view: "kanban", label: "Board", icon: Columns3, shortcut: "g k" },
   { view: "blueprints", label: "Blueprint", icon: Workflow, shortcut: "g w" },
 ];
@@ -76,7 +74,7 @@ export function Sidebar() {
           <div key={i} className={cn("flex flex-col gap-1", collapsed && "items-center")}>
             {items.filter((item) => item.view !== "specs" || hasSpecs).map((item) => {
               const active = view === item.view;
-              const count = item.view === "review" ? need : 0;
+              const count = item.view === "kanban" ? need : 0;
               const Icon = item.icon;
               const link = (
                 <a
@@ -96,7 +94,7 @@ export function Sidebar() {
                 >
                   <Icon className="size-4 shrink-0" aria-hidden />
                   {!collapsed && <span className="flex-1 truncate">{item.label}</span>}
-                  {!collapsed && item.view === "review" && <NeedPill n={count} />}
+                  {!collapsed && item.view === "kanban" && <NeedPill n={count} />}
                   {!collapsed && item.view === "specs" && counts.specs ? (
                     <span className="font-mono text-xs tabular-nums text-muted-foreground">{counts.specs}</span>
                   ) : null}

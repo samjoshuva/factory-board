@@ -522,6 +522,14 @@ impl AgentRunner for ClaudeRunner {
         }
     }
 
+    fn found_without_adapter(&self) -> Vec<String> {
+        [("codex", "Codex"), ("opencode", "OpenCode")]
+            .into_iter()
+            .filter(|(program, _)| crate::platform::installed(program))
+            .map(|(_, name)| name.to_string())
+            .collect()
+    }
+
     fn starting(&self, card: CardId) {
         self.under_way.lock().unwrap().insert(card, UnderWay::default());
     }

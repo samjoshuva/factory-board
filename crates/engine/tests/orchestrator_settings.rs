@@ -160,6 +160,22 @@ fn settings_shows_whether_each_agent_is_installed_and_signed_in_and_what_it_sugg
 }
 
 #[test]
+fn setup_finds_the_agents_on_this_computer_and_says_whether_one_can_work() {
+    let fakes = Fakes::new();
+    fakes.agent.find_without_adapter("OpenCode");
+    let engine = ready(&fakes);
+    let found = engine.find_agents();
+    assert!(found.ready);
+    assert_eq!(found.not_yet, ["OpenCode"]);
+
+    // An agent with no adapter does no work, so it never makes the computer ready.
+    for (installed, signed_in) in [(false, false), (true, false)] {
+        fakes.agent.set_agent_status("claude", installed, signed_in);
+        assert!(!engine.find_agents().ready, "{installed} {signed_in}");
+    }
+}
+
+#[test]
 fn a_rejected_model_gives_an_error_naming_the_model_and_the_setting() {
     let fakes = Fakes::new();
     let mut engine = ready(&fakes);

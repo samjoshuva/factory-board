@@ -101,6 +101,8 @@ export function CodebasesEditor({
   const taken = codebases.flatMap((c) => (c.repo ? [c.repo.toLowerCase()] : []));
   const missing = codebases.filter((c) => !c.owns.trim() && c.folder.trim());
   const busy = drafting.length > 0;
+  // One Codebase takes all the work, so its name and what it owns decide nothing.
+  const several = codebases.length > 1;
 
   /** A name nobody has yet: the folder's, then `name-2`. */
   const unique = (base: string) => {
@@ -125,6 +127,18 @@ export function CodebasesEditor({
       setError(e instanceof Error ? e.message : String(e));
     }
   };
+  /** A Codebase from a Bundle comes without a folder: folders belong to one computer. */
+  const folderFor = async (i: number) => {
+    setError(null);
+    try {
+      const path = await pick();
+      if (!path) return;
+      if (codebases.some((x) => x.folder === path)) setError(`${path} is already one of this Factory's Codebases.`);
+      else edit(i, { folder: path });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
   const edit = (i: number, patch: Partial<DraftCodebase>) => onChange(codebases.map((c, j) => (j === i ? { ...c, ...patch } : c)));
 
   return (
@@ -133,7 +147,7 @@ export function CodebasesEditor({
         <h2 id="codebases-heading" className="font-mono text-xs uppercase tracking-widest text-muted-foreground">
           Codebases ({codebases.length})
         </h2>
-        {missing.length > 0 && (
+        {several && missing.length > 0 && (
           <Button variant="outline" size="sm" disabled={busy} onClick={() => onDraft([])}>
             {busy ? <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden /> : <Sparkles aria-hidden />}
             Draft what {missing.length === 1 ? "it owns" : "each owns"}
@@ -158,15 +172,21 @@ export function CodebasesEditor({
                     </span>
                   )}
                 </p>
-                <p className="truncate font-mono text-xs text-muted-foreground" title={c.folder}>
-                  {c.folder}
-                </p>
+                {c.folder.trim() ? (
+                  <p className="truncate font-mono text-xs text-muted-foreground" title={c.folder}>
+                    {c.folder}
+                  </p>
+                ) : (
+                  <Button variant="outline" size="sm" className="mt-2" disabled={busy} onClick={() => void folderFor(i)}>
+                    <FolderOpen aria-hidden /> Choose its folder
+                  </Button>
+                )}
               </div>
               <IconButton dense label={`Remove ${codebaseName(c)}`} disabled={busy} onClick={() => onChange(codebases.filter((_, j) => j !== i))}>
                 <Trash2 />
               </IconButton>
             </div>
-            <div className="grid gap-3 sm:grid-cols-[12rem_1fr]">
+            {several && <div className="grid gap-3 sm:grid-cols-[12rem_1fr]">
               <div className="flex flex-col gap-1.5">
                 <Label htmlFor={`codebase-name-${i}`}>Name</Label>
                 <Input id={`codebase-name-${i}`} value={c.name} placeholder={repoName(c.folder)} onChange={(e) => edit(i, { name: e.target.value })} />
@@ -186,7 +206,7 @@ export function CodebasesEditor({
                   </IconButton>
                 </div>
               </div>
-            </div>
+            </div>}
             {failure && (
               <p role="alert" className="rounded-md border border-status-danger-border bg-status-danger-muted px-3 py-2 text-sm text-status-danger-fg">
                 {failure}
