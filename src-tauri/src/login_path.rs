@@ -9,9 +9,21 @@ use std::time::Duration;
 /// Sets this process's `PATH` to the login shell's, keeping any entry only the old one had.
 /// Call before any thread starts. A shell that fails or hangs leaves `PATH` as it was.
 pub fn adopt() {
-    let Some(shell) = shell_path() else { return };
     let current = std::env::var("PATH").unwrap_or_default();
-    std::env::set_var("PATH", merge(&shell, &current));
+    let path = shell_path().map_or(current.clone(), |shell| merge(&shell, &current));
+    std::env::set_var("PATH", with_own_bin(&path));
+}
+
+/// Claude Code's installer puts it in `~/.local/bin`. Looked in last even when the folder is not
+/// on the `PATH`, so an install made while the app is open is found without a restart.
+fn with_own_bin(path: &str) -> std::ffi::OsString {
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
+    let Some(bin) = home.map(|h| std::path::Path::new(&h).join(".local").join("bin")) else { return path.into() };
+    let mut entries: Vec<_> = std::env::split_paths(path).collect();
+    if !entries.contains(&bin) {
+        entries.push(bin);
+    }
+    std::env::join_paths(entries).unwrap_or_else(|_| path.into())
 }
 
 const MARK: &str = "__FACTORY_PATH__";
@@ -64,5 +76,15 @@ mod tests {
     #[test]
     fn keeps_the_shell_order_and_adds_what_only_the_app_had() {
         assert_eq!(merge("/a:/usr/bin", "/usr/bin:/bin"), "/a:/usr/bin:/bin");
+    }
+
+    #[test]
+    fn claude_codes_own_folder_is_looked_in_last_and_once() {
+        let sep = if cfg!(windows) { ';' } else { ':' };
+        let first = with_own_bin(&format!("/a{sep}/b"));
+        let entries: Vec<_> = std::env::split_paths(&first).collect();
+        assert_eq!(entries.len(), 3);
+        assert!(entries[2].ends_with(".local/bin"));
+        assert_eq!(with_own_bin(first.to_str().unwrap()), first);
     }
 }

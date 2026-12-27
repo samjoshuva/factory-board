@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use factory_board_engine::{agent_choices, AgentChoice, OrchestratorView};
+use factory_board_engine::{agent_choices, AgentChoice, FoundAgents, OrchestratorView};
 use tauri::{AppHandle, State};
 
 use crate::claude_runner::ClaudeRunner;
@@ -30,4 +30,10 @@ pub fn orchestrator_status(engine: State<AppEngine>) -> OrchestratorView {
 #[tauri::command(async)]
 pub fn orchestrator_agents(runner: State<Arc<ClaudeRunner>>) -> Vec<AgentChoice> {
     agent_choices(runner.inner().as_ref())
+}
+
+/// What setup looks for first: the agents on this computer, and whether one can work.
+#[tauri::command(async)]
+pub fn find_agents(runner: State<Arc<ClaudeRunner>>) -> FoundAgents {
+    factory_board_engine::find_agents(runner.inner().as_ref())
 }

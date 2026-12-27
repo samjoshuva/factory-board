@@ -94,7 +94,7 @@ export function SettingsView() {
           className="shrink-0 justify-start px-2 text-muted-foreground md:mt-auto"
           onClick={() => {
             showGettingStarted();
-            navigate("review");
+            navigate("kanban");
           }}
         >
           <ListChecks aria-hidden /> Getting started

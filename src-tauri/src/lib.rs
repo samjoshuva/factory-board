@@ -255,6 +255,7 @@ pub fn run() {
             orchestrator::wake_orchestrator,
             orchestrator::orchestrator_status,
             orchestrator::orchestrator_agents,
+            orchestrator::find_agents,
             sync::sync_status,
             sync::sync_now,
             sync::source_projects,

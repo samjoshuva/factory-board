@@ -1,9 +1,8 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Inbox, Ban } from "lucide-react";
-import { DpaperworkMark, GithubMark, JiraMark, LinearMark } from "@/components/BrandMarks";
+import { Ban } from "lucide-react";
+import { DpaperworkMark, GithubMark } from "@/components/BrandMarks";
 import { RepoSelect } from "@/components/RepoSelect";
 import { DpaperworkSignIn, SourceTile } from "@/components/SourceGuide";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
@@ -29,20 +28,6 @@ function Choice({ value, picked, icon, title, children, body }: { value: Kind; p
         </span>
       </Label>
       {picked === value && body && <div className="mt-4 flex flex-col gap-4 border-t pt-4">{body}</div>}
-    </div>
-  );
-}
-
-/** A Source that is shown but cannot be taken yet. */
-function Coming({ title, icon }: { title: string; icon: ReactNode }) {
-  return (
-    <div className="flex items-center gap-3 rounded-lg border bg-card p-4 opacity-60" aria-disabled>
-      <RadioGroupItem value={title} id={`source-${title}`} disabled />
-      <SourceTile>{icon}</SourceTile>
-      <Label htmlFor={`source-${title}`} className="flex flex-1 items-center gap-2 text-sm font-medium">
-        {title}
-        <Badge variant="outline" className="font-normal text-muted-foreground">Coming later</Badge>
-      </Label>
     </div>
   );
 }
@@ -123,10 +108,10 @@ function DpaperworkBody({ view, act, busy }: Pick<StepProps, "act" | "busy"> & {
 }
 
 /**
- * Step 5: where work comes from. GitHub issues (every Codebase's repo, and an optional repo that
- * holds only issues), dpaperwork, or none. The rest are shown, not offered.
+ * Where work comes from. GitHub issues (every Codebase's repo, and an optional repo that
+ * holds only issues), dpaperwork, or none.
  */
-export function SourceStep({ view, act, busy, setPending }: StepProps & { view: DraftView }) {
+export function SourceStep({ view, act, busy, setPending, setBlock }: StepProps & { view: DraftView; setBlock: (why: string | null) => void }) {
   const [picked, setPicked] = useState<string>(view.draft.source?.kind ?? "");
   const [repos, setRepos] = useState<Record<string, string>>({
     // Each Codebase that came from a GitHub repo starts with that repo.
@@ -134,6 +119,12 @@ export function SourceStep({ view, act, busy, setPending }: StepProps & { view: 
     ...view.draft.github.codebase_repos,
   });
   const [issues, setIssues] = useState(view.draft.github.issues_repo ?? "");
+  // Picked but not connected: going on would quietly keep the Source from before.
+  const unconnected = picked === "dpaperwork" && view.draft.source?.kind !== "dpaperwork";
+  useEffect(() => {
+    setBlock(unconnected ? "dpaperwork is not connected yet. Sign in and press Connect dpaperwork, or choose another Source." : null);
+    return () => setBlock(null);
+  }, [unconnected, setBlock]);
   useEffect(() => {
     if (picked === "none") setPending([{ type: "choose_draft_source", source: { kind: "none" } }]);
     else if (picked === "github")
@@ -148,7 +139,7 @@ export function SourceStep({ view, act, busy, setPending }: StepProps & { view: 
     <>
       <div className="flex flex-col gap-1.5">
         <h1 className="text-xl font-semibold">Where does work come from?</h1>
-        <p className="max-w-[65ch] text-sm text-muted-foreground">A Source turns what lives elsewhere into Cards. You can change it later in Settings.</p>
+        <p className="max-w-[65ch] text-sm text-muted-foreground">You can change this later in Settings.</p>
       </div>
       <RadioGroup value={picked} onValueChange={setPicked} aria-label="Source" className="gap-3">
         <Choice value="github" picked={picked} icon={<GithubMark />} title="GitHub issues" body={<GithubBody view={view} repos={repos} setRepos={setRepos} issues={issues} setIssues={setIssues} />}>
@@ -160,14 +151,8 @@ export function SourceStep({ view, act, busy, setPending }: StepProps & { view: 
         <Choice value="none" picked={picked} icon={<Ban aria-hidden />} title="None">
           You type the work in on the board. No account needed.
         </Choice>
-        <Coming title="Jira" icon={<JiraMark />} />
-        <Coming title="Linear" icon={<LinearMark />} />
-        <Coming title="GitHub Projects" icon={<GithubMark />} />
       </RadioGroup>
-      <p className="flex items-center gap-2 text-xs text-muted-foreground">
-        <Inbox aria-hidden className="size-3.5" />
-        Jira, Linear and GitHub Projects are planned.
-      </p>
+      <p className="text-xs text-muted-foreground">Jira, Linear and GitHub Projects are planned.</p>
     </>
   );
 }

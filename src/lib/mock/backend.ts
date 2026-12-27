@@ -128,7 +128,8 @@ export function createMock() {
   // `?demo=empty` starts from an empty board, to see the first-visit state.
   const demoFlag = new URLSearchParams(location.search).get("demo");
   // `?demo=newfactory` is a first visit with a new-factory draft part way.
-  const empty = demoFlag === "empty" || demoFlag === "newfactory";
+  // `?demo=noagent` and `?demo=agentsignedout` are one on a computer where Claude Code is not ready.
+  const empty = ["empty", "newfactory", "noagent", "agentsignedout"].includes(demoFlag ?? "");
   // The first visit has no project either, whatever an earlier visit chose.
   if (empty) {
     writePref("factory-board.repo-folder", "");
@@ -541,7 +542,11 @@ export function createMock() {
     ready.forEach((c) => taken.add(c.id));
     const in_review = pick((c) => ph(c) === "review" && c.status === "idle");
     const running = pick((c) => c.status === "running");
-    return clone({ since: sinceMap(all), needs_you, failed, inbox_ideas, ready, running, in_review, questions: questions.filter((q) => q.answer === null && !q.withdrawn) });
+    // As the engine does: a started card with nothing running on it needs you, and says why.
+    const still = pick((c) => ph(c) === "building" && c.status === "idle");
+    needs_you.push(...still);
+    const why = Object.fromEntries(still.map((c) => [c.id, "Its build is not running. Open it to start or resume it."]));
+    return clone({ since: sinceMap(all), why, needs_you, failed, inbox_ideas, ready, running, in_review, questions: questions.filter((q) => q.answer === null && !q.withdrawn) });
   };
 
   const unprovedOf = (r: Rec) => r.criteria.filter((c) => c.state === "pending" || c.state === "unproved");
@@ -1907,8 +1912,8 @@ export function createMock() {
   // `?demo=noclient` has no OAuth App client id, `?demo=denied` and `?demo=expired` end the
   // sign-in that way, `?demo=signedout` starts with no gh login.
   const flag = new URLSearchParams(location.search).get("demo");
-  let authVia: GithubAuthStatus["via"] = flag === "signedout" ? "signed_out" : "gh_cli";
-  let authLogin: string | null = flag === "signedout" ? null : "samjoshuva";
+  let authVia: GithubAuthStatus["via"] = flag === "signedout" || flag === "noagent" ? "signed_out" : "gh_cli";
+  let authLogin: string | null = flag === "signedout" || flag === "noagent" ? null : "samjoshuva";
   let clientId = flag === "noclient" ? "" : "demo-client-id";
   let loginStartedAt: number | null = null;
   const authStatus = (): GithubAuthStatus => ({
@@ -1956,8 +1961,8 @@ export function createMock() {
       loginStartedAt = null;
     },
     signOut: async (): Promise<GithubAuthStatus> => {
-      authVia = flag === "signedout" ? "signed_out" : "gh_cli";
-      authLogin = flag === "signedout" ? null : "samjoshuva";
+      authVia = flag === "signedout" || flag === "noagent" ? "signed_out" : "gh_cli";
+      authLogin = flag === "signedout" || flag === "noagent" ? null : "samjoshuva";
       return delay(authStatus());
     },
     setClientId: async (id: string) => {

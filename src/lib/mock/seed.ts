@@ -176,8 +176,8 @@ export function seedBoard(now: number): Seed {
     }),
   );
   recs.push(
-    rec(card(10, "ticket", "ready", "idle", "Rename Morning review copy to match the glossary", ago(1, 6)), {
-      criteria: [crit(1, "No screen says Dashboard where the glossary says Morning review")],
+    rec(card(10, "ticket", "ready", "idle", "Rename Kanban copy to match the glossary", ago(1, 6)), {
+      criteria: [crit(1, "No screen says Kanban where the glossary says Board")],
       plan: {
         summary: "Replace the three remaining strings and add a test that fails on the old term.",
         proof_kinds: ["none"],
@@ -187,7 +187,7 @@ export function seedBoard(now: number): Seed {
         approved_at: ago(1, 2),
       },
       timeline: [
-        entry(ago(1, 6), { type: "captured" }, "Captured: Rename Morning review copy to match the glossary"),
+        entry(ago(1, 6), { type: "captured" }, "Captured: Rename Kanban copy to match the glossary"),
         entry(ago(1, 2), { type: "plan_approved" }, "You approved the plan. The card is Ready."),
       ],
     }),

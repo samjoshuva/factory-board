@@ -7,7 +7,7 @@ Each card is built in its own copy of your project, so cards do not get in each 
 
 ## Start and stop
 
-Approving a plan is enough: the build starts by itself, as soon as there is room for it. A card you have not approved or started waits for you. The card shows what the agent is doing, how many turns it has taken and what it has cost.
+Approving a plan is enough: the build starts by itself, as soon as there is room for it. A card you have not approved or started waits for you. To change which starts first, drag a waiting card onto another, or use its arrows. The card shows what the agent is doing, how many turns it has taken and what it has cost.
 
 - **Stop** ends the run and keeps the work so far.
 - **Resume** carries on from where it stopped.
@@ -48,7 +48,7 @@ You cannot approve something for good. An agent can never merge, read your saved
 
 ## Questions
 
-When an agent needs to know something, the question appears on the card and in Morning review. Write an answer and press **Send answer**. Other cards carry on while one waits.
+When an agent needs to know something, the question appears on the card and in the Orchestrator panel, and the title bar says so. Write an answer and press **Send answer**. Other cards carry on while one waits.
 
 ## Limits
 

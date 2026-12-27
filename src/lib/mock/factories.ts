@@ -326,6 +326,7 @@ export function createFactories(deps: Deps) {
         next.start = c.start;
         imported = null;
         words = null;
+        if (c.start.type === "scratch") next.template = "software";
         if (c.start.type === "link") {
           const folder = c.start.folder.trim().replace(/\/$/, "");
           if (folder !== LINKABLE) return fail(`${folder} has no Factory: there is no .factory/factory.toml in it. Fix: pick the folder that holds a \`.factory\` folder, or make a new Factory from scratch.`);
@@ -434,6 +435,8 @@ export function createFactories(deps: Deps) {
         if (draft && !same) words = null;
         return edit((d) => {
           d.codebases = out;
+          // As in the engine: nobody chose a Source yet.
+          d.source ??= { kind: out.some((x) => x.repo) ? "github" : "none" };
           d.codebases_confirmed = true;
           for (const k of Object.keys(d.github.codebase_repos)) if (!out.some((x) => x.name === k)) delete d.github.codebase_repos[k];
         });

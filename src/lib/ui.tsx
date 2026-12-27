@@ -125,7 +125,7 @@ export function UiProvider({ children }: { children: React.ReactNode }) {
       const key = e.key === "/" && e.shiftKey ? "?" : e.key;
       if (chord && Date.now() - chord < 1200) {
         chord = 0;
-        const target: Record<string, View> = { r: "review", k: "kanban", s: "specs", a: "activity", t: "retro", w: "blueprints" };
+        const target: Record<string, View> = { k: "kanban", s: "specs", a: "activity", t: "retro", w: "blueprints" };
         const section: Record<string, SettingsSection> = { ",": "project", p: "file", l: "skills", o: "orchestrator" };
         if (target[key]) {
           e.preventDefault();
@@ -137,16 +137,6 @@ export function UiProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       chord = 0;
-      // Decide on the selected row: only where that row offers the action, and never on key repeat.
-      const decision: Record<string, string> = { y: "approve", d: "deny", p: "promote" };
-      if (decision[key] && focused.current !== null) {
-        const button = document.querySelector<HTMLButtonElement>(`[data-card-row="${focused.current}"] [data-key="${decision[key]}"]`);
-        if (button) {
-          e.preventDefault();
-          if (!e.repeat) button.click();
-        }
-        return;
-      }
       switch (key) {
         case "g":
           chord = Date.now();

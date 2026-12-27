@@ -7,6 +7,14 @@ import type { AgentChoice, Effort, OrchestratorMessage, OrchestratorState, Orche
 export function createOrchestrator(decide: () => void, stuck: () => string[], paused: () => boolean, answer: (text: string, card: number | null) => Promise<{ steps: string[]; text: string }>) {
   // What the demo's adapter reports; the real one asks each agent's command.
   const choices: AgentChoice[] = [{ id: "claude", name: "Claude", models: ["opus", "sonnet", "haiku"], efforts: ["low", "medium", "high", "xhigh", "max"], installed: true, signed_in: true }];
+  // `?demo=noagent`: Claude Code is not installed (nor GitHub signed in); it turns up, then is signed in, some seconds later.
+  // `?demo=agentsignedout`: it is there and signed in some seconds later.
+  const demo = new URLSearchParams(location.search).get("demo");
+  if (demo === "noagent" || demo === "agentsignedout") {
+    Object.assign(choices[0], { installed: demo === "agentsignedout", signed_in: false });
+    setTimeout(() => (choices[0].installed = true), 12_000);
+    setTimeout(() => (choices[0].signed_in = true), 24_000);
+  }
   const state: Omit<OrchestratorState, "status"> = {
     settings: { agent: "claude", models: {}, effort: null, daily_limit_usd: 5 },
     repo: null,
@@ -116,6 +124,7 @@ export function createOrchestrator(decide: () => void, stuck: () => string[], pa
       return copy();
     },
     status: copy,
+    findAgents: async () => (await new Promise((r) => setTimeout(r, 400)), { ready: choices.some((c) => c.installed && c.signed_in), agents: structuredClone(choices), not_yet: ["OpenCode"] }),
     agents: async () => choices.map((c) => ({ ...c, models: [...c.models] })),
     setAgent: async (agent: string) => {
       if (!choices.some((c) => c.id === agent)) throw new Error(`The board cannot run an agent called ${agent}. Fix: pick one listed in Settings.`);

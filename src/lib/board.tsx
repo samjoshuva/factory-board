@@ -147,7 +147,7 @@ export function BoardProvider({ children }: { children: React.ReactNode }) {
     };
   }, [refresh]);
 
-  // Cards of every Blueprint the board has shown or the review lists, not only the open board's.
+  // Cards of every Blueprint the board has shown or that wait in another, not only the open board's.
   const cards = useMemo(() => {
     const seen = new Map<number, Card>();
     const lists = review ? [review.needs_you, review.failed, review.running, review.inbox_ideas, review.ready, review.in_review] : [];
@@ -336,6 +336,7 @@ export function BoardProvider({ children }: { children: React.ReactNode }) {
         next.splice(toIndex, 0, item);
         return next;
       };
+      const order = reorder(list).map((c) => c.id);
       const result = await optimistic(
         () => {
           setReview((r) => (r ? { ...r, ready: reorder(r.ready) } : r));
@@ -345,7 +346,8 @@ export function BoardProvider({ children }: { children: React.ReactNode }) {
                   ...k,
                   columns: k.columns.map((c) => {
                     if (!c.waiting.includes(id)) return c;
-                    const waiting = reorder(c.cards.filter((x) => c.waiting.includes(x.id)));
+                    // The order runs through every Blueprint; this column holds some of it.
+                    const waiting = c.cards.filter((x) => c.waiting.includes(x.id)).sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
                     return { ...c, cards: [...c.cards.filter((x) => !c.waiting.includes(x.id)), ...waiting], waiting: waiting.map((x) => x.id) };
                   }),
                 }

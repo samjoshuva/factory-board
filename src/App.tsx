@@ -5,7 +5,6 @@ import { CommandPalette } from "@/components/CommandPalette";
 import { HowYouWorkView } from "@/components/HowYouWorkView";
 import { SettingsView } from "@/components/settings/SettingsView";
 import { Kanban } from "@/components/Kanban";
-import { MorningReview } from "@/components/MorningReview";
 import { RetroView } from "@/components/RetroView";
 import { OrchestratorPanel } from "@/components/OrchestratorPanel";
 import { RunActivity } from "@/components/RunActivity";
@@ -70,7 +69,6 @@ function Shell() {
             <UsageBanner />
             <UpdateNotice />
             <BlueprintProblem />
-            {view === "review" && <MorningReview />}
             {view === "kanban" && <Kanban />}
             {view === "specs" && <SpecsView />}
             {view === "activity" && <ActivityView />}

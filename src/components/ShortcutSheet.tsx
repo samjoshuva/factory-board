@@ -9,7 +9,6 @@ const GROUPS: { label: string; rows: { keys: string[]; text: string }[] }[] = [
   {
     label: "Go to",
     rows: [
-      { keys: ["g", "r"], text: "Morning review" },
       { keys: ["g", "k"], text: "Board" },
       { keys: ["g", "s"], text: "Specs" },
       { keys: ["g", "a"], text: "Activity" },
@@ -24,12 +23,9 @@ const GROUPS: { label: string; rows: { keys: string[]; text: string }[] }[] = [
   {
     label: "Cards",
     rows: [
-      { keys: ["j"], text: "Next card in the list" },
-      { keys: ["k"], text: "Previous card in the list" },
+      { keys: ["j"], text: "Next card on the board" },
+      { keys: ["k"], text: "Previous card on the board" },
       { keys: ["Enter"], text: "Open the selected card" },
-      { keys: ["y"], text: "Approve the selected plan or action" },
-      { keys: ["d"], text: "Deny it with a note" },
-      { keys: ["p"], text: "Promote the selected idea" },
       { keys: ["Esc"], text: "Close the card, or clear the selection" },
     ],
   },

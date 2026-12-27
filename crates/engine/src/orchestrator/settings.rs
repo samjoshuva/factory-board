@@ -65,7 +65,27 @@ pub fn agent_choices(runner: &dyn AgentRunner) -> Vec<AgentChoice> {
         .collect()
 }
 
+/// What setup finds before anything else: the agents the board can run, and those it cannot yet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FoundAgents {
+    /// Whether at least one is installed and signed in, so work can run.
+    pub ready: bool,
+    pub agents: Vec<AgentChoice>,
+    /// Names of agents on this computer that have no adapter yet.
+    pub not_yet: Vec<String>,
+}
+
+/// Look for agents on this computer. As slow as [`agent_choices`], and for the same reason.
+pub fn find_agents(runner: &dyn AgentRunner) -> FoundAgents {
+    let agents = agent_choices(runner);
+    FoundAgents { ready: agents.iter().any(|a| a.installed && a.signed_in), agents, not_yet: runner.found_without_adapter() }
+}
+
 impl Engine {
+    pub fn find_agents(&self) -> FoundAgents {
+        find_agents(self.ports.agent.as_ref())
+    }
+
     pub fn agent_choices(&self) -> Vec<AgentChoice> {
         agent_choices(self.ports.agent.as_ref())
     }

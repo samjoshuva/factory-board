@@ -7,6 +7,7 @@ import { browser, onBrowserStatus, readiness, type BrowserInfo, type ProjectRead
 import { agoOf } from "@/lib/age";
 import { message } from "@/lib/message";
 import { repoForRun } from "@/lib/repoFolder";
+import { useBoard } from "@/lib/board";
 import { useReadiness } from "@/lib/useReadiness";
 import { cn } from "@/lib/utils";
 
@@ -234,9 +235,12 @@ export function ReadinessPanel() {
   );
 }
 
-/** One row on the morning review when the Project is not ready, with how many Cards wait. Nothing when it is. */
+/** One row on the board when the Project is not ready, with how many Cards wait. Nothing when it is. */
 export function ProjectNotReadyRow({ onOpen }: { onOpen: () => void }) {
-  const { data } = useReadiness();
+  const { data, reload } = useReadiness();
+  const { version } = useBoard();
+  // The board moved (a Card started, a try ended): who waits may have changed.
+  useEffect(() => void reload(), [version, reload]);
   const items = data?.view?.items.filter((i) => i.state === "not_ready") ?? [];
   if (!data || items.length === 0) return null;
   const waiting = data.waiting.length;

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Loader2, Pencil, Square } from "lucide-react";
+import { Loader2, Square } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -14,6 +14,7 @@ const EXAMPLE =
 
 /** What was typed and not sent yet, so leaving the step loses nothing. */
 let typed = "";
+export const wordsTyped = () => typed.trim() !== "";
 
 /**
  * Say how you work in your own words. An agent reads every Codebase, read-only, and drafts the
@@ -61,8 +62,8 @@ export function BlueprintWords({ view, busy, act }: { view: DraftView; busy: boo
 
   return (
     <section aria-labelledby="words-title" className="flex flex-col gap-3">
-      <h2 id="words-title" className="flex items-center gap-2 text-sm font-medium">
-        <Pencil aria-hidden className="size-4 text-muted-foreground" /> Or say how you work in your own words
+      <h2 id="words-title" className="sr-only">
+        In your own words
       </h2>
       {error && <Problems title="That could not start" problems={[error]} />}
       {drafting && setup ? (
