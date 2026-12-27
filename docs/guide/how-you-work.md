@@ -22,7 +22,7 @@ It starts no agent and spends nothing. It checks out your base branch to a tempo
 
 A card waits when something it needs does not work, for example a check that already fails on the base branch. It is neither failed nor waiting for you, and no retry is spent. The card says what it waits for and starts by itself once that works. To go ahead anyway, press **Start anyway** on the card and write why. The note stays on the card.
 
-The morning review shows one row when the project is not ready, with how many cards wait. If the screenshot browser is missing, press **Install browser** on its item.
+The board shows one row at the top when the project is not ready, with how many cards wait. If the screenshot browser is missing, press **Install browser** on its item.
 
 ## Ask for a fix
 

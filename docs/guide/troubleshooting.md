@@ -47,7 +47,7 @@ You have reached your Claude usage limit. Work carries on by itself when it rese
 
 ## The Orchestrator has stopped
 
-It says why at the top of Morning review. It may have reached its daily limit, or its last run failed. After a failure it tries again by itself. Press **Wake** to try now.
+Open the Orchestrator from the title bar: it says why there. It may have reached its daily limit, or its last run failed. After a failure it tries again by itself. Press **Wake** to try now.
 
 ## GitHub refused the merge
 

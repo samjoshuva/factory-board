@@ -81,7 +81,7 @@ export function OrchestratorSettings() {
           <Switch checked={on} disabled={live.status === null || live.busy} onCheckedChange={live.set} aria-label="Orchestrator" />
           <span className="font-medium">{on ? "On" : "Off"}</span>
         </label>
-        <p className="max-w-[65ch] text-sm text-muted-foreground">Off until you turn it on. The same switch is on the Morning review.</p>
+        <p className="max-w-[65ch] text-sm text-muted-foreground">Off until you turn it on. The same switch is in the Orchestrator panel, opened from the title bar.</p>
       </SettingsGroup>
 
       <SettingsGroup title="Agent and model" id="orch-agent">

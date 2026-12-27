@@ -14,6 +14,19 @@ pub fn program(name: impl AsRef<OsStr>) -> OsString {
     name.to_os_string()
 }
 
+/// Whether `name` is a program on the `PATH`. Starts nothing.
+pub fn installed(name: &str) -> bool {
+    #[cfg(windows)]
+    return find(OsStr::new(name)).is_some();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let runs = |p: std::path::PathBuf| p.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);
+        std::env::split_paths(&path).any(|dir| runs(dir.join(name)))
+    }
+}
+
 #[cfg(windows)]
 fn find(name: &OsStr) -> Option<std::path::PathBuf> {
     let name = name.to_str()?;
@@ -107,4 +120,13 @@ pub fn utc_offset_secs() -> i64 {
     // 2 is daylight saving time. A bias is minutes to add to local time to get UTC.
     let extra = if which == 2 { zone.DaylightBias } else { zone.StandardBias };
     -i64::from(zone.Bias + extra) * 60
+}
+
+#[cfg(all(test, unix))]
+mod installed_tests {
+    #[test]
+    fn a_program_on_the_path_is_found_and_another_is_not() {
+        assert!(super::installed("sh"));
+        assert!(!super::installed("no-such-agent-anywhere"));
+    }
 }

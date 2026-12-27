@@ -20,11 +20,11 @@ Work starts straight away. To keep the task for another day, press **Save for la
 
 ## Answer when it asks
 
-Open **Morning review**. It lists only what is waiting for you, so you do not have to watch the board.
+The board says how many cards need you, at the top right. Press it to see them, and open one to decide. You do not have to watch the board.
 
 You might see a plan to approve, a question, or permission for something an agent wants to do. A small change that you spelled out fully may skip the plan.
 
-![Morning review, listing the cards that are waiting for a decision.](/img/morning-light.webp)
+![The board, with the cards that need you listed at the top right.](/img/needs-you-light.webp)
 
 ## Look at the evidence
 

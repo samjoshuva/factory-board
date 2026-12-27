@@ -4,35 +4,44 @@ description: Name your Factory, say where it builds and how you like it done.
 group: Getting started
 nav: Make your first Factory
 ---
-The first time you open Factory, it fills the window with the steps for making a Factory. The quickest way is one folder:
+The first time you open Factory, it looks for Claude Code on your computer. If it is installed and signed in, there is nothing to do. If not, Factory shows the one command to run in a terminal and goes on by itself once it worked. Press **Do this later** to go on without it; no work can run until it is ready. Factory never installs Claude Code or signs in for you.
 
-1. Press **Choose folder** and pick your project. Every step is filled in from it.
-2. Go through the steps one at a time. Press **Continue** to keep what is there, or change it first.
+You can also sign in to GitHub on that screen, under **On this computer**. Do it before you choose a folder and the issues of its repo are filled in as the Source. Codex and OpenCode are named when they are found, but Factory cannot use them yet.
+
+Then it asks for one thing: your project folder.
+
+1. Press **Choose folder** and pick your project. Everything else is filled in from it.
+2. Go through the short steps: **Project**, **Blueprint** and **Source**. Press **Continue** to keep what is there, or change it first. Press **Skip to review** to keep the rest as it is.
 3. Read the last step, then press **Create the Factory**.
 
 The Factory is named after the folder, keeps its files in it, and uses the **Software** Template. If the folder is a copy of a GitHub repo and you are signed in, work comes from that repo's issues; otherwise you write work in on the board. A folder that already holds a Factory is opened instead, as described below.
 
-For several folders, a separate home for the Factory's files, or your own way of working, press **Start** beside **Start with nothing filled in**.
+Under **Other ways to start** you can start with several folders or a GitHub repo that is not on your computer yet (the Template and the Source are still filled in), open a Factory someone already made, or import a Bundle.
 
 A Factory is one board for one scope of work, named after it, such as "Issue tracker factory". The steps are listed on the left. You can go back to an earlier step without losing what you entered.
 
 Nothing is written to your computer until the last step. If you close the app part way, your draft is kept. **Discard** removes it.
 
-1. **Start.** Press **Choose folder** to have the steps filled in, press **Start** beside **Start with nothing filled in**, press **Choose a Bundle** to start from a file someone sent you (see below), or link a home that already holds a Factory (see below).
-2. **Home.** Choose where the Factory's own files live. They go in a `.factory` folder. You can pick **This machine** (a folder here; no account needed, and Git is optional), **A repo I already have on GitHub**, or **A new repo on GitHub**. For the two GitHub choices you sign in to GitHub right here, with the same sign-in as everywhere else. Once you are signed in it is one line saying who you are. Repos that are archived, or that you can only read, are marked with the reason and cannot be picked. For an existing repo you pick it from a searchable list of your repos. A copy already on this computer is chosen for you; if there is more than one, pick the one you want, or use another folder. With no copy found, you can clone one or choose its folder. For a new repo you pick a folder for it, name the repo (the folder's name is suggested) and say whether it is private. A name you already use on GitHub is refused at once, with the way out.
-3. **Factory.** Give it a name and a short description. Then add the Codebases it builds in, as many as you need, and remove any you change your mind about. A Codebase is either a **GitHub repo** or a **folder**. For a repo, pick it from the list of your repos. Factory looks for its copy on this computer and uses it, or you can use another folder, or **Clone** it when there is none. Then press **Add** on the repo. A clone that stops part way says why in plain words, and you can retry or clone somewhere else. A folder can use Git or not.
+## The steps
 
-   Each Codebase has a sentence on what it owns, such as "The React app: screens and styles." Press **Draft what each owns** and an agent reads the folder, read-only, and writes the sentence for you. Edit it as you like: a sentence you wrote is never replaced. With two or more Codebases, Factory cannot be created while one has no sentence, because work is sent to the Codebase whose sentence fits.
-4. **Blueprint.** Pick a ready-made way of working. **Software** (a reported bug is triaged, planned, fixed, proved, reviewed and merged) is included. Using it costs nothing and runs no agent.
+1. **Project.** Check the Factory's name and the Codebases it builds in. One folder is enough. To add more, press **Add a folder** or **Add a GitHub repo**. For a repo, pick it from the list of your repos. Factory looks for its copy on this computer and uses it, or you can use another folder, or **Clone** it when there is none. Then press **Add** on the repo. A clone that stops part way says why in plain words, and you can retry or clone somewhere else. A folder can use Git or not.
 
-   Or say how you work in your own words, under **Or say how you work in your own words**, and press **Draft it**. Claude Code reads every folder the Factory builds in (read-only, from a throwaway copy of each Git folder's base branch, or the folder itself without Git). It drafts the Blueprint, the instructions for the Orchestrator, and a Codebase file (`project.toml`) for each folder that has none. A Codebase file you already have is left alone. To change one, say so: "also run the e2e tests in the API". Skills it writes are copied into every folder. It takes about a minute, counts as one agent run, and writes nothing. If something is wrong, write it under **What is wrong with it?** and press **Draft again**; the draft is changed, not started over. Picking a Template instead drops the drafted one. You read every drafted file and command in full on the last step.
-5. **Source.** Choose where work comes from.
+   With two or more Codebases, each needs a name and a sentence on what it owns, such as "The React app: screens and styles.", because work is sent to the Codebase whose sentence fits. Press **Draft what each owns** and an agent reads the folders, read-only, and writes the sentences for you. Edit them as you like: a sentence you wrote is never replaced.
+
+   Under **More options** you can add a description, and choose where the Factory's own files live. They go in a `.factory` folder in your first folder. Press **Put them elsewhere** to pick another place:
+   - **This machine.** Any folder here. No account needed, and Git is optional.
+   - **A repo I already have on GitHub.** Sign in right there, then pick it from a searchable list of your repos. Repos that are archived, or that you can only read, are marked with the reason and cannot be picked. A copy already on this computer is chosen for you; with none, you can clone one or choose its folder.
+   - **A new repo on GitHub.** Pick a folder for it, name the repo (the folder's name is suggested) and say whether it is private. A name you already use on GitHub is refused at once, with the way out.
+2. **Blueprint.** These are the steps each piece of work takes. **Software** (a reported bug is triaged, planned, fixed, proved, reviewed and merged) is included. Using it costs nothing and runs no agent.
+
+   Or open **Say how you work in your own words instead**, write it down and press **Draft it**. Claude Code reads every folder the Factory builds in (read-only, from a throwaway copy of each Git folder's base branch, or the folder itself without Git). It drafts the Blueprint, the instructions for the Orchestrator, and a Codebase file (`project.toml`) for each folder that has none. A Codebase file you already have is left alone. To change one, say so: "also run the e2e tests in the API". Skills it writes are copied into every folder. It takes about a minute, counts as one agent run, and writes nothing. If something is wrong, write it under **What is wrong with it?** and press **Draft again**; the draft is changed, not started over. Picking a Template instead drops the drafted one. You read every drafted file and command in full on the last step.
+3. **Source.** Choose where work comes from.
    - **GitHub issues.** Pick the repo of each Codebase from a searchable list of your repos; a Codebase that came from a GitHub repo already has it chosen. Issues are read from every one of those repos, and from one more repo that holds only issues if you choose it (choose **No repo** to leave it out). If you are signed out or the list cannot load, you type `owner/name` instead. Each card says which repo its issue is in, and changes to it go back to that repo.
    - **dpaperwork.** Press **Sign in with dpaperwork**, let Factory in on the page that opens, pick a Project and press **Connect dpaperwork**. The sign-in is kept in your system's password store and never saved in the draft.
    - **None.** You write the work in on the board.
 
-   Jira, Linear and GitHub Projects are listed but cannot be chosen yet. You can change the Source later in **Settings**.
-6. **Review and create.** Factory shows every file it will write, in full, and every command your delivery will run. Read them, then press **Create the Factory**.
+   Jira, Linear and GitHub Projects are planned. You can change the Source later in **Settings**.
+4. **Review and create.** Factory shows every file it will write, in full, and every command your delivery will run. Read them, then press **Create the Factory**.
 
 Creating writes the Factory's files into the home folder and the Codebase file and skills into the folder it builds in. Commands you read in the review are allowed to run, as if you had allowed each one yourself. If a file changed on disk after you read it, Factory refuses and asks you to read it again. Nothing is created on GitHub before you press Create. For a new repo, Create makes it and pushes the files as its first commit. For an existing repo, Create opens a pull request with the files; it never pushes the repo's default branch, and the Factory works from the local files while the pull request waits to be merged. If GitHub fails after the files are written, the Factory still works and says why the files are not on GitHub yet. Without GitHub, nothing is committed for you.
 
@@ -40,7 +49,7 @@ When it is done, you land on the new Factory's board.
 
 ## Open a Factory someone already made
 
-On **Start**, pick **Link a home that already holds a Factory**: choose the repo checkout or folder that has a `.factory` folder in it, then press **Link it**. If it has none, Factory says so and nothing is started.
+On the first screen, open **Other ways to start** and pick **Open a Factory someone already made**: choose the repo checkout or folder that has a `.factory` folder in it, then press **Link it**. If it has none, Factory says so and nothing is started.
 
 The name, description, Codebases, Blueprint and Source fill in from the Factory's own file. You still go through each step. The Codebases need a folder each on this computer, because the folders in the file belong to the machine that made it. Choose where each copy is (clone it first if you have none), and check what each one owns.
 
@@ -50,11 +59,11 @@ The review shows the Blueprint's commands, as always. **Create the Factory** ope
 
 A Bundle is one text file. It can carry a whole Factory (its name, description, Codebases with what each owns, Source, Blueprint, skills and instructions) or only a Blueprint, as files shared before this did.
 
-1. On **Start**, press **Choose a Bundle**, then choose the file or paste its text.
+1. On the first screen, open **Other ways to start** and press **Choose a Bundle**, then choose the file or paste its text.
 2. Read what is in it. Factory shows the Factory, every step, every command, every skill and every instruction before anything is added. Commands show as not approved.
 3. If it has skills or instructions, tick that you have read them, then press **Start from this Factory**.
 
-Reading a Bundle writes nothing. It fills in your draft: the name, description, what each Codebase owns and the Source. A Bundle does not carry folders, because folders belong to one computer, so you choose one for each Codebase. You can still change anything, or pick a Template instead of the Bundle's Blueprint.
+Reading a Bundle writes nothing. It fills in your draft: the name, description, what each Codebase owns and the Source. A Bundle does not carry folders, because folders belong to one computer, so press **Choose its folder** on each Codebase. You can still change anything, or pick a Template instead of the Bundle's Blueprint.
 
 A skill or instruction that is already in your Factory or a Codebase is never replaced. Yours is kept, the review says so, and the Bundle's copy is left out.
 

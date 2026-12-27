@@ -97,7 +97,7 @@ pub use source::{
 mod writeback;
 pub use usage::{says_usage_limit, HeldKind, HeldWork, UsagePause, UsageState, UsageView};
 pub use orchestrator::tools::{Actor, ReplySlot, Tool, ToolReply, BOARD_SERVER};
-pub use orchestrator::settings::{agent_choices, AgentChoice, OrchestratorSettings};
+pub use orchestrator::settings::{agent_choices, find_agents, AgentChoice, FoundAgents, OrchestratorSettings};
 pub use orchestrator::{Lesson, MessageFrom, MessageKind, OrchestratorMessage, StuckCard, Addressee, Asker, OrchestratorStatus, OrchestratorView, Question, StatusKind, Wake, Work, WorkerStart, OrchestratorState, Refusal, ORCHESTRATOR_RUN};
 pub use gates::{Gate, GatePolicy};
 pub use config::Effort;

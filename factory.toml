@@ -26,7 +26,7 @@ command = "pnpm build"
 
 # Proof recipes
 [[proof.screenshot]]
-name = "morning-review"
+name = "board"
 serve = "pnpm dev --port {port} --strictPort"
 url = "http://localhost:{port}/"
 ready_url = "http://localhost:{port}/"

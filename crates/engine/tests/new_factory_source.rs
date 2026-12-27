@@ -28,7 +28,7 @@ fn cb(name: &str, folder: &str, owns: &str) -> DraftCodebase {
     DraftCodebase { name: name.into(), folder: folder.into(), repo: None, owns: owns.into() }
 }
 
-/// Two Codebases entered, a Template chosen, no Source yet.
+/// Two Codebases entered, a Template chosen, the Source not chosen by the person yet.
 fn two_codebases(f: &mut Factories) {
     say(f, FactoryCommand::StartDraft { start: DraftStart::Scratch });
     say(f, FactoryCommand::SetDraftHome { home: DraftHome::Local { folder: HOME.into() } });
@@ -200,6 +200,7 @@ fn dpaperwork_with_a_token_it_does_not_accept_is_refused_in_plain_words() {
     let fakes = Fakes::new();
     let mut f = factories(&fakes);
     two_codebases(&mut f);
+    let before = f.draft_view().unwrap().unwrap().draft.source;
     let why = refused(
         &mut f,
         FactoryCommand::ConnectDraftDpaperwork {
@@ -210,7 +211,7 @@ fn dpaperwork_with_a_token_it_does_not_accept_is_refused_in_plain_words() {
         },
     );
     assert!(why.contains("token"), "{why}");
-    assert!(f.draft_view().unwrap().unwrap().draft.source.is_none());
+    assert_eq!(f.draft_view().unwrap().unwrap().draft.source, before, "a refused sign-in changes nothing");
 }
 
 #[test]

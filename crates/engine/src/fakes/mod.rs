@@ -169,6 +169,7 @@ pub struct FakeAgentRunner {
     /// Agents offered beside "claude", and the status of every agent unless set.
     extra_agents: Mutex<Vec<AgentInfo>>,
     statuses: Mutex<BTreeMap<String, AgentStatus>>,
+    without_adapter: Mutex<Vec<String>>,
     replies: Mutex<Vec<ToolReply>>,
     blind: Mutex<bool>,
     lenient_reviewer: Mutex<bool>,
@@ -197,6 +198,10 @@ impl FakeAgentRunner {
     pub fn offer_agent(&self, id: &str, name: &str, models: &[&str]) {
         let models = models.iter().map(|m| m.to_string()).collect();
         self.extra_agents.lock().unwrap().push(AgentInfo { id: id.into(), name: name.into(), models, efforts: vec![] });
+    }
+    /// Put an agent on the computer that the board has no adapter for.
+    pub fn find_without_adapter(&self, name: &str) {
+        self.without_adapter.lock().unwrap().push(name.into());
     }
     /// Say an agent is missing or signed out; by default each is installed and signed in.
     pub fn set_agent_status(&self, id: &str, installed: bool, signed_in: bool) {
@@ -243,6 +248,10 @@ impl AgentRunner for FakeAgentRunner {
     fn agent_status(&self, agent: &str) -> AgentStatus {
         let default = AgentStatus { installed: true, signed_in: true };
         self.statuses.lock().unwrap().get(agent).copied().unwrap_or(default)
+    }
+
+    fn found_without_adapter(&self) -> Vec<String> {
+        self.without_adapter.lock().unwrap().clone()
     }
 
     fn starting(&self, card: CardId) {

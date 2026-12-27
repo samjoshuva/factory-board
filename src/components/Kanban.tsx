@@ -1,6 +1,6 @@
 import { cardRef } from "@/lib/engine";
 import { useMemo, useState, type ReactNode } from "react";
-import { CheckCheck, Hand, TriangleAlert, Hourglass, ListFilter, Loader, Pause, Rows3, Search, StretchHorizontal, X, type LucideIcon } from "lucide-react";
+import { ArrowDown, ArrowUp, CheckCheck, Hammer, TriangleAlert, Hourglass, ListFilter, Loader, Pause, Rows3, Search, StretchHorizontal, X, type LucideIcon } from "lucide-react";
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -10,8 +10,14 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ImportHint } from "@/components/SyncRow";
 import { Button } from "@/components/ui/button";
 import { Age, CardNumber, ErrorState, KIND_META, KindChip, STATUS_META, StatusDot } from "@/components/card-bits";
+import { BuildAsWritten } from "@/components/BuildAsWritten";
+import { GettingStarted, useGettingStarted } from "@/components/GettingStarted";
+import { NeedsYouList } from "@/components/NeedsYouList";
+import { ProjectNotReadyRow } from "@/components/ReadinessPanel";
+import { useActions } from "@/lib/actions";
 import { useBoard } from "@/lib/board";
-import { openCard } from "@/lib/route";
+import { repoForRun, useRepoFolder } from "@/lib/repoFolder";
+import { navigate, openCard } from "@/lib/route";
 import { prefetchCardPage } from "@/lib/useCardPage";
 import { useDensity, type Density } from "@/lib/prefs";
 import { focusCapture, useQueue, useUi } from "@/lib/ui";
@@ -47,12 +53,19 @@ function groupByPullRequest(cards: Card[], carries: Record<number, number[]>): {
     .map((card) => ({ card, tickets: cards.filter((t) => carries[card.id]?.includes(t.id)) }));
 }
 
+/** Where a waiting card can go in the start order. `drop` puts the dragged card in this one's place; false when it is not waiting too. */
+interface StartOrder {
+  up?: () => void;
+  down?: () => void;
+  drop: (dragged: number) => boolean;
+}
+
 /**
  * `waitingAt` is the 1-based place in the start order of a card waiting for its turn. `held` is a card
  * Claude's usage limit stopped: it carries on by itself. `carried` are the Tickets of a Review card
  * that stand in the same column: they are drawn inside it, so a pull request and its work read as one.
  */
-function KanbanCard({ card, since, compact, waitingAt, held, sameTitleAs, carried, codebase }: { card: Card; since?: number; compact: boolean; waitingAt?: number; held: boolean; sameTitleAs?: string; carried?: ReactNode; codebase?: string }) {
+function KanbanCard({ card, since, compact, waitingAt, held, sameTitleAs, carried, codebase, order }: { card: Card; since?: number; compact: boolean; waitingAt?: number; held: boolean; sameTitleAs?: string; carried?: ReactNode; codebase?: string; order?: StartOrder }) {
   const { focusedId } = useUi();
   const s = STATUS_META[card.status];
   const Icon = s.icon;
@@ -68,6 +81,13 @@ function KanbanCard({ card, since, compact, waitingAt, held, sameTitleAs, carrie
         e.stopPropagation();
         e.dataTransfer.setData("text/plain", String(card.id));
         e.dataTransfer.effectAllowed = "move";
+      }}
+      onDrop={(e) => {
+        // Taken here, the drop is a new place in the order; otherwise the column takes it as a move.
+        if (order?.drop(Number(e.dataTransfer.getData("text/plain")))) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
       }}
       className={cn(
         "cursor-grab rounded-md border text-sm text-card-foreground active:cursor-grabbing",
@@ -123,13 +143,27 @@ function KanbanCard({ card, since, compact, waitingAt, held, sameTitleAs, carrie
           </>
         )}
       </Button>
+      {!compact && (order?.up || order?.down) && (
+        <div className="flex justify-end px-1 pb-1">
+          <IconButton dense label="Start sooner" accessibleName={`Start ${cardRef(card.id)} sooner`} disabled={!order.up} onClick={order.up}>
+            <ArrowUp />
+          </IconButton>
+          <IconButton dense label="Start later" accessibleName={`Start ${cardRef(card.id)} later`} disabled={!order.down} onClick={order.down}>
+            <ArrowDown />
+          </IconButton>
+        </div>
+      )}
       {carried}
     </li>
   );
 }
 
 export function Kanban() {
-  const { kanban, error, refresh, moveToColumn, chooseBlueprint } = useBoard();
+  const { kanban, review, cards: known, error, refresh, moveToColumn, reorderReady, chooseBlueprint } = useBoard();
+  const actions = useActions();
+  useRepoFolder();
+  const folder = repoForRun();
+  const starting = useGettingStarted(kanban !== null && known.length === 0) && !!folder && kanban !== null;
   const [density, setDensity] = useDensity();
   const [search, setSearch] = useState("");
   const [kind, setKind] = useState<CardKind | "all">("all");
@@ -164,6 +198,24 @@ export function Kanban() {
     if (id) void moveToColumn(id, column);
   };
 
+  // The start order runs through every Blueprint, so a place in this column is looked up in the whole of it.
+  const orderOf = (id: number, waiting: number[]): StartOrder | undefined => {
+    const at = waiting.indexOf(id);
+    if (at < 0) return undefined;
+    const placeOf = (other: number) => review?.ready.findIndex((c) => c.id === other) ?? -1;
+    const to = (card: number, other: number | undefined) => (other === undefined || placeOf(other) < 0 ? undefined : () => void reorderReady(card, placeOf(other)));
+    return {
+      up: to(id, waiting[at - 1]),
+      down: to(id, waiting[at + 1]),
+      drop: (dragged) => {
+        if (!waiting.includes(dragged)) return false;
+        setOver(null);
+        if (dragged !== id) to(dragged, id)?.();
+        return true;
+      },
+    };
+  };
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-4 py-3 sm:px-6">
@@ -182,7 +234,7 @@ export function Kanban() {
             </SelectContent>
           </Select>
         )}
-        <span className="hidden font-mono text-xs tabular-nums text-muted-foreground lg:inline">{kanban ? `${total} cards` : ""}</span>
+        <span className="hidden font-mono text-xs tabular-nums text-muted-foreground xl:inline">{kanban ? `${total} cards` : ""}</span>
         <div className="relative">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
           <Input
@@ -241,17 +293,13 @@ export function Kanban() {
           </IconButton>
         )}
         <span className="flex-1" />
-        <span
-          className={cn(
-            "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-xs tabular-nums",
-            kanban?.need_you
-              ? "border-status-warning-border bg-status-warning-muted text-status-warning-fg"
-              : "text-muted-foreground",
-          )}
-        >
-          <Hand className="size-3" aria-hidden />
-          {kanban?.need_you ?? 0} need you
-        </span>
+        <BuildAsWritten />
+        {(review?.ready.length ?? 0) > 0 && (
+          <Button size="sm" variant="outline" onClick={() => void actions.runBuilder()}>
+            <Hammer aria-hidden /> Run builder
+          </Button>
+        )}
+        <NeedsYouList />
         <SegmentedControl<Density>
           label="Card density"
           value={density}
@@ -276,6 +324,13 @@ export function Kanban() {
         </ul>
       )}
 
+      {kanban && (
+        <div className="flex flex-col gap-3 px-4 pt-4 empty:hidden">
+          <ProjectNotReadyRow onOpen={() => navigate("blueprints")} />
+          {starting && <GettingStarted folder={folder} hasWork={known.length > 0} />}
+        </div>
+      )}
+
       {error && !kanban ? (
         <div className="p-6">
           <ErrorState message={error} onRetry={() => void refresh()} />
@@ -292,86 +347,82 @@ export function Kanban() {
           ))}
           <span className="sr-only">Loading the board. It appears in a moment.</span>
         </div>
-      ) : total === 0 && !filtering ? (
-        <div className="flex flex-1 flex-col items-center justify-center gap-4 p-6 text-center">
-          <div className="flex flex-col gap-1">
-            <h2 className="font-medium">No cards yet</h2>
-            <p className="max-w-[45ch] text-sm text-muted-foreground">Press c, say what needs doing and press Enter. Work starts, and it comes back to you to check.</p>
-          </div>
-          <Button onClick={focusCapture}>Add work</Button>
-          <ImportHint />
-        </div>
       ) : (
-        <div className="flex min-h-0 flex-1 gap-2 overflow-x-auto p-4">
-          {columns.map((col, index) => {
-            const kindMeta = KIND[columnKind(col, index === columns.length - 1)];
-            const KindIcon = kindMeta.icon;
-            const empty = col.cards.length === 0;
-            const rail = empty && over !== index;
-            const step = col.step ? STEP_LABEL[col.step] : null;
-            return (
-              <section
-                key={`${index}-${col.name}`}
-                aria-label={`${col.name}, ${step ? `${step.toLowerCase()} step` : kindMeta.label.toLowerCase()}, ${col.cards.length} cards${col.waiting.length ? `, ${col.waiting.length} waiting` : ""}`}
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  setOver(index);
-                }}
-                onDragLeave={(e) => {
-                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver((o) => (o === index ? null : o));
-                }}
-                onDrop={(e) => drop(e, index)}
-                className={cn(
-                  "flex flex-col rounded-lg border",
-                  kindMeta.column,
-                  rail ? "w-11 shrink-0 items-center gap-2 py-2" : cn("min-w-36 flex-1 p-2", compact ? "max-w-56" : "max-w-64"),
-                  over === index && "ring-2 ring-ring",
-                )}
-              >
-                {rail ? (
-                  <>
-                    <KindIcon className={cn("size-3.5", kindMeta.head)} aria-hidden />
-                    <span className={cn("font-mono text-xs tabular-nums", kindMeta.head)}>0</span>
-                    <span className={cn("font-mono text-xs uppercase tracking-widest [writing-mode:vertical-rl]", kindMeta.head)}>
-                      {col.name}
+        <>
+          {total === 0 && !filtering && (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 pt-4 empty:hidden">
+              {/* Getting started already says how to add the first piece of work. */}
+              {!starting && (
+                <>
+                  <div className="min-w-0 flex-1 basis-80">
+                    <h2 className="text-sm font-medium">No cards yet</h2>
+                    <p className="text-sm text-muted-foreground">Press c, say what needs doing and press Enter. Work starts, and it comes back to you to check.</p>
+                  </div>
+                  <Button onClick={focusCapture}>Add work</Button>
+                </>
+              )}
+              <ImportHint />
+            </div>
+          )}
+          <div className="flex min-h-0 flex-1 gap-2 overflow-x-auto p-4">
+            {columns.map((col, index) => {
+              const kindMeta = KIND[columnKind(col, index === columns.length - 1)];
+              const KindIcon = kindMeta.icon;
+              const empty = col.cards.length === 0;
+              const step = col.step ? STEP_LABEL[col.step] : null;
+              return (
+                <section
+                  key={`${index}-${col.name}`}
+                  aria-label={`${col.name}, ${step ? `${step.toLowerCase()} step` : kindMeta.label.toLowerCase()}, ${col.cards.length} cards${col.waiting.length ? `, ${col.waiting.length} waiting` : ""}`}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setOver(index);
+                  }}
+                  onDragLeave={(e) => {
+                    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver((o) => (o === index ? null : o));
+                  }}
+                  onDrop={(e) => drop(e, index)}
+                  className={cn(
+                    "flex flex-col rounded-lg border",
+                    kindMeta.column,
+                    "min-w-36 flex-1 p-2",
+                    compact ? "max-w-56" : "max-w-64",
+                    over === index && "ring-2 ring-ring",
+                  )}
+                >
+                  <h2 className={cn("mb-2 flex items-center justify-between px-1 font-mono text-xs uppercase tracking-widest", kindMeta.head)}>
+                    <span className="flex items-center gap-1.5">
+                      <KindIcon className="size-3" aria-hidden />
+                      <span className="truncate">{col.name}</span>
                     </span>
-                  </>
-                ) : (
-                  <>
-                    <h2 className={cn("mb-2 flex items-center justify-between px-1 font-mono text-xs uppercase tracking-widest", kindMeta.head)}>
-                      <span className="flex items-center gap-1.5">
-                        <KindIcon className="size-3" aria-hidden />
-                        <span className="truncate">{col.name}</span>
-                      </span>
-                      <span className="tabular-nums">{col.cards.length}</span>
-                    </h2>
-                    <p className={cn("-mt-1 mb-2 px-1 text-xs", kindMeta.head)}>{step ? `${kindMeta.label}, ${step.toLowerCase()}` : kindMeta.label}</p>
-                    {empty ? (
-                      <p className="rounded-md border border-dashed px-2 py-4 text-center text-xs text-muted-foreground">
-                        Drop here to move to {col.name}
-                      </p>
-                    ) : (
-                      <ul className={cn("flex min-h-0 flex-1 flex-col overflow-y-auto", compact ? "gap-1" : "gap-2")}>
-                        {col.groups.map(({ card, tickets }) => {
-                          const draw = (c: Card, extra?: { sameTitleAs?: string; carried?: ReactNode }) => (
-                            <KanbanCard key={c.id} card={c} since={kanban?.since[c.id]} compact={compact} waitingAt={col.waiting.indexOf(c.id) + 1 || undefined} held={kanban?.usage.held.includes(c.id) ?? false} codebase={kanban?.codebases?.[c.id]} {...extra} />
-                          );
-                          return draw(card, {
-                            carried: tickets.length > 0 && (
-                              <ul aria-label={`Tickets in ${cardRef(card.id)}`} className="flex flex-col gap-1 px-1 pb-1">
-                                {tickets.map((t) => draw(t, { sameTitleAs: card.title }))}
-                              </ul>
-                            ),
-                          });
-                        })}
-                      </ul>
-                    )}
-                  </>
-                )}
-              </section>
-            );
-          })}
-        </div>
+                    <span className="tabular-nums">{col.cards.length}</span>
+                  </h2>
+                  <p className={cn("-mt-1 mb-2 px-1 text-xs", kindMeta.head)}>{step ? `${kindMeta.label}, ${step.toLowerCase()}` : kindMeta.label}</p>
+                  {empty ? (
+                    <p className="rounded-md border border-dashed px-2 py-4 text-center text-xs text-muted-foreground">
+                      {over === index ? `Drop here to move to ${col.name}` : "No cards"}
+                    </p>
+                  ) : (
+                    <ul className={cn("flex min-h-0 flex-1 flex-col overflow-y-auto", compact ? "gap-1" : "gap-2")}>
+                      {col.groups.map(({ card, tickets }) => {
+                        const draw = (c: Card, extra?: { sameTitleAs?: string; carried?: ReactNode }) => (
+                          <KanbanCard key={c.id} card={c} since={kanban?.since[c.id]} compact={compact} waitingAt={col.waiting.indexOf(c.id) + 1 || undefined} held={kanban?.usage.held.includes(c.id) ?? false} codebase={kanban?.codebases?.[c.id]} order={orderOf(c.id, col.waiting)} {...extra} />
+                        );
+                        return draw(card, {
+                          carried: tickets.length > 0 && (
+                            <ul aria-label={`Tickets in ${cardRef(card.id)}`} className="flex flex-col gap-1 px-1 pb-1">
+                              {tickets.map((t) => draw(t, { sameTitleAs: card.title }))}
+                            </ul>
+                          ),
+                        });
+                      })}
+                    </ul>
+                  )}
+                </section>
+              );
+            })}
+          </div>
+        </>
       )}
     </div>
   );

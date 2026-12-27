@@ -119,3 +119,26 @@ fn a_folder_that_is_not_there_is_refused_and_no_draft_starts() {
     assert!(choose(&mut f, "/code/gone").unwrap_err().contains("not a folder"));
     assert!(f.draft_view().unwrap().is_none());
 }
+
+#[test]
+fn starting_with_nothing_still_fills_in_the_blueprint_and_the_source() {
+    use factory_board_engine::DraftCodebase;
+    let codebase = |name: &str, repo: Option<&str>| DraftCodebase { name: name.into(), folder: format!("/code/{name}"), repo: repo.map(Into::into), owns: "Its part.".into() };
+    for (codebases, source) in [
+        (vec![codebase("app", None)], SourceChoice::None),
+        (vec![codebase("app", None), codebase("api", Some("acme/api"))], SourceChoice::Github),
+    ] {
+        let fakes = Fakes::new();
+        let mut f = factories(&fakes);
+        f.dispatch(FactoryCommand::StartDraft { start: DraftStart::Scratch }).unwrap();
+        assert_eq!(view(&f).draft.template.as_deref(), Some("software"));
+        assert_eq!(view(&f).draft.source, None);
+        f.dispatch(FactoryCommand::SetDraftCodebases { codebases: codebases.clone() }).unwrap();
+        assert_eq!(view(&f).draft.source, Some(source));
+
+        // A Source the person chose stays when the Codebases change.
+        f.dispatch(FactoryCommand::ChooseDraftSource { source: SourceChoice::None }).unwrap();
+        f.dispatch(FactoryCommand::SetDraftCodebases { codebases: vec![codebase("api", Some("acme/api"))] }).unwrap();
+        assert_eq!(view(&f).draft.source, Some(SourceChoice::None));
+    }
+}
