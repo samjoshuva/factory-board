@@ -497,8 +497,8 @@ accept-unproved are not tools, so they are refused like any other name. Tests: `
 
 Wakes and failures. Comments enter only through `AddComment`, which is
 the founder's own, so only those carry the founder's authority. A turn that fails puts its batch back into `wakes` so the founder's
-words reach the next turn, and `orchestrator_wanted()` stays false until a turn works, so a failing agent is not woken in a loop:
-the founder writes to it again. Later refuses only Orchestrator starts (`prepare_run_as`); the founder's own run still works.
+words reach the next turn, and `orchestrator_wanted()` waits longer after each failure and stops after a few, so a failing agent is not woken
+in a loop: the founder then writes to it again. Later refuses only Orchestrator starts (`prepare_run_as`); the founder's own run still works.
 Known limitation: a Worker's question is recorded only when its run ends. A read-only run holding no board tools cannot use
 `ToolSearch`.
 

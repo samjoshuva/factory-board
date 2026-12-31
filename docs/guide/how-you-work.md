@@ -24,7 +24,7 @@ To change one line yourself, press **File** and edit the text. It is a file call
 
 ## Choose the model for a step
 
-Each step an agent does has a **Provider** and a **Model**. Left on **Default**, the step uses the model in your project's settings. Pick another to plan with a stronger model and build with a faster one, for example. The **Checks** row has the same two, for the agents that check the work. Claude is the only provider for now.
+Each step uses the model in your project's settings unless the Blueprint names another. Say so in words, such as "Plan with opus and build with sonnet", or press **File** and set `model` on the step. The [checker](/docs/blueprint-file) setting does the same for the agents that check the work. Claude is the only provider for now.
 
 ## Cards already started
 

@@ -60,7 +60,7 @@
 <p>Where a step stops for you, the page says so in the same words everywhere, such as &quot;Stops for your approval&quot;.</p>
 <p>To change one line yourself, press <strong>File</strong> and edit the text. It is a file called <code>blueprint.toml</code> in your project. <a href="/docs/blueprint-file">The blueprint file</a> explains what goes in it.</p>
 <h2 id="choose-the-model-for-a-step">Choose the model for a step</h2>
-<p>Each step an agent does has a <strong>Provider</strong> and a <strong>Model</strong>. Left on <strong>Default</strong>, the step uses the model in your project&#x27;s settings. Pick another to plan with a stronger model and build with a faster one, for example. The <strong>Checks</strong> row has the same two, for the agents that check the work. Claude is the only provider for now.</p>
+<p>Each step uses the model in your project&#x27;s settings unless the Blueprint names another. Say so in words, such as &quot;Plan with opus and build with sonnet&quot;, or press <strong>File</strong> and set <code>model</code> on the step. The <a href="/docs/blueprint-file">checker</a> setting does the same for the agents that check the work. Claude is the only provider for now.</p>
 <h2 id="cards-already-started">Cards already started</h2>
 <p>A card keeps the steps it started with, so a change does not disturb work in progress. The card tells you when there is a newer version, and you can move it over.</p>
 <h2 id="use-more-than-one">Use more than one</h2>
