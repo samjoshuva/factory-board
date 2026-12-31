@@ -731,8 +731,14 @@ leaves a call denied when the hook fails. Run it again after a Claude Code upgra
   Proving reads `proof_kinds` and `criteria` (a test's file and name, a page, a command and what it must show, or the person),
   the PR step reads `pr_group` (only Ideas and Tickets that have not shipped). A plan that is not approved is not
   given to the builder.
-- Split: a Ticket too big for one run comes back with `split` (2 to 8 smaller Tickets, each with criteria).
-  `ApprovePlan` then creates them as sub-issues in the plan step and the card becomes their parent. Needs a connected repo.
+- Split: a Ticket too big for one run comes back with `split` (2 to 8 `ChildDraft`s: title, criteria, `text`, one
+  `proof` per criterion, `decisions`, `after`). `ApprovePlan` then makes each a card and the card becomes their parent.
+  One approval covers them all: a part with `text` and `proof` gets an approved `Plan` made from them and goes past the
+  plan step at once. A part without either waits for a plan of its own. `after` holds the places (from 1) of the
+  earlier parts it needs and becomes `blocked_by`; left out, a part waits for the one before it; a place that is not
+  before it refuses the plan. The text is in the card's body, with any heading made plain so its criteria are read
+  right. The builder also gets the parent's text and approved plan; the reviewer gets only the part's own decisions.
+  The proof of all parts is tried before the approval, except with several Codebases. Tests: `tests/one_approval.rs`.
 - As written: `ApproveAsWritten { card, proof_kinds }` takes a Ticket (or an Idea) with acceptance criteria from
   the Inbox or the plan step to waiting for its build, with no planning run. The issue is the build's whole prompt; no criterion is linked to
   a Proof, so the founder judges each one at review.

@@ -659,7 +659,7 @@ pub struct CriterionPlan {
 }
 
 /// A smaller Ticket proposed in place of one that is too big for one agent run.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct ChildDraft {
     pub title: String,
     #[serde(default)]
@@ -668,6 +668,52 @@ pub struct ChildDraft {
     /// Tickets of a split are blocked in the order the plan lists them.
     #[serde(default)]
     pub codebase: Option<String>,
+    /// What to build and what is out of it, in plain words: the Ticket's text and its plan.
+    #[serde(default)]
+    pub text: String,
+    /// How each of `criteria` is proved, by its place in that list from 1.
+    #[serde(default)]
+    pub proof: Vec<CriterionPlan>,
+    /// What the plan settles for this Ticket. Its reviewer is given these.
+    #[serde(default)]
+    pub decisions: Vec<String>,
+    /// The earlier Tickets of the split this one needs, by their place from 1. Left out: the one before it.
+    #[serde(default)]
+    pub after: Option<Vec<u32>>,
+}
+
+impl ChildDraft {
+    /// Whether the split says enough to build this Ticket with no plan of its own.
+    pub(crate) fn planned(&self) -> bool {
+        !self.text.trim().is_empty() && !self.proof.is_empty()
+    }
+
+    /// The places of the Tickets it waits for, for the Ticket at `place`.
+    pub(crate) fn waits_for(&self, place: u32) -> Vec<u32> {
+        match &self.after {
+            Some(after) => after.clone(),
+            None => (place > 1).then(|| place - 1).into_iter().collect(),
+        }
+    }
+
+    /// The Ticket in words, for a person or a planner to read.
+    pub(crate) fn words(&self, place: u32) -> String {
+        let mut out = format!("{place}. {}", self.title.trim());
+        let after: Vec<String> = self.waits_for(place).iter().map(u32::to_string).collect();
+        if !after.is_empty() {
+            out.push_str(&format!(" (after {})", after.join(", ")));
+        }
+        if !self.text.trim().is_empty() {
+            out.push_str(&format!("\n{}", self.text.trim()));
+        }
+        for c in &self.criteria {
+            out.push_str(&format!("\n- {c}"));
+        }
+        for d in &self.decisions {
+            out.push_str(&format!("\n- Decision: {d}"));
+        }
+        out
+    }
 }
 
 /// A plan as the planning agent proposes it.
@@ -748,6 +794,20 @@ impl Plan {
             return self.summary.clone();
         }
         format!("{}\n\nDecisions:\n- {}", self.summary.trim_end(), self.decisions.join("\n- "))
+    }
+}
+
+impl Plan {
+    /// Whether approving this split approves its Tickets too: it says how each is built and proved.
+    pub(crate) fn plans_its_parts(&self) -> bool {
+        !self.split.is_empty() && self.split.iter().all(ChildDraft::planned)
+    }
+
+    /// Every criterion's proof with the words that name it, those of the parts of a split included.
+    pub(crate) fn all_proof(&self) -> Vec<(String, &CriterionPlan)> {
+        let own = self.criteria.iter().map(|c| (format!("Criterion {}", c.number), c));
+        let parts = self.split.iter().enumerate().flat_map(|(i, t)| t.proof.iter().map(move |c| (format!("Ticket {}, criterion {}", i + 1, c.number), c)));
+        own.chain(parts).collect()
     }
 }
 

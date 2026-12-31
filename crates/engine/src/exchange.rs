@@ -420,8 +420,9 @@ impl Engine {
                 body.push_str(&format!("\n\nDone when:\n{}", criteria.join("\n")));
             }
             if !plan.split.is_empty() {
-                let parts: Vec<String> = plan.split.iter().map(|d| format!("- {}", d.title)).collect();
-                body.push_str(&format!("\n\nSplit into:\n{}", parts.join("\n")));
+                let parts: Vec<String> = plan.split.iter().enumerate().map(|(i, d)| d.words(i as u32 + 1)).collect();
+                let all = if plan.plans_its_parts() { "Approving builds all of these, in order" } else { "Split into" };
+                body.push_str(&format!("\n\n{all}:\n\n{}", parts.join("\n\n")));
             }
             return Ok(Some(CardAsk {
                 key: format!("plan-{:x}", fingerprint(&(&plan.text(), &plan.notes))),

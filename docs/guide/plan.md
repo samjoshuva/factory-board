@@ -61,9 +61,21 @@ Fix what it names and press **Try again**. A change to the Codebase file is trie
 
 ## When the work is too big
 
-The plan may suggest splitting the card into smaller tickets. Press **Create these tickets** to accept. The original card becomes the parent and shows their progress. This needs a connected GitHub repo.
+When a card is too big for one agent, the plan splits it into 2 to 8 smaller tickets. For each one it says what to build, its criteria, what proves each criterion and which tickets it waits for.
 
-When the work needs more than one Codebase, the plan splits it into one ticket for each Codebase, in the order they must be built (the API change before the screen that uses it). Each ticket shows its Codebase. Each later ticket waits for the one before it, then goes through the Blueprint in its own Codebase and opens its own pull request in that repo. If the plan does not say a Codebase for every ticket, it is refused and planned again.
+Read it once and press **Approve all**. That approves every ticket in it:
+
+- The tickets are created with their plans already approved. You are not asked again before each one starts.
+- A ticket that waits for others starts when they are delivered. Tickets that wait for nothing can run at the same time.
+- The original card becomes the parent and shows their progress. It is done when the last ticket is.
+
+Each ticket still goes through its own checks and review, and you still merge it unless **Merge when proved** is on. With that on, changes to protected files, such as the database, still wait for you.
+
+If something is wrong, press **Deny with a note**. The whole split is planned again with your note.
+
+If the plan does not say how to build and prove a ticket, that ticket waits in Plan for a plan of its own. When that is true of any ticket, the button says **Create these tickets**.
+
+When the work needs more than one Codebase, the plan splits it into one ticket for each Codebase, in the order they must be built (the API change before the screen that uses it). Each ticket shows its Codebase. It goes through the Blueprint in its own Codebase and opens its own pull request in that repo. The proof of such a split is not tried before you approve it. If the plan does not say a Codebase for every ticket, it is refused and planned again.
 
 ## Skip the plan
 

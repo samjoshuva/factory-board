@@ -50,9 +50,10 @@ impl TriedFault {
     fn concerns(&self, plan: &Plan) -> bool {
         let Some(kind) = self.needs else { return true };
         // One recipe of several matters only to a plan that opens a page with it.
-        let of_kind = || plan.criteria.iter().filter(|c| c.proof == kind);
+        let all = plan.all_proof();
+        let of_kind = || all.iter().map(|(_, c)| c).filter(|c| c.proof == kind);
         let elsewhere = kind == ProofKind::Ui && self.fault.key != MISSING_RECIPE && of_kind().count() > 0 && of_kind().all(|c| c.recipe.as_ref().is_some_and(|r| *r != self.fault.source));
-        plan.proof_kinds.contains(&kind) && !elsewhere
+        (plan.proof_kinds.contains(&kind) || of_kind().count() > 0) && !elsewhere
     }
 }
 
@@ -266,7 +267,10 @@ impl Engine {
         if !self.ports.try_plans {
             return None;
         }
-        state.plans.get(&card).filter(|p| p.state == PlanState::Proposed && p.split.is_empty())?;
+        state.plans.get(&card).filter(|p| {
+            // The Tickets of a split across several Codebases have no one place to be tried in.
+            p.state == PlanState::Proposed && (p.split.is_empty() || (p.plans_its_parts() && state.codebases.len() < 2))
+        })?;
         state.cards.iter().find(|c| c.id == card).filter(|c| state.is_planning(c))?;
         let repo = match state.plan_codebase.get(&card) {
             // Approving is refused already while the plan does not say where it is built.
@@ -303,9 +307,9 @@ impl Engine {
         };
         let (stops, rest): (Vec<TriedFault>, Vec<TriedFault>) = done.faults.iter().cloned().partition(|f| f.stops(plan));
         // A command a plan names is not run before a person has read it, only looked at.
-        let refused = plan.criteria.iter().filter_map(|c| {
+        let refused = plan.all_proof().into_iter().filter_map(|(name, c)| {
             let why = crate::proof_command::refused(c.command.as_deref()?)?;
-            Some(tried(Some(ProofKind::Command), &format!("Criterion {}", c.number), "proof:command:setup", format!("Its command {why}"), ""))
+            Some(tried(Some(ProofKind::Command), &name, "proof:command:setup", if plan.split.is_empty() { format!("Its command {why}") } else { format!("{name}: its command {why}") }, ""))
         });
         let stops = stops.into_iter().chain(refused).collect();
         Some(PlanTry { trying: false, base, stops, shown: rest.into_iter().filter(|f| f.concerns(plan)).collect() })
@@ -318,7 +322,7 @@ impl Engine {
             return Err(EngineError::Invalid(format!("card #{card}'s proof is being tried on {} first. Fix: wait for it to finish, then approve.", t.base)));
         }
         let Some(first) = t.stops.first() else { return Ok(()) };
-        Err(EngineError::Invalid(format!("card #{card}'s proof cannot run yet: {} Then try it again, or judge that criterion yourself.", first.fault.reason)))
+        Err(EngineError::Invalid(format!("card #{card}'s proof cannot run yet: {} Then try it again, or {}.", first.fault.reason, if state.plans.get(&card).is_some_and(|p| p.split.is_empty()) { "judge that criterion yourself" } else { "send the plan back" })))
     }
 
     /// A try some waiting plan needs, as a Job. One runs at a time.

@@ -40,6 +40,7 @@ import type {
   RunSummary,
   PlanTry,
 } from "../engine";
+import { plansItsParts, waitsFor } from "../engine";
 import { configEdit, configOutline } from "@/lib/mock/config";
 import { createSetup } from "./setup";
 import { createFactories } from "./factories";
@@ -464,7 +465,8 @@ export function createMock() {
 
   /** As the engine does: an approved, waiting card starts while a slot is free. */
   const startApproved = () => {
-    for (const id of [...readyOrder]) if (activeSlots() < CONCURRENCY) void engine.startRun(id, "", null, false).catch(() => {});
+    const waits = (id: number) => (get(id).blockedBy ?? []).some((b) => recs.has(b) && ph(get(b).card) !== "shipped");
+    for (const id of [...readyOrder]) if (!waits(id) && activeSlots() < CONCURRENCY) void engine.startRun(id, "", null, false).catch(() => {});
   };
 
   // --- Activity, derived from the demo board and its ledger ---
@@ -561,7 +563,7 @@ export function createMock() {
   // A waiting plan's proof is tried first: 1.5 seconds here, and nothing stops it.
   const triedAt = new Map<number, number>();
   const planTry = (r: Rec): PlanTry | null => {
-    if (r.plan?.state !== "proposed" || (r.plan.split?.length ?? 0) > 0) return null;
+    if (r.plan?.state !== "proposed" || (r.plan.split?.length && !plansItsParts(r.plan.split))) return null;
     const at = triedAt.get(r.card.id);
     if (at === undefined) triedAt.set(r.card.id, Date.now());
     if (at === undefined || Date.now() - at < 1500) return { trying: true, base: "main", stops: [], shown: [] };
@@ -678,10 +680,35 @@ export function createMock() {
       if (where && where.folder === null) throw new Error(`Card #${card}'s plan does not say which Codebase it is built in. Fix: pick one on the plan, or answer the Question.`);
       const tried = planTry(r);
       if (tried?.trying) throw new Error(`card #${card}'s proof is being tried on main first. Fix: wait for it to finish, then approve.`);
-      if (tried?.stops.length) throw new Error(`card #${card}'s proof cannot run yet: ${tried.stops[0].fault.reason} Then try it again, or judge that criterion yourself.`);
+      if (tried?.stops.length) throw new Error(`card #${card}'s proof cannot run yet: ${tried.stops[0].fault.reason} Then try it again, or ${r.plan.split?.length ? "send the plan back" : "judge that criterion yourself"}.`);
       if (where?.folder) cardCodebase.set(card, where.folder);
       r.plan.state = "approved";
       r.plan.approved_at = nowSec();
+      if (r.plan.split?.length) {
+        const planned = plansItsParts(r.plan.split);
+        const made: number[] = [];
+        r.plan.split.forEach((t, i) => {
+          const blockedBy = waitsFor(t, i + 1).map((n) => made[n - 1]);
+          const status = blockedBy.length > 0 ? "blocked" : "idle";
+          const part = create({ title: t.title, kind: "ticket", phase: planned ? "ready" : "planning", status }, {
+            parent: card,
+            blockedBy,
+            body: t.text,
+            criteria: t.criteria.map((text, n) => ({ number: n + 1, text, state: "pending", evidence: null })),
+          });
+          if (planned) {
+            const proof = t.proof ?? [];
+            part.plan = { summary: t.text ?? "", proof_kinds: [...new Set(proof.map((p) => p.proof))], criteria: proof, decisions: t.decisions, pr_group: [part.card.id], state: "approved", notes: [], approved_at: nowSec() };
+            log(part, { type: "plan_approved" }, `You approved this with the plan of #${card}`);
+          }
+          made.push(part.card.id);
+        });
+        r.card.kind = "spec";
+        r.card.status = "idle";
+        log(r, { type: "plan_approved" }, `You approved splitting this into ${made.map((id) => `#${id}`).join(", ")}`);
+        startApproved();
+        return delay(undefined);
+      }
       place(r, "ready", "idle");
       log(r, { type: "plan_approved" }, `You approved the plan. The card is waiting in ${nm("building")}.`);
       startApproved();

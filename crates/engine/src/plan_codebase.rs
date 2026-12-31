@@ -78,17 +78,18 @@ If you cannot tell, set \"codebase\" to null and say in \"codebase_reason\" what
         }
         out.push_str(
             "If the work needs more than one Codebase, split it: one ticket per Codebase, each with \"codebase\" (its name) inside \"split\", \
-listed in the order they must be built (a change others use comes first). Each ticket waits for the one before it.\n",
+listed in the order they must be built (a change others use comes first).\n",
         );
         out
     }
 
     /// A split Ticket was made: it is built in the Codebase the plan names, and waits for the
-    /// Ticket before it (the order the plan gives).
-    pub(crate) fn place_split_ticket(&self, next: &mut BoardState, id: CardId, child: &ChildDraft, before: Option<CardId>) {
-        let Some(folder) = child.codebase.as_deref().and_then(|n| find_codebase(&next.codebases, n)) else { return };
-        next.card_codebase.insert(id, folder);
-        if let Some(blocker) = before {
+    /// Tickets of the split it needs.
+    pub(crate) fn place_split_ticket(&self, next: &mut BoardState, id: CardId, child: &ChildDraft, blockers: Vec<CardId>) {
+        if let Some(folder) = child.codebase.as_deref().and_then(|n| find_codebase(&next.codebases, n)) {
+            next.card_codebase.insert(id, folder);
+        }
+        for blocker in blockers {
             next.github.issues.entry(id).or_default().blocked_by.push(blocker);
             next.github.outbox.push(Write::AddBlockedBy { issue: id, blocker });
         }

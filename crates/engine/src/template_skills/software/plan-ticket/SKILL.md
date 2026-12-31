@@ -16,6 +16,16 @@ You are planning, not building. You can read the repo and the ticket; you change
 5. Name what you are leaving out. If the ticket hides a second job, say so and keep it out of the plan.
 6. Name anything you could not settle from the code: a product choice, a missing credential, a risky migration. Ask the founder rather than guessing. What you settle yourself goes in the plan's decisions, one sentence each, so the founder approves it and the reviewer knows it was agreed.
 
+## When it is too big for one agent
+
+Split it into smaller tickets. The founder approves them all at once, and each is built by an agent that starts fresh, with no further plan. So:
+
+- Write each ticket to stand on its own: what to build, in which files, what is left out, its criteria and one proof for each.
+- Order them so the product still works after every one is merged. Turn the new thing on in the last.
+- Let a ticket wait only for the ones it really needs.
+- Between them the tickets cover every acceptance criterion of the whole. Check that before you finish.
+- Keep changes to the database in as few tickets as you can, and early. A person merges those.
+
 ## Shape of the plan
 
 Use the outline in `plan-outline.md` in this skill's folder. Keep it under one page. Number the steps so the build agent can say which step it is on.

@@ -1,4 +1,4 @@
-import { cardRef, engine } from "@/lib/engine";
+import { cardRef, engine, plansItsParts, waitsFor } from "@/lib/engine";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Markdown } from "@/components/Markdown";
 import { useEffect, useState } from "react";
@@ -10,7 +10,7 @@ import { PlanTry } from "@/components/PlanTry";
 import { useActions } from "@/lib/actions";
 import { useBoard } from "@/lib/board";
 import { cn } from "@/lib/utils";
-import type { CardPage as Page, Codebase, CriterionPlan, ProofKind } from "@/lib/engine";
+import type { CardPage as Page, ChildDraft, Codebase, CriterionPlan, ProofKind } from "@/lib/engine";
 
 export const PROOF_LABEL: Record<ProofKind, string> = {
   ui: "Screenshot",
@@ -42,6 +42,44 @@ function ProofOf({ link }: { link: CriterionPlan }) {
     );
   const page = [link.recipe, link.page].filter(Boolean).join(" ");
   return <>Screenshot{page ? `: ${page}` : ""}</>;
+}
+
+const list = new Intl.ListFormat("en", { type: "conjunction" });
+
+/** One Ticket of a split: what it builds, what it waits for, its criteria and what proves each. */
+function PartOfSplit({ part, place }: { part: ChildDraft; place: number }) {
+  const after = waitsFor(part, place);
+  const decisions = part.decisions ?? [];
+  return (
+    <li>
+      <span className="font-medium">
+        <Markdown inline text={part.title} />
+      </span>
+      {part.codebase && <span className="ml-2 font-mono text-xs uppercase text-muted-foreground">in {part.codebase}</span>}
+      {after.length > 0 && <span className="ml-2 text-xs text-muted-foreground">after {list.format(after.map(String))}</span>}
+      {part.text && <Markdown text={part.text} />}
+      <ul className="mt-1 list-disc pl-5">
+        {part.criteria.map((c, i) => {
+          const proof = part.proof?.find((p) => p.number === i + 1);
+          return (
+            <li key={i}>
+              <Markdown inline text={c} />
+              {proof && (
+                <p className="text-muted-foreground">
+                  <ProofOf link={proof} />
+                </p>
+              )}
+            </li>
+          );
+        })}
+        {decisions.map((d, i) => (
+          <li key={`decision-${i}`}>
+            Decision: <Markdown inline text={d} />
+          </li>
+        ))}
+      </ul>
+    </li>
+  );
 }
 
 /** Where the plan says the card is built, and why. Changeable here until approval; undecided asks for a pick. */
@@ -158,20 +196,10 @@ export function PlanPanel({ page }: { page: Page }) {
           )}
           {split.length > 0 && (
             <div>
-              <h4 className={cn(heading, "mb-1 text-muted-foreground")}>{split.some((t) => t.codebase) ? "Needs several Codebases: one ticket for each, in this order" : "Too big for one run: split into"}</h4>
-              <ol className="list-decimal pl-5 text-sm">
-                {split.map((t) => (
-                  <li key={t.title}>
-                    <Markdown inline text={t.title} />
-                    {t.codebase && <span className="ml-2 font-mono text-xs uppercase text-muted-foreground">in {t.codebase}</span>}
-                    <ul className="list-disc pl-5 text-muted-foreground">
-                      {t.criteria.map((c) => (
-                        <li key={c}>
-                          <Markdown inline text={c} />
-                        </li>
-                      ))}
-                    </ul>
-                  </li>
+              <h4 className={cn(heading, "mb-1 text-muted-foreground")}>{split.some((t) => t.codebase) ? "Needs several Codebases: these tickets, in this order" : "Too big for one run: split into"}</h4>
+              <ol className="flex list-decimal flex-col gap-3 pl-5 text-sm">
+                {split.map((t, i) => (
+                  <PartOfSplit key={i} part={t} place={i + 1} />
                 ))}
               </ol>
             </div>
@@ -241,7 +269,7 @@ export function PlanPanel({ page }: { page: Page }) {
         </p>
       )}
 
-      {planning && card.status !== "running" && !waiting && (
+      {planning && card.kind !== "spec" && card.status !== "running" && !waiting && (
         <Button size="sm" variant="outline" className="self-start" disabled={busy} onClick={() => void run(() => actions.planCard(card.id))}>
           {plan ? <RotateCcw /> : <ClipboardList />}
           {plan ? "Plan again" : "Draft a plan"}
@@ -289,6 +317,7 @@ export function PlanDecision({ page }: { page: Page }) {
   const [denying, setDenying] = useState(false);
   if (stage !== "planning" || plan?.state !== "proposed") return null;
   const split = plan.split ?? [];
+  const all = plansItsParts(split);
   return (
     <section aria-label="Plan approval" className="flex flex-col gap-3 rounded-lg border border-status-warning-border bg-status-warning-muted px-4 py-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -298,7 +327,9 @@ export function PlanDecision({ page }: { page: Page }) {
             The plan is waiting for you
           </h3>
           <p className="text-sm">
-            {split.length > 0
+            {all
+              ? `Approving creates these ${split.length} tickets and builds each when the ones it waits for are done, with no more plans to approve.`
+              : split.length > 0
               ? "Approving creates these as sub-issues waiting for a plan, and this card is done when they are."
               : "Approving sends the card on to be built, and proved as the plan says."}{" "}
             Denying keeps it where it is; the next plan is written with your note.
@@ -314,7 +345,7 @@ export function PlanDecision({ page }: { page: Page }) {
               setBusy(false);
             }}
           >
-            <Check /> {split.length > 0 ? "Create these tickets" : "Approve plan"}
+            <Check /> {all ? `Approve all ${split.length} tickets` : split.length > 0 ? "Create these tickets" : "Approve plan"}
           </Button>
           {!denying && (
             <Button size="sm" variant="outline" onClick={() => setDenying(true)}>
