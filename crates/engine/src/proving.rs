@@ -99,6 +99,8 @@ pub struct PreparedProving {
     reviewer: Option<ReviewJob>,
     /// The `check` lines of the step that built it.
     lines: Vec<String>,
+    /// What the builder said as it finished: the reason, when it changed nothing.
+    said: Option<String>,
     /// Set when the reviewer is left out only because it used up `[review] max_reviews`: true
     /// when its last look did not pass. The cap bounds what a model costs, never what runs code.
     capped: Option<bool>,
@@ -126,6 +128,17 @@ const USED_UP: &str = "The reviewer has already looked at this card the most tim
 
 /// How a Proving run's explanation starts when the card's branch holds nothing to deliver.
 const NO_COMMITS: &str = "The branch has no commits beyond";
+/// How much of the builder's closing words a card shows.
+const SAID_CHARS: usize = 900;
+
+fn brief(said: &str) -> String {
+    // Shown as plain text, so bold marks would show as stars.
+    let said = crate::orchestrator::tools::defang(said).replace("**", "");
+    match said.char_indices().nth(SAID_CHARS) {
+        Some((end, _)) => format!("{}...", said[..end].trim_end()),
+        None => said,
+    }
+}
 
 /// Printed once setup has worked in the base checkout, so a failure there is known to be the
 /// Check's own and not a missing install.
@@ -431,10 +444,12 @@ impl PreparedProving {
             return Some(fault(Cause::Work, "Commit", "commit:uncommitted", text));
         }
         (state.commits_ahead == 0).then(|| {
-            let text = format!(
-                "{NO_COMMITS} {}, so there is nothing to deliver. Make the change and commit it. If the change is already on {0}, close the card.",
-                self.config.repo.base_branch
-            );
+            let base = &self.config.repo.base_branch;
+            let why = match self.said.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                Some(said) => format!("The agent finished without changing anything. It said:\n\n{}\n\n", brief(said)),
+                None => "Make the change and commit it. ".into(),
+            };
+            let text = format!("{NO_COMMITS} {base}, so there is nothing to deliver. {why}If the change is already on {base}, close the card.");
             fault(Cause::Work, "Commit", "commit:none", text)
         })
     }
@@ -667,6 +682,7 @@ impl Engine {
             store: self.ports.proof.clone(),
             reviewer,
             lines,
+            said: self.state.runs.get(&card).and_then(|r| r.said.clone()),
             capped,
         })
     }

@@ -774,6 +774,7 @@ impl Engine {
         next.note_agent_run(card);
         let record: &mut RunRecord = next.runs.entry(card).or_default();
         let (cost_before, turns_before) = (record.cost_usd, record.turns);
+        record.said = report.result.as_ref().and_then(|r| r.said.clone());
         record.state = state;
         record.reason = reason.clone();
         if let Some(info) = &report.worktree {

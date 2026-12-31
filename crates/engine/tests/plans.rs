@@ -84,6 +84,32 @@ fn a_plan_with_no_proof_kinds_is_not_stored() {
 }
 
 #[test]
+fn a_ticket_that_cannot_be_planned_yet_says_why_and_has_no_plan_to_approve() {
+    let (fakes, mut engine) = board(vec![card(7, Phase::new("Plan"), Status::Idle)]);
+    let not_ready = |why: &str| PlanDraft { not_ready: Some(why.into()), ..draft(&[ProofKind::None], &[]) };
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::planning("p", not_ready("The code from #5 is not on main. Merge it first.")));
+
+    engine.dispatch(plan_cmd(7)).unwrap();
+
+    let page = engine.card_page(7).unwrap();
+    assert_eq!(page.card.status, Status::Failed);
+    assert!(page.plan.is_none(), "nothing is offered for approval");
+    assert!(engine.timeline(7).iter().any(|e| e.text.contains("cannot be planned yet") && e.text.contains("The code from #5 is not on main")));
+    assert!(engine.dispatch(Command::ApprovePlan { card: 7 }).is_err());
+
+    // An empty reason is no reason: a model that fills in every field has still made a plan.
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::planning("p", not_ready("  ")));
+    engine.dispatch(plan_cmd(7)).unwrap();
+    engine.dispatch(Command::ApprovePlan { card: 7 }).unwrap();
+
+    // Moved back and planned again: the plan approved before does not stand.
+    engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Plan"), by: Mover::Founder }).unwrap();
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::planning("p", not_ready("It needs #6 now.")));
+    engine.dispatch(plan_cmd(7)).unwrap();
+    assert!(engine.card_page(7).unwrap().plan.is_none());
+}
+
+#[test]
 fn a_group_without_the_card_still_includes_it_and_an_empty_group_means_alone() {
     let (fakes, mut engine) = board(vec![
         card(1, Phase::new("Plan"), Status::Idle),

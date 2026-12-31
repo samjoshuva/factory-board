@@ -228,7 +228,7 @@ export function PlanPanel({ page }: { page: Page }) {
         </p>
       )}
 
-      {planning && plan?.state !== "approved" && card.status !== "running" && !waiting && (
+      {planning && card.status !== "running" && !waiting && (
         <Button size="sm" variant="outline" className="self-start" disabled={busy} onClick={() => void run(() => actions.planCard(card.id))}>
           {plan ? <RotateCcw /> : <ClipboardList />}
           {plan ? "Plan again" : "Draft a plan"}

@@ -38,6 +38,8 @@ Open a card in Plan and press **Draft a plan**. You can also ask the [Orchestrat
 | **Approve plan** | The build starts. If too many cards are running, it waits its turn and starts by itself |
 | **Deny with a note** | The agent plans again, and reads your note |
 
+If the work cannot be planned yet, for example because code it needs is not on your base branch, the card says what is missing and there is no plan to approve. Sort that out, then press **Plan again**.
+
 If the request leaves something open, the plan asks you a question first. Your answer goes into the plan and the build.
 
 ## The proof is tried first
