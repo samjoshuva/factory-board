@@ -694,6 +694,15 @@ pub struct PlanDraft {
     /// Why that Codebase, or what makes the choice unclear.
     #[serde(default)]
     pub codebase_reason: String,
+    /// Set instead of a plan when the work cannot be planned yet: what is missing, for the founder.
+    #[serde(default)]
+    pub not_ready: Option<String>,
+}
+
+impl PlanDraft {
+    pub(crate) fn is_not_ready(&self) -> bool {
+        self.not_ready.as_deref().is_some_and(|w| !w.trim().is_empty())
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -771,6 +780,9 @@ pub struct RunRecord {
     pub reason: Option<String>,
     /// The latest progress lines, oldest first (bounded).
     pub progress: Vec<String>,
+    /// What the agent said as it finished its latest run.
+    #[serde(default)]
+    pub said: Option<String>,
     /// Changed files in the card's diff that sit on gated paths (the gate badge).
     #[serde(default)]
     pub gated_paths: Vec<GatedPath>,

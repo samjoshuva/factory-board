@@ -60,6 +60,7 @@
 <p>Open a card in Plan and press <strong>Draft a plan</strong>. You can also ask the <a href="/docs/orchestrator">Orchestrator</a> to.</p>
 <h2 id="decide">Decide</h2>
 <table><thead><tr><th>Press</th><th>What happens</th></tr></thead><tbody><tr><td><strong>Approve plan</strong></td><td>The build starts. If too many cards are running, it waits its turn and starts by itself</td></tr><tr><td><strong>Deny with a note</strong></td><td>The agent plans again, and reads your note</td></tr></tbody></table>
+<p>If the work cannot be planned yet, for example because code it needs is not on your base branch, the card says what is missing and there is no plan to approve. Sort that out, then press <strong>Plan again</strong>.</p>
 <p>If the request leaves something open, the plan asks you a question first. Your answer goes into the plan and the build.</p>
 <h2 id="the-proof-is-tried-first">The proof is tried first</h2>
 <p>Before you can approve, Factory tries the plan&#x27;s proof on your base branch. It uses a temporary copy, starts no agent and costs nothing. The result is used for later plans too, until you change the Codebase file or your base branch moves on.</p>

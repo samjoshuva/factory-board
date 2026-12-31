@@ -234,7 +234,7 @@ function RunBanner({ page }: { page: Page }) {
     ? run?.resumable
       ? "The work and the agent's session are kept."
       : "The work is kept. There is no agent session to resume."
-    : ((stage === "building" ? run?.reason : page.proving?.stopped) ?? last?.text ?? "No reason was recorded. The activity has what happened.");
+    : ((stage === "building" ? run?.reason : stage === "planning" ? null : page.proving?.stopped) ?? last?.text ?? "No reason was recorded. The activity has what happened.");
   return (
     <section
       aria-label={stopped ? "Run stopped" : "Run failed"}

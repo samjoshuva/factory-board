@@ -157,6 +157,10 @@ fn proof_label(kind: ProofKind) -> &'static str {
 
 /// Why a drafted plan cannot be stored, if it cannot.
 fn plan_problem(state: &BoardState, draft: &PlanDraft) -> Option<String> {
+    if draft.is_not_ready() {
+        let why = crate::orchestrator::tools::defang(draft.not_ready.as_deref().unwrap_or_default().trim());
+        return Some(format!("The agent says this cannot be planned yet, so there is no plan to approve. {why}\n\nFix: sort that out, then plan again."));
+    }
     if !draft.split.is_empty() {
         let whole = draft.split.iter().all(|c| !c.title.trim().is_empty() && c.criteria.iter().any(|x| !x.trim().is_empty()));
         if !(MIN_CHILDREN..=MAX_CHILDREN).contains(&draft.split.len()) || !whole {
@@ -387,6 +391,10 @@ impl Engine {
             _ => {
                 let f = failure.clone().unwrap_or_default();
                 self.record(&mut next, card, TimelineKind::RunEnded, format!("Planning failed: {f}"));
+                // An earlier approval does not stand once the agent says the work is not ready.
+                if report.plan.as_ref().is_some_and(PlanDraft::is_not_ready) {
+                    next.plans.retain(|id, p| *id != card || p.state == PlanState::Denied);
+                }
                 if report.failure.is_none() && report.plan.as_ref().is_some_and(|d| !d.split.is_empty()) && crate::plan_codebase::split_problem(&next, &report.plan.as_ref().unwrap().split).is_some() {
                     self.ask_split_codebases(&mut next, card);
                 }
@@ -527,6 +535,10 @@ use a test for what needs a click, a failure or a moment in time.\n",
         }
         prompt.push_str(&self.codebase_prompt(card));
         prompt.push_str(
+            "\nIf this cannot be planned yet, because code it needs is not in this repo or the ticket says to stop, do not write a plan that says so: \
+put what is missing and what the founder should do about it in \"not_ready\", in one or two plain sentences, and leave the rest empty.\n",
+        );
+        prompt.push_str(
             "\nIf this is too big for one agent run, do not plan it: put 2 to 6 smaller tickets in \"split\", each with a title and \
 its acceptance criteria. Otherwise leave split empty.\n\nEnd with one fenced block exactly like this, with your own values:\n```factory-plan\n\
 {\"summary\": \"the whole plan in plain words, steps included (\\n for new lines, no code fences)\", \
@@ -534,7 +546,7 @@ its acceptance criteria. Otherwise leave split empty.\n\nEnd with one fenced blo
 {\"number\": 2, \"proof\": \"screenshot\", \"recipe\": \"recipe name\", \"page\": \"/path\"}, \
 {\"number\": 3, \"proof\": \"command\", \"command\": \"what to run\", \"expect\": \"what its output must show\"}, \
 {\"number\": 4, \"proof\": \"you\", \"expect\": \"what the founder looks at\"}], \"pr_group\": [ticket numbers sharing the pull request, this one included], \
-\"split\": [{\"title\": \"smaller ticket\", \"criteria\": [\"what must be true\"]}]}\n```\n",
+\"split\": [{\"title\": \"smaller ticket\", \"criteria\": [\"what must be true\"]}], \"not_ready\": null}\n```\n",
         );
         prompt
     }

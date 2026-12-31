@@ -699,7 +699,9 @@ fn a_branch_with_nothing_to_deliver_waits_for_a_person_and_spends_no_retry() {
     assert_eq!(phase(&engine), (Phase::new("Checks"), Status::NeedsYou));
     let record = page(&engine).proving.unwrap();
     assert_eq!(record.retries_used, 0);
-    assert!(record.stopped.unwrap().contains("no commits beyond main"), "stopped says why");
+    let stopped = record.stopped.unwrap();
+    assert!(stopped.contains("no commits beyond main"), "stopped says why");
+    assert!(stopped.contains("The agent finished without changing anything. It said:\n\nBuilt it"), "in the builder's own words: {stopped}");
 }
 
 fn read_only_requests(fakes: &Fakes) -> Vec<factory_board_engine::ports::RunRequest> {

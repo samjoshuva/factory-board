@@ -722,7 +722,8 @@ leaves a call denied when the hook fails. Run it again after a Claude Code upgra
   Edits, other commands and network calls are refused with nothing to approve. Retro runs are read-only too.
   The prompt carries the criteria by number, the screenshot recipe names, the other open Tickets, the card's
   comments and, after a denial, the plan that was sent back with the notes. The agent sends `AgentMessage::Plan(PlanDraft)`; the real runner reads it from a fenced
-  `factory-plan` JSON block in its text (`parse_plan`). The plan is stored in `BoardState.plans[card]`
+  `factory-plan` JSON block in its text (`parse_plan`). A draft whose `not_ready` says why the work
+  cannot be planned yet is never a plan to approve: the card is Failed with that reason. The plan is stored in `BoardState.plans[card]`
   (`Plan`: summary, `criteria` with one proof each, `proof_kinds` those need, `pr_group` of the Tickets
   sharing one pull request with this card included, state, denial notes) and shown on `CardPage.plan`. The
   card stays in the plan step, Needs you. A plan with no Proof kinds is refused (card Failed). Later phases read
