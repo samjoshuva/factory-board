@@ -97,18 +97,14 @@ ready_url = &quot;http://localhost:{port}/&quot;
 url = &quot;http://localhost:{port}/&quot;
 </code></pre>
 <p>The picture is phone sized unless you set <code>viewport</code>, such as <code>&quot;1440x900&quot;</code>.</p>
-<p>For behaviour, say how to run one test and where your tests live:</p>
+<p>For tests, say how to run one test and where your tests live:</p>
 <pre><code class="language-toml">[proof.behaviour]
-test = &quot;npm test -- {files}&quot;
+test = &quot;npx vitest run {file} -t {name}&quot;
 test_paths = [&quot;**/*.test.ts&quot;]
 </code></pre>
-<p>For performance, <code>run</code> must print one number as its last line:</p>
-<pre><code class="language-toml">[proof.performance]
-build = &quot;npm run build&quot;
-run = &quot;node scripts/measure.mjs&quot;
-warmup = 1
-runs = 5
-</code></pre>
+<p>Factory puts the test&#x27;s file in place of <code>{file}</code> and its name in place of <code>{name}</code>, with quotes. Do not add your own. Without <code>{name}</code> the whole file runs, and the proof says so. Other examples:</p>
+<table><thead><tr><th>Runner</th><th><code>test</code></th></tr></thead><tbody><tr><td>pytest</td><td><code>pytest {file} -k {name}</code></td></tr><tr><td>Jest</td><td><code>npx jest {file} -t {name}</code></td></tr><tr><td>cargo</td><td><code>cargo test {name}</code></td></tr></tbody></table>
+<p><code>[proof.performance]</code> is no longer used. A file that has it still opens.</p>
 <h2 id="files-that-need-approval">Files that need approval</h2>
 <pre><code class="language-toml">[gates]
 migration_paths = [&quot;db/migrations/**&quot;]
@@ -149,7 +145,7 @@ open_pull_request = true
 merge_when_proved = true
 </code></pre>
 <p><code>merge_when_proved</code> lets Factory merge by itself. See <a href="/docs/review#let-factory-merge">Let Factory merge</a>.</p>
-<p>The judge, the agent that reads your <code>check</code> lines and the reviewer read and answer, so they run on a small model by default (<code>haiku</code>, low effort), with no skills loaded. Set them with a <code>[review]</code> table:</p>
+<p>The reviewer reads and answers, so it runs on a small model by default (<code>haiku</code>, low effort), with no skills loaded. Set it with a <code>[review]</code> table:</p>
 <pre><code class="language-toml">[review]
 model = &quot;sonnet&quot;   # default haiku
 effort = &quot;high&quot;    # default low

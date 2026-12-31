@@ -88,26 +88,6 @@
       },
       "type": "object"
     },
-    "BeforeBuild": {
-      "description": "Whether the board waits for the Project to be ready before a Card's first build.",
-      "oneOf": [
-        {
-          "const": "hold",
-          "description": "Try the Project, and hold a Card whose needs are not ready. The default.",
-          "type": "string"
-        },
-        {
-          "const": "tell",
-          "description": "Show the list and hold nothing.",
-          "type": "string"
-        },
-        {
-          "const": "off",
-          "description": "Try nothing unless a person asks.",
-          "type": "string"
-        }
-      ]
-    },
     "BehaviourRecipe": {
       "additionalProperties": false,
       "description": "Recipe for behaviour or data proof.",
@@ -133,7 +113,7 @@
           ]
         },
         "test": {
-          "description": "The test command. It runs against the base branch with the card's new test files on top\n(it must fail), then in the card's worktree (it must pass). May use `{db}`, `{card}` and\n`{files}`: the changed files matching `test_paths`, shell-quoted and space separated.\nWithout `{files}` the command runs as written.",
+          "description": "How one test is run. It runs against the base branch with the card's new test files on top\n(it must fail), then in the card's worktree (it must pass). May use `{db}` and `{card}`,\n`{file}` for the test's file and `{name}` for its name, both quoted for the shell. Without\n`{name}` the whole file is run. `{files}` is the same as `{file}`.",
           "type": "string"
         },
         "test_paths": {
@@ -333,48 +313,6 @@
       ],
       "type": "string"
     },
-    "PerformanceRecipe": {
-      "additionalProperties": false,
-      "patternProperties": {
-        "^x-": {}
-      },
-      "properties": {
-        "build": {
-          "description": "A production build.",
-          "type": "string"
-        },
-        "criteria": {
-          "default": [],
-          "description": "Unused, accepted so older files still load: the approved plan links criteria to Proof.",
-          "items": {
-            "format": "uint32",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "type": "array"
-        },
-        "run": {
-          "type": "string"
-        },
-        "runs": {
-          "default": 5,
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "warmup": {
-          "default": 1,
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "required": [
-        "build",
-        "run"
-      ],
-      "type": "object"
-    },
     "ProofSection": {
       "additionalProperties": false,
       "patternProperties": {
@@ -393,14 +331,7 @@
           "description": "Behaviour or data proof: a failing-first test plus a query or record count."
         },
         "performance": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/PerformanceRecipe"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "description": "No longer used: the board takes no measurements. Read so that a file that has it still opens."
         },
         "screenshot": {
           "default": [],
@@ -408,28 +339,6 @@
             "$ref": "#/$defs/ScreenshotRecipe"
           },
           "type": "array"
-        }
-      },
-      "type": "object"
-    },
-    "ReadinessSection": {
-      "additionalProperties": false,
-      "description": "`[readiness]`: what the board does about a Project that is not ready.",
-      "patternProperties": {
-        "^x-": {}
-      },
-      "properties": {
-        "before_build": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/BeforeBuild"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Absent: what the board's own default is (`hold` in the app)."
         }
       },
       "type": "object"
@@ -495,7 +404,7 @@
         },
         "model": {
           "default": null,
-          "description": "The model of the judge, the checklist scorer and the reviewer. They read and answer, so a\nsmall one does: absent means `haiku`, not the model that builds.",
+          "description": "The model of the reviewer and of whoever reads a step's `check` lines. They read and answer, so a\nsmall one does: absent means `haiku`, not the model that builds.",
           "type": [
             "string",
             "null"
@@ -785,10 +694,8 @@
       }
     },
     "readiness": {
-      "$ref": "#/$defs/ReadinessSection",
-      "default": {
-        "before_build": null
-      }
+      "default": null,
+      "description": "No longer used: a plan's proof is tried before it is approved. Read so that a file that has it\nstill opens."
     },
     "repo": {
       "$ref": "#/$defs/RepoSection"

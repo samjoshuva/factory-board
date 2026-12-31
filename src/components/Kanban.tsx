@@ -13,7 +13,6 @@ import { Age, CardNumber, ErrorState, KIND_META, KindChip, STATUS_META, StatusDo
 import { BuildAsWritten } from "@/components/BuildAsWritten";
 import { GettingStarted, useGettingStarted } from "@/components/GettingStarted";
 import { NeedsYouList } from "@/components/NeedsYouList";
-import { ProjectNotReadyRow } from "@/components/ReadinessPanel";
 import { useBoard } from "@/lib/board";
 import { repoForRun, useRepoFolder } from "@/lib/repoFolder";
 import { navigate, openCard } from "@/lib/route";
@@ -320,7 +319,6 @@ export function Kanban() {
 
       {kanban && (
         <div className="flex flex-col gap-3 px-4 pt-4 empty:hidden">
-          <ProjectNotReadyRow onOpen={() => navigate("blueprints")} />
           {starting && <GettingStarted folder={folder} hasWork={known.length > 0} />}
         </div>
       )}

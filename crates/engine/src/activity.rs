@@ -16,9 +16,9 @@ pub enum LedgerKind {
     Build,
     /// A planning run.
     Plan,
-    /// The criteria judge of a Proving run.
+    /// The criteria judge of a Proving run, in ledgers from before the reviewer did its work.
     Judge,
-    /// The agent that reads a step's `check` lines, in the step or in Checks.
+    /// The agent that reads a step's `check` lines.
     Checklist,
     /// The reviewer of a Proving run.
     Review,

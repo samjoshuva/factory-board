@@ -31,9 +31,9 @@ pub struct Ports {
     pub secrets: Arc<dyn crate::ports::SecretStore>,
     /// Opens a Source other than the code host's issues (dpaperwork).
     pub sources: Arc<dyn crate::ports::SourceConnector>,
-    /// What a Project does about Readiness when its file says nothing: the app holds a Card for
-    /// what is not ready (`Hold`), and the fakes hold nothing, so a test asks for it.
-    pub before_build: crate::config::BeforeBuild,
+    /// Whether a plan's proof is tried before it can be approved. On in the app; off in the fakes,
+    /// so a test asks for it.
+    pub try_plans: bool,
 }
 
 /// What [`Engine::new_card`] came to.
@@ -56,14 +56,10 @@ pub struct Engine {
     /// Cards whose pull request is being pushed right now, with no engine held: no run may start
     /// on them until it is recorded.
     pub(crate) sending_pr: std::collections::BTreeSet<CardId>,
-    /// A try of the Project is running as a Job, so no second one is made.
-    pub(crate) readiness_running: bool,
     /// Pull requests whose merge has been asked of GitHub and not answered.
     pub(crate) merging: std::collections::BTreeSet<CardId>,
-    /// A person stopped the try: held Cards do not start another by themselves.
-    pub(crate) readiness_stopped: bool,
-    /// The try that is running: when it began, its stop flag and where it is at.
-    pub(crate) trying: Option<(u64, std::sync::Arc<std::sync::atomic::AtomicBool>, std::sync::Arc<crate::readiness::TryProgress>)>,
+    /// The Codebase whose proof is being tried now, so no second try is made.
+    pub(crate) trying: Option<String>,
     /// The project folder the last command named, for reading the blueprint file when no command
     /// is at hand (a sync). Not saved.
     pub(crate) project_folder: Option<String>,
@@ -84,7 +80,7 @@ impl Engine {
         // otherwise its Cards would start on the Blueprint as saved and not as the file has it now.
         let project_folder = state.project.as_ref().map(|p| p.folder.clone()).or_else(|| state.orchestrator.repo.clone());
         let mut engine =
-            Self { ports, state, proof_runners: crate::proving::builtin_runners(), connected: false, notified, project_folder, factory_home: None, workers: Default::default(), sending_pr: Default::default(), readiness_running: false, merging: Default::default(), readiness_stopped: false, trying: None, opened: Default::default() };
+            Self { ports, state, proof_runners: crate::proving::builtin_runners(), connected: false, notified, project_folder, factory_home: None, workers: Default::default(), sending_pr: Default::default(), merging: Default::default(), trying: None, opened: Default::default() };
         // A board saved before cards recorded their Blueprint is brought up to date here; it is
         // written back with the next change.
         let mut migrated = engine.state.clone();
@@ -387,10 +383,8 @@ impl Engine {
 
     /// Why a started card has nothing running on it, and whether something will start it.
     fn why_idle(&self, card: &Card, stage: Stage) -> (bool, &'static str) {
-        if let Some(held) = self.state.usage.held.get(&card.id) {
-            let why = if !held.waits.is_empty() {
-                "Waits for the Project, then starts by itself."
-            } else if self.usage_paused() {
+        if self.state.usage.held.contains_key(&card.id) {
+            let why = if self.usage_paused() {
                 "Waits for Claude's usage limit to reset, then starts by itself."
             } else {
                 "Starts by itself when its turn comes."
@@ -481,6 +475,7 @@ impl Engine {
             codebase: self.card_codebase(card),
             knowledge: self.card_knowledge(card),
             plan_codebase: self.plan_codebase_view(card),
+            plan_try: self.plan_try(&self.state, card),
             moves: self.move_options(c),
             since: self.since_of(c),
             body: body.to_string(),
@@ -530,11 +525,11 @@ impl Engine {
             }),
             proving: self.state.proving.get(&card).cloned().map(|mut record| {
                 for run in &mut record.runs {
-                    let bar = crate::judge::review_override_bar(&self.state, card, run.number);
+                    let bar = crate::overrides::review_override_bar(&self.state, card, run.number);
                     if let Some(review) = &mut run.review {
                         review.can_override = bar.is_none();
                         review.override_in = match bar {
-                            Some(crate::judge::OverrideBar::MoveTo(phase)) => Some(phase),
+                            Some(crate::overrides::OverrideBar::MoveTo(phase)) => Some(phase),
                             _ => None,
                         };
                     }
@@ -803,9 +798,6 @@ impl Engine {
             Command::PlanCard { card, repo } => {
                 return self.plan_blocking(card, &repo, emit);
             }
-            Command::TryProject { repo } => {
-                return self.try_project(&repo, emit);
-            }
             Command::RunProving { card, repo } => {
                 return self.proving_blocking(card, &repo, emit);
             }
@@ -816,10 +808,6 @@ impl Engine {
                 return self.retro_blocking(&repo, true, emit);
             }
             Command::DraftSetup { repo, words } => return self.setup_blocking(&repo, &words, emit),
-            Command::AskForFix { repo, items } => {
-                let words = self.fix_words(&repo, &items)?;
-                return self.setup_blocking(&repo, &words, emit);
-            }
             Command::ShipApprovedProposals { retro, repo } => {
                 return self.ship_blocking(retro, &repo, emit);
             }
@@ -1092,7 +1080,6 @@ impl Engine {
             | Command::RunChain { .. }
             | Command::ResumeRun { .. }
             | Command::DraftSetup { .. }
-            | Command::AskForFix { .. }
             | Command::PlanCard { .. }
             | Command::RunProving { .. }
             | Command::RunRetroNow { .. }
@@ -1100,11 +1087,10 @@ impl Engine {
             | Command::ShipApprovedProposals { .. }
             | Command::Sync
             | Command::Exchange
-            | Command::WakeOrchestrator { .. }
-            | Command::TryProject { .. } => unreachable!("handled in dispatch_with"),
+            | Command::WakeOrchestrator { .. } => unreachable!("handled in dispatch_with"),
             Command::SetLater { card, later } => self.set_later(next, card, later),
-            Command::StartAnyway { card, note } => self.start_anyway(next, card, &note),
-            Command::MakeRepairTicket { repo, item } => self.make_repair_ticket(next, &repo, &item),
+            Command::TryProofAgain { card } => self.try_proof_again(next, card),
+            Command::JudgeMyself { card, criterion } => self.judge_myself(next, card, criterion),
             Command::AnswerQuestion { question, text } => self.answer_question(next, question, &text),
             Command::SendInstruction { text } => self.send_instruction(next, &text),
             Command::SendMessage { text, card } => self.send_message(next, &text, card),
@@ -1327,7 +1313,7 @@ impl Engine {
                     let named: Vec<_> = plan.proof_kinds.iter().copied().filter(|k| *k != crate::ProofKind::None).collect();
                     if let [only] = named[..] {
                         plan.criteria = (1..=effective.len() as u32)
-                            .map(|number| crate::CriterionPlan { number, proof: only, recipe: None, page: None })
+                            .map(|number| crate::CriterionPlan { number, proof: only, ..Default::default() })
                             .collect();
                     }
                 }

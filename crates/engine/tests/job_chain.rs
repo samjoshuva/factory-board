@@ -43,7 +43,7 @@ fn board(fakes: &Fakes) -> Engine {
 fn script_a_build_and_its_judging(fakes: &Fakes, session: &str) {
     let mut agent = fakes.agent.scripted.lock().unwrap();
     agent.push(ScriptedRun::clean(session, &["Built it"], 0.1, 3));
-    agent.push(ScriptedRun::judging(&[(1, Verdict::Shows, "ok")], 0.0));
+    agent.push(ScriptedRun::judging(&[(1, Verdict::Shown, "ok")], 0.0));
 }
 
 fn here(engine: &Engine) -> (Phase, Status) {

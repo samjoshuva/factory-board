@@ -56,7 +56,7 @@ fn scripted_plan(fakes: &Fakes) {
         "plan",
         PlanDraft {
             summary: "Write it".into(),
-            criteria: vec![CriterionPlan { number: 1, proof: ProofKind::None, recipe: None, page: None }],
+            criteria: vec![CriterionPlan { number: 1, proof: ProofKind::None, ..Default::default() }],
             ..Default::default()
         },
     ));
@@ -270,7 +270,7 @@ fn redo(fakes: &Fakes, engine: &mut Engine, resume: bool) {
 }
 
 fn fail_checks(fakes: &Fakes, engine: &mut Engine) {
-    fakes.worktrees.script_check("cargo test", false, "assertion failed: export is empty");
+    fakes.worktrees.script_check("cargo test", false, "assertion failed: export is empty {run}");
     engine.dispatch(Command::RunProving { card: 1, repo: REPO.into() }).unwrap();
 }
 

@@ -169,10 +169,10 @@ fn status_word(s: ResultStatus) -> &'static str {
 
 fn kind_word(k: ProofKind) -> &'static str {
     match k {
-        ProofKind::Ui => "UI",
-        ProofKind::Performance => "performance",
-        ProofKind::BehaviourOrData => "behaviour or data",
-        ProofKind::None => "none",
+        ProofKind::Ui => "screenshot",
+        ProofKind::BehaviourOrData => "test",
+        ProofKind::Command => "command",
+        ProofKind::None => "you",
     }
 }
 
@@ -279,15 +279,15 @@ fn run_line(t: &TicketFacts, run: &ProvingRun) -> String {
     line
 }
 
-/// What the criteria judge said about one criterion, and a person's override of it.
+/// What the reviewer said about one criterion, and a person's override of it.
 fn judgement_line(j: &crate::CriterionJudgement) -> String {
     let word = match j.verdict {
-        Verdict::Shows => "shows",
-        Verdict::DoesNotShow => "does not show",
-        Verdict::CannotTell => "cannot tell",
+        Verdict::Shown => "shown",
+        Verdict::Wrong => "does not hold",
+        Verdict::NotShown => "not shown",
     };
     let reason = j.reason.trim().trim_end_matches('.');
-    let mut line = format!("Criteria judge: {word}. {reason}.");
+    let mut line = format!("Reviewer: {word}. {reason}.");
     if let Some(o) = &j.overridden {
         line.push_str(&format!(" Overridden by the founder: {}", o.note.trim()));
     }
@@ -327,7 +327,7 @@ fn render_body(tickets: &[TicketFacts], images: &[(CardId, Vec<(String, String, 
                     let approval = if t.approved_unproved.contains(n) {
                         "approved by the founder to merge unproved"
                     } else {
-                        "NOT approved by the founder"
+                        "look at it before you merge"
                     };
                     format!("- [ ] **{n}. {text} ({word}; {approval}{ev})**")
                 }

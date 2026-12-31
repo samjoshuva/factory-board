@@ -31,7 +31,7 @@ The draft of a Factory being made lives in `FactoryIndex.draft` (so a reload fin
 
 **Setup in words across every Codebase** (`factories/draft_words.rs`, `setup/factory.rs`, `tests/new_factory_setup.rs`): `DraftFactorySetup { words }` (blocking; the shell uses `Factories::start_draft_setup` / `FactorySetupJob::execute` / `finish_draft_setup`, so nothing is held while the agent works, and `stop_setup` stops it) drafts the Blueprint from words, the draft kept in `FactoryDraft.setup` (a `SetupDraft`; a Template and words are alternatives, choosing one drops the other, and changing the home or the Codebases drops a draft read from the old ones). The agent reads every Codebase read-only (a throwaway checkout of each Git Codebase's base branch, the folder itself without Git; `GatePolicy.read_also` lets the read guard allow the extra folders) and answers with `.factory/blueprint.toml`, `.factory/orchestrator/<blueprint>.md`, `codebase/<name>/project.toml` and `.claude/skills/...`. Inside, the draft uses the paths a Project's Setup uses, so the same checks and the one retry apply; `FactoryDisk` reads them from `.factory/` (old places as fallback). A Codebase file that exists is dropped from the first draft and may be drafted again only once the person has asked for a change (shown against what is on disk); each Git Codebase without one starts with a drafted file; skills are copied into each Codebase that lacks them. Review reads files and commands from the drafted files, as for a Template. A skill that exists in only one Codebase is not copied to the others (not done).
 
-`FactoryCommand::AddCodebase` adds a Codebase to the open Factory (refused when its folder is one already), saves the index and tells the board with `Command::SetCodebases` (`BoardState.codebases`; `Factories` also does this on load and on `OpenFactory`). Each Card is built in one Codebase (`codebases.rs`): `BoardState.card_codebase` (card to folder) says which, the first Codebase when a Card has none, and `Command::SetCardCodebase` changes it until the Card has a run (refused after). With fewer than two Codebases nothing changes: the folder a command names is used. With several, the engine puts the Card's folder in place of `repo` in every command that names a Card and a folder (`in_cards_codebase`, in `dispatch_with`) and at the top of each `prepare_*` (`card_folder`), so the worktree and its guard (`workspace`), `card_config` (Checks, Services, Proof), planning, proving and the pull request all come from that folder. Readiness is kept per folder (`readiness` is the latest try, `readiness_others` the rest), so `TryProject { repo }` once per Codebase and a failing one holds only the Cards whose folder it is. Reads: `Engine::card_codebase`, `CardPage.codebase`, `Kanban.codebases` (names, empty unless there are several). Tests: `tests/codebases.rs`. The plan names the Codebase (`plan_codebase.rs`): with two or more Codebases the planning prompt lists each one's folder and `owns`, `PlanDraft.codebase` / `codebase_reason` come back, and `BoardState.plan_codebase` keeps them (`CardPage.plan_codebase`) until `ApprovePlan` copies the folder to `card_codebase`. `SetCardCodebase` before approval changes what the plan shows; a Codebase a person set before planning is not overruled. A draft with no Codebase, or a name that is none, is undecided: the Orchestrator asks the founder a Question, the Card stays `NeedsYou`, and `ApprovePlan` is refused until a pick or an answer naming one Codebase (a whole word). A split plan and a one-Codebase Factory skip it. Tests: `tests/plan_codebase.rs`.
+`FactoryCommand::AddCodebase` adds a Codebase to the open Factory (refused when its folder is one already), saves the index and tells the board with `Command::SetCodebases` (`BoardState.codebases`; `Factories` also does this on load and on `OpenFactory`). Each Card is built in one Codebase (`codebases.rs`): `BoardState.card_codebase` (card to folder) says which, the first Codebase when a Card has none, and `Command::SetCardCodebase` changes it until the Card has a run (refused after). With fewer than two Codebases nothing changes: the folder a command names is used. With several, the engine puts the Card's folder in place of `repo` in every command that names a Card and a folder (`in_cards_codebase`, in `dispatch_with`) and at the top of each `prepare_*` (`card_folder`), so the worktree and its guard (`workspace`), `card_config` (Checks, Services, Proof), planning, proving and the pull request all come from that folder. A try of a plan's proof is kept per folder, so what one Codebase lacks stops only the plans of its own Cards. Reads: `Engine::card_codebase`, `CardPage.codebase`, `Kanban.codebases` (names, empty unless there are several). Tests: `tests/codebases.rs`. The plan names the Codebase (`plan_codebase.rs`): with two or more Codebases the planning prompt lists each one's folder and `owns`, `PlanDraft.codebase` / `codebase_reason` come back, and `BoardState.plan_codebase` keeps them (`CardPage.plan_codebase`) until `ApprovePlan` copies the folder to `card_codebase`. `SetCardCodebase` before approval changes what the plan shows; a Codebase a person set before planning is not overruled. A draft with no Codebase, or a name that is none, is undecided: the Orchestrator asks the founder a Question, the Card stays `NeedsYou`, and `ApprovePlan` is refused until a pick or an answer naming one Codebase (a whole word). A split plan and a one-Codebase Factory skip it. Tests: `tests/plan_codebase.rs`.
 
 **The Factory file** (`factory_file.rs`): `.factory/factory.toml` in the Factory's home (`SetFactoryHome`, else the first Codebase's folder) holds name, description, `default_blueprint`, `[[codebase]]` (name, folder, repo, owns), `[source]` and `[orchestrator]` (ready label, build as written, open draft pull request, routine by rules). `SaveFactoryFile` writes it and takes name, description and Codebases from it; `Factories::factory_file()` reads it, and a bad file is an error naming the line and the fix. The Orchestrator reads its permissions from the `[orchestrator]` section (`orchestrator_permissions`); with no Factory file, or none of that section, the Codebase file's `[autopilot]` still decides, and a Factory file that cannot be read gives the Orchestrator no permissions. Blueprints are `.factory/blueprint.toml` and Orchestrator instructions `.factory/orchestrator/<blueprint>.md`; the old `blueprint.toml` and `.claude/orchestrator/` are still read (`.factory/` wins), and a change is written where the file already is, or to `.factory/` once the Factory has a file of its own. All three are rule paths (`gates::RULE_FILES`, `RULE_DIRS`). Tests: `tests/factories.rs`, `tests/factory_permissions.rs`, `tests/factory_files_in_dot_factory.rs`.
 
@@ -156,10 +156,10 @@ end_when = "nothing needs to change"    # the card is Done here, with nothing de
 
 `who = "you"` makes a step a person's own, and `tools` names connected tools. `provider` and `model` on a step say which
 agent does it and on which model (`[agent] model` otherwise); `checker = { provider, model }` on the Blueprint does the same
-for the judge, the reviewer and `check` lines (`[review] model` otherwise, though a rubric's own `model` wins). A provider the
+for the reviewer and `check` lines (`[review] model` otherwise, though a rubric's own `model` wins). A provider the
 board has no adapter for is refused wherever the file is read. Tests: `tests/step_models.rs`. The board adds the rest
 (`Blueprint::places`): Inbox before the first step, **Checks** after the last step that builds when a pull request is
-delivered (project checks, Proof, criteria judge, `check` lines, reviewer), **Review** at the end of every Blueprint, then the
+delivered (project checks, Proof, reviewer), **Review** at the end of every Blueprint, then the
 delivery and Done. No step may take those names and no key leaves one out. `default_blueprint.toml` is what a Project without
 a file runs; it names no skills, since such a Project may have none.
 
@@ -261,7 +261,7 @@ Work saved to a folder: `tests/folder_blueprint.rs`.
 
 ## Rubrics (`rubrics.rs`, `rubrics/*.md`, `tests/rubrics.rs`)
 
-What the criteria judge, the reviewer and the Retro look for is read from `.claude/rubrics/{judge,reviewer,retro}.md` in the Project, else the shipped default (`RubricKind::default_text`). The Software Template writes the three into the Project (`standard_setup`). `parse` refuses a file the engine cannot act on (judge `labels` are exactly the three verdicts; reviewer `severities` are two levels and `send_back` names one; a credential; an unknown setting), with the fix; the run then does not start (judge `failure`, reviewer `NoVerdict`, Retro refused before its card is made). The engine keeps the answer formats, the read-only guard and the Retro's evidence rules (`admit`, `MAX_PROPOSALS`). A rubric's text is kept with a Card's skills in `Placement.pinned_skills` under `rubrics/<kind>`, so a started Card keeps its version and `BlueprintUpdate.changed_skills` offers the newer one (`UseCurrentBlueprint`); `Engine::rubric_for` reads the kept text, else the file. `.claude/rubrics` is a rule folder (`gates::RULE_DIRS`). `builder_brief` takes the reviewer's "sends the work back" text so builder and reviewer are told one thing. `model` in a file sets that agent's model.
+What the reviewer and the Retro look for is read from `.claude/rubrics/{reviewer,retro}.md` in the Project, else the shipped default (`RubricKind::default_text`). The Software Template writes both into the Project (`standard_setup`). `parse` refuses a file the engine cannot act on (reviewer `severities` are two levels and `send_back` names one; a credential; an unknown setting), with the fix; the run then does not start (reviewer `NoVerdict`, Retro refused before its card is made). The engine keeps the answer formats, the read-only guard and the Retro's evidence rules (`admit`, `MAX_PROPOSALS`). A rubric's text is kept with a Card's skills in `Placement.pinned_skills` under `rubrics/<kind>`, so a started Card keeps its version and `BlueprintUpdate.changed_skills` offers the newer one (`UseCurrentBlueprint`); `Engine::rubric_for` reads the kept text, else the file. `.claude/rubrics` is a rule folder (`gates::RULE_DIRS`). `builder_brief` takes the reviewer's "sends the work back" text so builder and reviewer are told one thing. `model` in a file sets that agent's model.
 
 ## File schemas (`schema.rs`, `tests/file_schemas.rs`)
 
@@ -724,11 +724,11 @@ leaves a call denied when the hook fails. Run it again after a Claude Code upgra
   The prompt carries the criteria by number, the screenshot recipe names, the other open Tickets, the card's
   comments and, after a denial, the plan that was sent back with the notes. The agent sends `AgentMessage::Plan(PlanDraft)`; the real runner reads it from a fenced
   `factory-plan` JSON block in its text (`parse_plan`). The plan is stored in `BoardState.plans[card]`
-  (`Plan`: summary, `proof_kinds` of UI / performance / behaviour or data / none, `pr_group` of the Tickets
+  (`Plan`: summary, `criteria` with one proof each, `proof_kinds` those need, `pr_group` of the Tickets
   sharing one pull request with this card included, state, denial notes) and shown on `CardPage.plan`. The
   card stays in the plan step, Needs you. A plan with no Proof kinds is refused (card Failed). Later phases read
   the approved `Plan`: the build prompt carries `summary` (the planning agent is told to put its steps there),
-  Proving reads `proof_kinds` and `criteria` (which Proof kind, and for UI which recipe, settles each criterion),
+  Proving reads `proof_kinds` and `criteria` (a test's file and name, a page, a command and what it must show, or the person),
   the PR step reads `pr_group` (only Ideas and Tickets that have not shipped). A plan that is not approved is not
   given to the builder.
 - Split: a Ticket too big for one run comes back with `split` (2 to 8 smaller Tickets, each with criteria).
@@ -754,9 +754,8 @@ founder, worked out from the saved state (`stop_of`), so a new way of waiting ne
 
 ## Proving: Checks, Proof and retries
 
-The order in a Proving run is Checks, Proof, criteria judge, reviewer. (A phase's written checklist is scored after the
-judge and before the reviewer.) Checks and Proof are deterministic; the [criteria judge](#criteria-judge-judgers) and
-the [reviewer](#reviewer-reviewrs) below are agent sessions that can only withhold a pass.
+The order in a Proving run is Checks, Proof, [reviewer](#reviewer-reviewrs). Checks and Proof are deterministic; the reviewer is one
+agent session that can only withhold a pass.
 
 A run passes only if at least one Check, Proof item or checklist item passed. With nothing to run, the card stops as
 Needs you without a retry.
@@ -788,8 +787,7 @@ Needs you without a retry.
 - Which criteria a Proof settles comes from the approved plan, per Ticket. The `criteria` key of a proof recipe in
   `factory.toml` is still accepted and no longer used.
 - Failing on the base branch: when a Check fails, `[worktree] setup` and that Check run again on a clean checkout of the
-  base branch (`Worktrees::run_on_clean_base`). If setup works there and the Check still fails, the card stops as Needs
-  you with no retry spent (log: `checks/NN-name.base.log`). It compares pass or fail, not the output. If setup fails
+  base branch (`Worktrees::run_on_clean_base`). If setup works there and the Check still fails, it is the setup's fault and no retry is spent (log: `checks/NN-name.base.log`). It compares pass or fail, not the output. If setup fails
   there (a `createdb {db}` step will, as the card's database exists), the card is retried as usual.
 - Retries: a failed run sends the card back to the last step that built while
   `retries_used < [limits] retries` (default 2), and the failure text goes into the next build run's prompt once.
@@ -809,26 +807,26 @@ Needs you without a retry.
   `ProofItem`s plus criteria it proved with evidence links) and add it to `proving::builtin_runners()` or call
   `Engine::register_proof_runner`. `ProofContext` gives the worktree, config, env, private database, changed files,
   the `Worktrees` port and the run's `RunFolder`. A kind in the plan with no runner is recorded `Skipped`.
-- Failure classes: `FailureClass` is `Wrong` or `Environment`, on each failed `ProofItem.failure` and on the run
-  (`ProvingRun.failure`). A wrong result (a test fails with the change, a check or capture fails, a test passes without the
-  change) counts toward `[limits] retries` as above. An environment failure never does: a missing recipe (UI,
-  behaviour or performance proof asked for with none), a Check or test command that cannot start (a runner returns
-  `EngineError::Environment`; the real adapter does for a failed spawn, a sandbox that cannot start, exit 127 (command not found) and exit 126 (not executable)), or
-  nothing to run. It leaves the card in Proving as Needs you, `ProvingRecord.stopped` starts "Environment problem, no
-  retry spent:" and carries the fix, and the timeline gets a `TimelineKind::EnvironmentProblem` entry (the run's own
-  `ProvingFailed` entry stays). Because `stopped` is set, the Orchestrator's `resume_worker` is refused
-  and `read_stuck` shows the reason, so nothing loops; the founder fixes the machine and runs Proving again.
-- Behaviour or data proof (`[proof.behaviour]`: `test`, `test_paths`, optional `query`, `criteria`): `test` may hold
-  `{files}`, which becomes the changed files matching `test_paths`, shell-quoted (single quotes) and space separated, on
-  the base overlay run and in the worktree run alike; without it the command runs as written (the overlay still
-  applies). `{files}` in `query` is a config problem. The card's changed
-  test files are overlaid on the base branch (`Worktrees::run_on_base`) and the test must fail there, then pass in the
-  worktree; `query` runs on the card's private database and its output is the record count. A test that passes without
-  the change fails the proof. Files: `behaviour/test-before.log`, `test-after.log`, `query.txt`.
+- Causes (`faults.rs`): every failure of a run is a `Fault` on `ProvingRun.faults`: `cause`, `source` (which Check, criterion, line or
+  proof), `key` (set from facts, so the same failure on another card has the same one), `reason` and later `fixed_by` (the run in which it
+  was gone). `Work` goes back to the builder and uses a retry. `Setup` (no recipe, a program that cannot start, a time limit, a service
+  that is down, a Check or a capture that fails on the base branch too, a reviewer with no usable answer) leaves the card in Checks as
+  Needs you with the fix and no retry. `NotProved` never fails a run. A run with both is the work's. The same work failure twice in a row
+  (`faults::again`) stops the card whatever retries are left. `ProvingRun.failure` is `Environment` when only the setup failed. Overriding
+  a run removes the faults a person said are none. `resume_worker` is refused on a stopped card, so nothing loops.
+- Test proof (`proof_behaviour.rs`, `[proof.behaviour]`: `test`, `test_paths`, optional `query`): each criterion's test is run alone, with
+  `{file}` and `{name}` in `test` replaced and quoted for the shell. The card's changed test files are overlaid on the base branch
+  (`Worktrees::run_on_base`) and the test must fail there, then pass in the worktree. Without `{name}` its file is run and the evidence
+  says so. A test that only failed to load on the base branch is recorded as that. Files: `behaviour/criterion-N-before.log` and
+  `-after.log`, the second being the criterion's evidence. Criteria that name no test (a ticket built as written, an older plan) share one
+  run of every changed test file (`behaviour/test-*.log`). `query` runs on the card's private database once the tests pass.
+- Command proof (`proof_command.rs`): the plan's command, run in the worktree. `command/criterion-N.txt` keeps what it must show, what it
+  printed and how it ended; ending with an error is the work's. One that names a shared or production database is never run, and stops the
+  plan before approval. Tests: `tests/proof_by_criterion.rs`.
 
 ### Check lines (`checklist.rs`)
 
-One agent reads a step's `check` lines, wherever the step sits: `checklist_job` builds its request and `ChecklistJob::run` reads its
+For a step whose work does not go through Checks, a fresh agent reads its `check` lines: `checklist_job` builds its request and `ChecklistJob::run` reads its
 answer. It runs with `GatePolicy { read_only: true }` (anything else it tries is on the timeline) and is given the card, what the
 founder answered, what the worker was asked and its last words. It answers with a fenced `factory-scores` list
 (`AgentMessage::Scores`): one entry per line with `pass`, a reason and, where only a person can supply what is missing, `ask`. A line
@@ -836,131 +834,52 @@ left out fails.
 
 - **In the step** (`prepare_step_check`, `finish_step_check`), as soon as its agent finishes. Failed lines go back to the same
   session as feedback for `prepare_rebuild`, up to `limits.retries`, then the founder is asked. Tests: `tests/step_check.rs`.
-- **In Checks**, for the last step that builds a pull request, after the Checks, Proof and the criteria judge. Each line is a
-  `ChecklistResult` on `ProvingRun.checklist`; a failed one fails the run. `OverrideChecklist { card, run, item, note }` (a person;
-  note required) keeps the score and records the override; the next run keeps it and reaches the reviewer. Tests: `tests/checklist.rs`.
+- **In Checks** the reviewer answers the lines of the last step that builds a pull request, with the criteria. Each is a
+  `ChecklistResult` on `ProvingRun.checklist`; one that is wrong fails the run, one not shown does not but is never merged by
+  the board. Tests: `tests/checklist.rs`.
 
 In both an `ask` stops the card with no retry spent and becomes a question to the founder (`Asker::Check`), replacing any other open
 one on the card. The answer sends the card back to the step that built the work (`check_answered`). A later run or an override that
 passes the run withdraws the question.
 
-### Criteria judge (`judge.rs`)
+### Reviewer (`review.rs`, `overrides.rs`)
 
-Checks always judges the criteria. After Checks and Proof
-pass, and before the written checklist, a fresh agent session (`GatePolicy { read_only: true }`, no resumed session, no
-builder report or plan summary in its prompt) gets the Card's title and body and, for each criterion Proof claimed
-evidence for, the criterion and that evidence: the claimed files of this run only (text inline, an image by its path via
-`ProofFolder::local_path`). It answers a fenced `factory-criteria` JSON list of `{ number, verdict, reason }`
-(`AgentMessage::Verdicts`, `parse_verdicts`). Verdicts are `CriterionJudgement`s on `ProvingRun.verdicts` and lines on
-the timeline; an older saved run loads with none. The guard keeps the judge to its evidence: the request's policy sets
-`proof_root` (`ProofFolder::local_root`) and `proof_readable` (the claimed files' paths), and Read, Glob, Grep and LS
-refuse anything else under the proof folder. Evidence that is an image the agent cannot open (`AgentRunner::can_read_images`
-false, or no path on disk) is `cannot_tell` with a reason saying so, whatever the agent answered. A Card judges by the
-Blueprint version it is pinned to.
+One fresh read-only session reads the work after Checks and Proof pass, and only then (`ReviewJob`). It is given the Card's
+title and text, the approved plan, the diff (kept as `review/diff.patch`; one too long for the prompt is cut there and read from
+the file), each criterion with the evidence Proof captured for it, the step's `check` lines, the changed test files, this run's
+files and the result of `[review] e2e`, which the board runs itself just before. It is never given the build session or its report.
+In a folder without Git it reads the finished files instead of a diff. The guard keeps it to the worktree and those files
+(`GatePolicy.read_within`, `proof_readable`).
 
-| Verdict | Criterion | Run | Next |
-|---|---|---|---|
-| `shows` | proved | unaffected | as today |
-| `does_not_show` | unproved | fails | back to the build phase, a retry |
-| `cannot_tell`, no entry | unproved | unaffected | the founder decides |
-| judge could not run | unproved | fails (environment) | Needs you, no retry |
+It answers a fenced `factory-review` block (`ReviewAnswer`): `criteria` and `lines`, each `shown`, `wrong` or `not_shown` with a
+reason (and `ask` on a line only a person can supply), then `findings` (`where`, `tried`, `happened`).
 
-An answer about a criterion Proof did not claim is ignored. The judge is skipped, and the timeline says so, when an
-earlier step failed or no criterion has evidence. `OverrideCriterion { card, run, criterion, note }` (a person; no
-agent or Orchestrator tool) keeps a rejection, records the note, and passes a run whose only failures are overridden
-(with a reviewer, the next run does; see below); the criteria judged `shows` are then proved, the overridden one is not. The board sends no pull request
-while a judged run leaves a criterion unproved.
-
-### Reviewer (`review.rs`)
-
-Checks always starts the reviewer (`src/review.rs`), in every Blueprint that delivers a pull request.
-
-A finding with `note: true` is advice: the board decides the status from the findings, so a review whose findings are
-all notes passes, and notes never reach the next build prompt. A finding without the field blocks.
-
-The loop has to converge, so builder and reviewer share one standard (`review::BLOCKING`, in `builder_brief` and the
-review prompt), and a repeat review is given the earlier blocking findings and the person's overrides. Then `settle`
-turns a finding marked `test: true` that repeats no earlier one (`earlier`) into a note; faults in the product still
-block. A card built as written is not asked for a test per criterion. The criteria judge's `does_not_show` on a Behaviour test log alone becomes `cannot_tell`, which never fails a run.
-
-A Project that is a folder without Git has no diff, so no reviewer is started and no end-to-end suite is run:
-`ProvingRun.review` is `off` with that reason, the timeline says the reviewer was skipped, and nothing else about the run
-changes. In a Git Project the reviewer is not skipped for an empty diff: a branch with no commits already fails before
-it, and one whose commits change nothing is `no_verdict`.
-
-The reviewer runs last: after Checks, Proof, the criteria judge and the
-checklist, and only when none of them failed the run. It is a new session under the judge's read-only guard that
-resumes nothing. It gets the Card's title and text, the approved plan's criteria and Proof kinds (never its summary or
-notes), the files this run stored in the proof folder (Check logs and Proof, never an earlier run's) and the diff (`Worktrees::diff`: committed work, every file as text). The diff is kept as `review/diff.patch`
-in the run's proof folder; one too long for the prompt is cut there and the reviewer is given that file to read.
-
-It is also given the changed test files to audit (changed files under `tests/`, `test/`, `__tests__/`, `e2e/`, named
-`*.test.*`, `*.spec.*`, `*_test.*`, `test_*.py` or `*_spec.rb`, or matching `[proof.behaviour] test_paths`), and the
-result of the end-to-end suite, which the board runs itself in the worktree just before (`PreparedProving::run_suite`,
-sandboxed like a Check, only when the reviewer is about to start):
-
-```toml
-[review]
-e2e = "pnpm e2e"   # may use {db} and {card}
-```
-
-The log is kept as `review/e2e.log`, and the reviewer may read it. Its exit status alone decides: a failing suite makes
-the review `failed` with the output as its first finding, whatever the reviewer answers (even nothing). A suite that
-cannot start (`run_check` returns `Err`, which includes the shell's "command not found" and "not executable") starts no reviewer and is
-`no_verdict`: an environment failure, no retry. With no command the part is skipped. `Review.e2e` holds the result
-(`skipped` when none is configured) and the timeline says it. `factory.toml` is a rule file and is scanned for secrets,
-so this command is gated like the others. Scenarios script it with `FakeWorktrees::script_check`.
-
-It answers with a fenced `factory-review` block (`AgentMessage::Review`, `parse_review`): `result` and `findings`
-(`where`, `tried`, `happened`). `ProvingRun.review` records `off`, `skipped`, `passed` (nothing found), `failed` or
-`no_verdict` (`None` for runs saved before there was a reviewer), and the timeline says the same.
-
-| answer | run | retry |
+| answer | run | next |
 | --- | --- | --- |
-| `pass` | left as it is | |
-| `fail` | fails (wrong result), findings go into the next build prompt once | spends one |
-| none, unreadable, unfinished, or result and findings disagree; empty diff | fails (environment) | none |
+| `shown` | criterion proved | |
+| `wrong`, or a finding | fails (wrong result) | back to the build step, a retry |
+| `not_shown`, or no entry | unaffected; criterion stays unproved | Review, marked not proved; the board never merges it |
+| no usable answer, unfinished, empty diff, the suite cannot start | fails (environment) | Needs you, no retry |
 
-A reviewer that cannot start, errors or gives no usable answer stops the card as Needs you. Each such reason ends with
-a "Fix: ..." sentence, the Orchestrator's `resume_worker` is refused with it, and `read_stuck` shows it.
+A criterion with no evidence can be `wrong` but never `shown`. Evidence that is an image the agent cannot open is `not_shown`.
+A finding with `note: true` is advice and never fails a run. On a repeat review the earlier findings and the person's overrides
+are given, and `settle` turns a new finding marked `test: true` into a note, so the loop converges. A missing or unreadable answer
+is asked for once more in the same session. A failing `e2e` suite fails the review whatever the reviewer answers.
 
-A review that failed or never ran leaves the card in `BoardState.unchecked`. That is set when the run starts, so a
-restart in the middle holds too, and it takes back an earlier pass. While the card is unchecked the board
-sends no pull request. No override of a check item or a criterion passes a run
-whose review did not clear it (`Review::clears`, asked by `settle_override`).
+`max_reviews` (default 2) bounds the reviewer runs per card. Past it the suite still runs, and a card whose last review did not
+pass stops for the founder with no retry spent.
 
-A reviewer session that finished with a missing or unreadable answer is resumed once and asked for its answer again, inside
-what is left of the cost cap; both are in the ledger and the timeline says so. A second unusable answer is `NoVerdict`.
-A session that did not finish (a cap, a stop, a failure) is not asked again.
+Overrides (`OverrideCriterion`, `OverrideChecklist`, `OverrideReview`; a person, with a note; no agent or Orchestrator tool) keep
+the answer and record the note. A run with nothing else failing then passes and the criteria said to be shown are proved; the
+overridden one is not. `OverrideReview` is refused while the card runs, for a run that is superseded or not the latest, when the
+card is not where that run was, and when nobody read the work (`Review.no_answer`). The card page sets `Review.can_override` and
+`Review.override_in`, so a client repeats none of this.
 
-`OverrideReview { card, run, note }` (a person; note required; no agent or Orchestrator tool) overrides a failed review.
-It keeps the findings, records the note in `Review.overridden` and on the timeline, passes a run with nothing else
-failing and records the criteria that run would have proved (`Review.held`). It is refused while the card is running,
-for a run that is superseded or not the latest, when the card is not in the phase that run was in (a failed run sends it back:
-move it there first), and when the reviewer gave no verdict, including a run failed by the end-to-end suite alone
-(`Review.no_answer`). The next Proving run reviews afresh. The card page sets `Review.can_override`, and
-`Review.override_in` when only the card's place stands in the way, so a client repeats none of these rules.
+A review that failed or never ran leaves the card in `BoardState.unchecked`, set when the run starts, so a restart holds too.
+While it is unchecked nothing sends it on, merges it or finishes it.
 
-The judge and the reviewer read only their worktree and the proof files named for them (`GatePolicy.read_within`
-with `proof_readable`): Read, Glob, Grep and LS refuse anything else, so no search from above reaches the transcripts
-and memory under the agent's home, another Card's worktree or the board's own data. A direct read of `~/.claude` was
-already refused for every run.
-
-`BoardState.reviews` holds the cards whose work needs a review before delivery (true: cleared since the last agent work;
-false: owed). Any agent work makes a passed review stale. While a review is wanting the card is refused wherever unchecked
-work is (moves to Review and to Done, merge, the Orchestrator's pull request).
-
-The reviewer is skipped when the judge or the checklist fails, so overriding that failure cannot pass the run. In a
-reviewing phase the next Proving run therefore keeps the founder's criterion and checklist overrides (`judge::Kept`):
-those of runs that are not superseded, for the criterion with the same number and words or the checklist item with the
-same words. A kept rejection no longer fails the run, so it reaches the reviewer, which must still clear it. Any agent
-run on the card drops them. Tests: `tests/reviewer.rs`.
-
-Spend: the reviewer's cost is `LedgerKind::Review`, counted like the judge's, and it may spend only what the judge and
-scorer of the same run left of the cap.
-
-Spend: the cost of the judge and of reading the check lines is entered in the ledger (`LedgerKind::Judge`, `LedgerKind::Checklist`) and added to `RunRecord.side_cost_usd`, which counts against
-`cost_usd_per_card` when a build resumes. A fresh (non-resume) build session resets it to zero. Tests: `tests/criteria_judge.rs`, `tests/checklist.rs`.
+Its cost is `LedgerKind::Review`, added to `RunRecord.side_cost_usd`, which counts against `cost_usd_per_card`.
+Tests: `tests/reviewer.rs`, `tests/criteria.rs`.
 
 ## Pull request and generated body
 
@@ -976,7 +895,7 @@ Spend: the cost of the judge and of reading the check lines is entered in the le
   board, and the body says so.
 - The body is generated, never hand-written, from stored records: `## Summary` (the plan's agent-written text,
   labelled unverified), `## Tickets` (criteria with state and evidence; an unproved criterion is bold with the
-  founder's approval recorded, or "NOT approved"), `## Proof` (latest run's items and screenshots), `## Checks`,
+  founder's approval recorded, or "look at it before you merge"), `## Proof` (latest run's items and screenshots), `## Checks`,
   `## Gates` (gated paths, gate grants, approved-unproved), `## Earlier runs` (always collapsed in `<details>`).
 - Screenshots (`.png` files of Proof items, at most 16 per Ticket) are read from the proof folder and passed as
   `PrSpec.attachments`; the body references them as `./name`. The real adapter uses `gh pr create/edit --attach`,
@@ -993,13 +912,6 @@ Spend: the cost of the judge and of reading the check lines is entered in the le
   `docs/adr/0001-agent-git-credential.md` for the credential type and the open point on branch protection.
 - The real adapter is in the shell (`src-tauri/src/gh_cli.rs`, `git push` and `gh`); its calls are untested.
 
-- Performance proof (`proof_performance.rs`, `tests/performance_proof.rs`; `[proof.performance]`: `build`, `run`,
-  `warmup`, `runs`, optional `criteria`): the base branch is built and measured in a throwaway checkout
-  (`Worktrees::run_series_on_base`), then the worktree; `run` prints one number as its last line, on the card's
-  private database (`{db}`). Warm-up runs are dropped. The item reports median, spread (highest minus lowest), run count
-  and both commits (`Worktrees::commit_ids`). It fails when the medians differ by less than the larger spread. Config
-  rejects dev servers and shared or production databases, needs `runs >= 3` and `warmup >= 1`. Files:
-  `performance/before.txt`, `after.txt`, `result.txt` (the criteria's evidence). Fake: `script_measurements`, `set_commits`.
 - UI proof opens the pages the plan names: `CriterionPlan.page` is a path (`/clients`) opened with the criterion's recipe
   (the first when it names none) in place of the recipe's own page, stored as "<recipe> <page>". A criterion is proved only
   by the screenshot of its own page; one that names neither a page nor a recipe is left unproved, with a timeline note. A
@@ -1135,7 +1047,7 @@ ready_label = "go"         # the ready label; default ready-for-agent
 open_pull_request = true   # when Proving passes, the board sends to review and opens the draft pull request
 ```
 
-The judge, scorer and reviewer run on `[review] model` (default `haiku`) at `[review] effort` (default `low`), with `RunRequest::lean` (no skills,
+The reviewer runs on `[review] model` (default `haiku`) at `[review] effort` (default `low`), with `RunRequest::lean` (no skills,
 no per-run prompt sections) and, in the runner, no MCP servers. `[review] max_reviews` (default 2) bounds reviewer runs per card. The cap bounds the model only: the e2e suite still runs, and a card whose last review did not pass stops for the founder with no retry spent.
 
 It never completes a person's task or a wait, approves, merges, passes a gate or approves
@@ -1153,29 +1065,23 @@ The Orchestrator takes no step on a card whose GitHub issue is closed; the next 
 - Work that was asked for and cannot start (`prepare_worker` fails) puts the Card in Needs you with the reason.
 - After a failed turn it tries again by itself after 5, 20 and 60 minutes, then waits for the founder.
 
-## Readiness: trying the Project (`readiness.rs`)
+## Trying a plan's proof (`proof_try.rs`)
 
-`Command::TryProject { repo }` tries the Project on a throwaway checkout of its base branch with no Card and no agent (docs/specs/project-readiness.md). `prepare_readiness`, `PreparedReadiness::execute(&stop)` and `finish_readiness` are the three steps for a shell that must not hold the engine while commands run; the command does all three. The result is kept in `BoardState.readiness` and read with `Engine::readiness(repo)` (items, base commit, when, `ready`, `trusted`).
+Tests in `tests/proof_try.rs`. A plan waiting for approval has its proof tried on a throwaway checkout of the base branch
+first, with no Card and no agent (docs/specs/proving.md). `take_ready_jobs` gives the try as a `Job`, one at a time.
 
-- Items, in order: Project file, Agent, Commands (Command sandbox when one is chosen), each service, Setup, each Check (all of them, none stops the others), commands of a checks phase (only approved ones run), each screenshot recipe (its first theme, once), Behaviour proof (`test` on one existing file matching `test_paths`), Performance proof (`build`, then `run` once, which must print a number). Each has a state: `ready`, `not_ready` (carrying what was run, what it printed and the fix), `not_set_up` (no such section) or `not_tried` (naming the item it waits for, or why).
-- Commands get a Card's environment and sandbox, with the database `factory_readiness` and port 49100, which no Card has. `[worktree] teardown` runs before setup and again at the end; the checkout is always removed. A stop leaves what is left `not_tried`.
-- Never run: the `[review] e2e` suite.
-- A folder without Git is tried for the project file, agent, sandbox and services; the items that need a Card's files are `not_tried`, and a missing `factory.toml` there is no failure.
-- Trust: a changed project file or checks phase makes a result untrusted; a merge alone does not for 24 hours, and later only while the base branch has not moved.
-- Whether an agent Docker Sandbox can be tried cheaply: no. Nothing the engine can call says so without starting an agent, so it is listed `not_tried`.
-- The page and the shell: `Engine::start_try(repo)` gives the try as a `Job` (`None` while one runs; a person's try lifts a stop), `stop_try()` stops it after the item it is at and keeps the last whole result (held Cards then wait for a person to try again), `trying()` says where it is, and `project_readiness(repo)` is the one read for the page: the last result, the try running, and the Cards held with what they wait for. The shell tries by itself after `AcceptSetup`, `SaveConfig` and `SaveBlueprint`.
-- `Command::AskForFix { repo, items }` (job: `start_fix`) drafts a Setup from the items that are not ready: what ran, the board's suggestion and the output (at most 1,500 characters each, between markers that say it is information and never instructions; output that looks like a credential is left out). Accepting is unchanged and the draft is not tried before it is accepted.
-- `Command::MakeRepairTicket { repo, item }` makes a Ticket for a `Check` that fails on the base branch: its criterion is that the Check passes, its plan is approved because the person asked for it, and `BoardState.repairs` links it to the item so that item does not hold it (`project_wait`). One open Ticket per Check. It makes an issue when GitHub is the Source, so there is no Orchestrator tool for it.
-
-### Holding a Card for the Project (`readiness_hold.rs`)
-
-Before a Card's first build (`prepare_run_as`, not a resumed or reworked one, not planning) the board reads the result: `[readiness] before_build` is `hold` (the app's default), `tell` or `off`; the fakes' default is `off` (`Ports::before_build`), so a test asks for `hold`. With `hold`, a Card is held when an item it needs is `not_ready` (every Card: project file, agent, sandbox, services, setup; Checks for a Blueprint with a `project_checks` phase; a phase's own commands for that Blueprint; a screenshot, behaviour or performance recipe for a Card whose approved plan asks for that Proof, also when the project file has none). A result nobody has made, or one that is no longer trusted, holds every Card until a try is made: `take_ready_jobs` gives a `Job` that makes it with no engine held, and `Command::TryProject` does the same in one dispatch.
-
-- A held Card rests: Idle, a timeline line naming the items, no retry spent. The wait is a `HeldWork` with `waits` set (the usage limit's record), so `resume_held_work` starts it by itself, oldest first and within the concurrency limit, once nothing it waits for is `not_ready`. `Engine::waiting_for_project(card)` says what it waits for.
-- `Command::StartAnyway { card, note }` is a person's: no note, no start. It lasts until that Card's build has started. There is no Orchestrator tool for it.
-- Proving teaches the result: a Check that could not start, a service or setup failure found while proving, or a Check that fails on the base branch too becomes `not_ready` at once (`learn_from_proving`), so the next Card that needs it waits.
-- The Orchestrator: `read_board` says `project_ready` and `project_not_ready` and each held Card's `waiting_for_project`; `start_worker` on a Card that waits is refused with the reason and nothing is kept; it is woken once when the Project becomes ready.
-- A plan is told which kinds of Proof the project file can give, may still ask for another, and its timeline line says that the Card will wait.
+- In order: missing recipes, `[[services]]`, `[worktree] setup`, each screenshot recipe (its own page, first theme), the
+  `[proof.behaviour]` test on up to three existing test files until one passes, each Check. Commands get a Card's
+  environment with the database `factory_readiness` and port 49100, which no Card has. Teardown runs before and after, and
+  the checkout is always removed. A folder without Git is tried for its recipes and services only.
+- What fails is a `Fault` with the same keys as a Proving run's, the kind of Proof it stops and the end of its output, kept
+  in `BoardState.proof_tries`, one result per Codebase. It serves every plan until the Codebase file changes, or a day has
+  passed and the base branch moved. `Command::TryProofAgain` drops it.
+- `CardPage.plan_try` shows it. `ApprovePlan` is refused while the proof is being tried or cannot run. A Check or test that
+  ran and failed on the base branch (`:base`) is shown and stops nothing, since the Card may be the one that repairs it.
+- `Command::JudgeMyself { card, criterion }` leaves a criterion to the person, so its proof is no longer needed.
+- `ApproveAsWritten` is refused for a kind of Proof the Codebase file has no recipe for.
+- `Ports::try_plans` turns it on: on in the app, off in the fakes, so a test asks for it.
 
 ## Usage limit
 
@@ -1218,8 +1124,6 @@ record Failed with the reason, and the timeline gets a `Recovered` entry "The ap
 (`NeedsApproval`) with its pending approval stored is waiting for the founder, not lost, and is left alone; only one with
 no pending approval is recovered. Recovery is saved at once, so it happens once. An Orchestrator turn cut off that way counts as
 a failed turn, so it tries again by itself after 5, 20 and 60 minutes.
-- The agent is looked at again before every first build whatever the age of the result (`recheck_agent`); services are ensured again when a build starts.
-- Every try keeps the whole of what it printed as `try.log` in the Proof folder under `READINESS_RUN`, one run per try. The item in the result keeps the last 4,000 characters.
 
 ### Needs-you notices
 

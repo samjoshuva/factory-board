@@ -23,7 +23,7 @@ fn engine(fakes: &Fakes, extra: &str) -> Engine {
             factory_board_engine::Plan {
                 summary: "x".into(),
                 proof_kinds: vec![ProofKind::Ui],
-                criteria: vec![factory_board_engine::CriterionPlan { number: 1, proof: ProofKind::Ui, recipe: None, page: None }],
+                criteria: vec![factory_board_engine::CriterionPlan { number: 1, proof: ProofKind::Ui, ..Default::default() }],
                 split: Default::default(),
                 pr_group: vec![],
                 state: PlanState::Approved,
@@ -33,7 +33,7 @@ fn engine(fakes: &Fakes, extra: &str) -> Engine {
         );
     }
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("s", &["built"], 0.1, 1));
-    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::judging(&[(1, factory_board_engine::Verdict::Shows, "ok")], 0.0));
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::judging(&[(1, factory_board_engine::Verdict::Shown, "ok")], 0.0));
     fakes.agent.reviewer_finds_nothing();
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
     engine.dispatch(Command::StartRun { card: 7, repo: "/repo".into(), prompt: None }).unwrap();
@@ -161,7 +161,7 @@ fn the_config_refuses_urls_that_are_not_localhost_and_bad_login_steps() {
 /// A card with three criteria, shown by these pages.
 fn with_pages(fakes: &Fakes, recipe: &str, pages: &[Option<&str>]) -> Engine {
     drop(engine(fakes, ""));
-    let shown: Vec<_> = (1..=pages.len() as u32).map(|n| (n, factory_board_engine::Verdict::Shows, "ok")).collect();
+    let shown: Vec<_> = (1..=pages.len() as u32).map(|n| (n, factory_board_engine::Verdict::Shown, "ok")).collect();
     fakes.agent.scripted.lock().unwrap()[0] = ScriptedRun::judging(&shown, 0.0);
     fakes.repo.put("factory.toml", &format!("[repo]\nbase_branch = \"main\"\n{recipe}"));
     {
@@ -171,7 +171,7 @@ fn with_pages(fakes: &Fakes, recipe: &str, pages: &[Option<&str>]) -> Engine {
         state.plans.get_mut(&7).unwrap().criteria = pages
             .iter()
             .enumerate()
-            .map(|(i, p)| factory_board_engine::CriterionPlan { number: i as u32 + 1, proof: ProofKind::Ui, recipe: None, page: p.map(String::from) })
+            .map(|(i, p)| factory_board_engine::CriterionPlan { number: i as u32 + 1, proof: ProofKind::Ui, page: p.map(String::from), ..Default::default() })
             .collect();
     }
     Engine::new(fakes.ports(100)).unwrap()

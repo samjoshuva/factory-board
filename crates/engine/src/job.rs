@@ -12,7 +12,7 @@
 use crate::auto_merge::{AutoMergeReport, PreparedAutoMerge};
 use crate::checklist::{PreparedStepCheck, Scored};
 use crate::merge::{MergeReport, PreparedMerge};
-use crate::readiness::{PreparedReadiness, ReadinessReport};
+use crate::proof_try::{PreparedTry, ProofTry};
 use crate::setup::{PreparedSetup, SetupReport};
 use crate::{
     CardId, Command, Engine, EngineError, Event, PlanReport, PreparedPlan, PreparedProving, PreparedRetro, PreparedRun, PreparedTurn,
@@ -30,7 +30,7 @@ pub(crate) enum Kind {
     Plan(PreparedPlan),
     Retro(PreparedRetro),
     Setup(PreparedSetup),
-    Readiness(PreparedReadiness),
+    Try(PreparedTry),
     Work(PreparedWork),
     Turn(PreparedTurn),
     Merge(PreparedMerge),
@@ -54,7 +54,7 @@ pub enum JobReport {
     Plan(PlanReport),
     Retro(RetroReport),
     Setup(SetupReport),
-    Readiness(ReadinessReport),
+    Try(ProofTry),
     Work(WorkReport),
     Turn(TurnReport),
     Merge(MergeReport),
@@ -89,7 +89,7 @@ impl Job {
             Kind::Work(p) => Some(p.card()),
             Kind::Plan(p) => Some(p.card),
             Kind::Retro(p) => Some(p.card),
-            Kind::Setup(_) | Kind::Readiness(_) | Kind::Turn(_) | Kind::Merge(_) | Kind::AutoMerge(_) => None,
+            Kind::Setup(_) | Kind::Try(_) | Kind::Turn(_) | Kind::Merge(_) | Kind::AutoMerge(_) => None,
         }
     }
 
@@ -104,7 +104,7 @@ impl Job {
             Kind::Plan(p) => JobReport::Plan(p.execute(emit)),
             Kind::Retro(p) => JobReport::Retro(p.execute(emit)),
             Kind::Setup(p) => JobReport::Setup(p.execute(emit)),
-            Kind::Readiness(p) => JobReport::Readiness(p.execute(&p.stop)),
+            Kind::Try(p) => JobReport::Try(p.execute()),
             Kind::Work(p) => JobReport::Work(p.execute(emit)),
             Kind::Turn(p) => JobReport::Turn(p.execute(emit, call)),
             Kind::Merge(p) => JobReport::Merge(p.execute()),
@@ -122,7 +122,7 @@ impl std::fmt::Debug for Job {
             Kind::Plan(_) => "plan",
             Kind::Retro(_) => "retro",
             Kind::Setup(_) => "setup",
-            Kind::Readiness(_) => "readiness",
+            Kind::Try(_) => "try of the proof",
             Kind::Work(_) => "work",
             Kind::Turn(_) => "turn",
             Kind::Merge(_) => "merge",
@@ -136,7 +136,7 @@ macro_rules! kind_from {
     ($($t:ty => $k:ident),*) => {$(impl From<$t> for Kind { fn from(p: $t) -> Self { Kind::$k(p) } })*};
 }
 kind_from!(PreparedRun => Run, PreparedStepCheck => StepCheck, PreparedProving => Proving, PreparedPlan => Plan,
-    PreparedRetro => Retro, PreparedSetup => Setup, PreparedReadiness => Readiness, PreparedWork => Work, PreparedTurn => Turn, PreparedMerge => Merge, PreparedAutoMerge => AutoMerge);
+    PreparedRetro => Retro, PreparedSetup => Setup, PreparedTry => Try, PreparedWork => Work, PreparedTurn => Turn, PreparedMerge => Merge, PreparedAutoMerge => AutoMerge);
 
 impl Engine {
     /// Record how a job ended and prepare the jobs that follow it.
@@ -182,7 +182,7 @@ impl Engine {
             (Kind::Plan(p), JobReport::Plan(r)) => self.finish_plan(p, r),
             (Kind::Retro(p), JobReport::Retro(r)) => self.finish_retro(p, r),
             (Kind::Setup(p), JobReport::Setup(r)) => self.finish_setup(p, r),
-            (Kind::Readiness(_), JobReport::Readiness(r)) => self.finish_readiness(r),
+            (Kind::Try(_), JobReport::Try(r)) => self.finish_try(r),
             (Kind::Work(p), JobReport::Work(r)) => self.finish_work(p, r),
             (Kind::Turn(_), JobReport::Turn(r)) => self.finish_turn(r),
             (Kind::Merge(p), JobReport::Merge(r)) => self.finish_merge(p, r),
@@ -333,12 +333,6 @@ impl Engine {
         Ok(Job::new(self.prepare_setup(repo, words)?, repo))
     }
 
-    /// Start drafting a fix to the items that are not ready, as a Setup draft.
-    pub fn start_fix(&mut self, repo: &str, items: &[String]) -> Result<Job, EngineError> {
-        let words = self.fix_words(repo, items)?;
-        self.start_setup(repo, &words)
-    }
-
     /// Start one Orchestrator turn. Refused while it is working or over its limit.
     pub fn start_turn(&mut self, repo: &str) -> Result<Job, EngineError> {
         Ok(Job::new(self.prepare_turn(repo)?, repo))
@@ -407,10 +401,8 @@ impl Engine {
             jobs.extend(self.start_ready(&repo));
             jobs.extend(self.workers_asked().into_iter().map(|kind| Job { kind, repo: repo.clone(), step: 0 }));
         }
-        // Cards waiting for the Project to be tried: try it, with no engine held.
-        if let Some(repo) = self.wants_a_try() {
-            jobs.extend(self.start_try(&repo));
-        }
+        // A plan waiting for approval has its proof tried first.
+        jobs.extend(self.start_try());
         jobs.extend(self.take_auto_merges());
         if self.orchestrator_wanted() {
             if let Some(repo) = self.home_folder(&self.state) {

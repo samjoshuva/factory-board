@@ -51,37 +51,44 @@
 <picture><source srcset="/img/proof-phone-light.webp" media="(max-width: 640px)" width="800" height="1200"><img src="/img/proof-light.webp" width="1412" height="1168" loading="lazy" alt="A card&#x27;s proof, with screenshots from before and after the change."></picture>
 <ol>
 <li><strong>Checks.</strong> Your own commands, such as your tests. The first failure stops the rest.</li>
-<li><strong>Proof.</strong> Screenshots, measurements or a test, whichever the plan asked for.</li>
-<li><strong>Criteria.</strong> A fresh agent looks at the evidence for each thing you asked for, and says whether it shows it, does not show it, or cannot tell.</li>
-<li><strong>Reviewer.</strong> Another fresh agent reads the change against what you asked for.</li>
+<li><strong>Proof.</strong> What the plan named for each thing you asked for.</li>
+<li><strong>Reviewer.</strong> One fresh agent, which only reads, looks at the change and its proof. For each thing you asked for it says <strong>Shown</strong>, <strong>Wrong</strong> or <strong>Not shown</strong>, with the reason. Then it lists anything else that is wrong.</li>
 </ol>
-<p>The two agents can only hold work back. They can never pass something that failed a check.</p>
-<p>When the only evidence is the output of your tests, the criteria agent can say it shows something or that it cannot tell. It cannot fail the card for what the output leaves out.</p>
-<p>Which of these run depends on your steps. The ready-made Software way of working uses all four.</p>
-<h2 id="the-three-kinds-of-proof">The three kinds of proof</h2>
+<p>The reviewer can only hold work back. It can never pass something that failed a check.</p>
 <ul>
-<li><strong>Screenshots</strong> show the same page before and after the change, in light and dark.</li>
-<li><strong>Performance</strong> runs the same measurement several times on both versions. It fails if the difference is smaller than the normal variation.</li>
-<li><strong>Behaviour or data</strong> runs the new test against the old version, where it must fail, and then with the change, where it must pass.</li>
+<li><strong>Wrong</strong> sends the card back to be fixed.</li>
+<li><strong>Not shown</strong> means nothing looks wrong, but nothing proves it either. The card goes on to your review marked &quot;not proved&quot;, and Factory never merges it by itself.</li>
 </ul>
+<p>Which of these run depends on your steps. The ready-made Software way of working uses all three.</p>
+<h2 id="the-kinds-of-proof">The kinds of proof</h2>
+<ul>
+<li><strong>Test</strong> runs the one test the plan names, on its own: first against the old version, where it must fail, and then with the change, where it must pass. If it could not even load in the old version, the proof says so, because that failure shows nothing.</li>
+<li><strong>Screenshot</strong> shows the same page before and after the change, in light and dark.</li>
+<li><strong>Command</strong> runs one command with the change in place and keeps what it printed. Use it for a figure, a generated file or work that is not code. A command that names a shared or production database is never run.</li>
+<li><strong>You</strong> captures nothing. You look at it at review.</li>
+</ul>
+<p>Each thing you asked for has its own proof, and the reviewer reads that one and not the others.</p>
 <p>Screenshots use a browser that Factory downloads once. Install it from the Orchestrator&#x27;s settings (the Orchestrator panel, then the gear). You tell Factory how to start your app in <a href="/docs/project-settings#proof">Project settings</a>.</p>
 <h2 id="when-something-fails">When something fails</h2>
-<p>The card goes back to the build with the reason, and tries again. It does this twice by default, then stops and asks you.</p>
-<p>If the fault is your computer and not the work, such as a missing program or a database that is not running, the card says <strong>Environment problem</strong> and no retry is used up. Fix it, then press <strong>Run the Checks again</strong>.</p>
-<p>If a check already fails without the change, Factory says so and does not blame the card.</p>
+<p>What happens next depends on whose fault it is.</p>
+<ul>
+<li><strong>The work.</strong> A check fails, a test fails with the change, or the reviewer says something is wrong. The card goes back to the build with the reason and tries again, twice by default. If the same thing fails twice in a row, it stops and asks you, because another try is unlikely to help.</li>
+<li><strong>The setup.</strong> A program or recipe is missing, a database is not running, or a check already fails without the change. The card stops and shows the fix, and no try is used up. Fix it, then press <strong>Run the Checks again</strong>.</li>
+<li><strong>Nothing is wrong, but something is not shown.</strong> The card goes on to your review marked &quot;not proved&quot;.</li>
+</ul>
 <h2 id="problems-and-notes">Problems and notes</h2>
 <p>The reviewer sends the card back only for something that has to be fixed: the change does something wrong, something you asked for is missing, or the only test of a behaviour would still pass with it broken. Anything smaller, such as a test it would like added, is marked <strong>Note</strong>. Notes stay on the card for you to read and do not stop it.</p>
 <p>The builder is told these rules before it starts. When a card comes back for another review, the reviewer is given what it asked for last time and what you overrode. It checks those, and still stops a new fault in what the product does, but a new complaint about tests is only a note. A card you started without a written plan is not asked for a test for every item: wording or layout can be shown by naming the file and line.</p>
 <h2 id="when-you-disagree">When you disagree</h2>
-<p>You can overrule the reviewer or the criteria check. Press <strong>Override</strong>, write why, and press <strong>Override with note</strong>. Your note is kept on the card. Once nothing else is open, the card goes on as if the check had passed.</p>
-<p>Press <strong>Send to review</strong> when you are satisfied. If some criteria are not proved, the button says <strong>Send to review anyway</strong>, and the pull request lists what was not proved.</p>
+<p>You can overrule the reviewer on a criterion, a <code>check</code> line or the whole review. Press <strong>Override</strong>, write why, and press <strong>Override with note</strong>. Your note is kept on the card. Once nothing else is open, the card goes on as if the check had passed.</p>
+<p>Where your project lets Factory open pull requests, a card that passes goes to Review by itself, and the pull request lists what was not proved. Otherwise press <strong>Send to review</strong> when you are satisfied. If some criteria are not proved, the button says <strong>Send to review anyway</strong>.</p>
 </div>
 <nav class="turn" aria-label="Next and previous page">
 <a class="back" href="/docs/build"><span>Back</span>Build</a>
 <a class="next" href="/docs/review"><span>Next</span>Review and deliver</a>
 </nav>
 </main>
-<nav class="toc" aria-label="On this page"><p class="cat">On this page</p><a href="#the-three-kinds-of-proof">The three kinds of proof</a><a href="#when-something-fails">When something fails</a><a href="#problems-and-notes">Problems and notes</a><a href="#when-you-disagree">When you disagree</a></nav>
+<nav class="toc" aria-label="On this page"><p class="cat">On this page</p><a href="#the-kinds-of-proof">The kinds of proof</a><a href="#when-something-fails">When something fails</a><a href="#problems-and-notes">Problems and notes</a><a href="#when-you-disagree">When you disagree</a></nav>
 </div>
 <footer>
 <div class="wrap">

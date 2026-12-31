@@ -8,31 +8,34 @@ An agent saying "done" is not proof. Factory checks the work itself, in this ord
 ![A card's proof, with screenshots from before and after the change.](/img/proof-light.webp)
 
 1. **Checks.** Your own commands, such as your tests. The first failure stops the rest.
-2. **Proof.** Screenshots, measurements or a test, whichever the plan asked for.
-3. **Criteria.** A fresh agent looks at the evidence for each thing you asked for, and says whether it shows it, does not show it, or cannot tell.
-4. **Reviewer.** Another fresh agent reads the change against what you asked for.
+2. **Proof.** What the plan named for each thing you asked for.
+3. **Reviewer.** One fresh agent, which only reads, looks at the change and its proof. For each thing you asked for it says **Shown**, **Wrong** or **Not shown**, with the reason. Then it lists anything else that is wrong.
 
-The two agents can only hold work back. They can never pass something that failed a check.
+The reviewer can only hold work back. It can never pass something that failed a check.
 
-When the only evidence is the output of your tests, the criteria agent can say it shows something or that it cannot tell. It cannot fail the card for what the output leaves out.
+- **Wrong** sends the card back to be fixed.
+- **Not shown** means nothing looks wrong, but nothing proves it either. The card goes on to your review marked "not proved", and Factory never merges it by itself.
 
-Which of these run depends on your steps. The ready-made Software way of working uses all four.
+Which of these run depends on your steps. The ready-made Software way of working uses all three.
 
-## The three kinds of proof
+## The kinds of proof
 
-- **Screenshots** show the same page before and after the change, in light and dark.
-- **Performance** runs the same measurement several times on both versions. It fails if the difference is smaller than the normal variation.
-- **Behaviour or data** runs the new test against the old version, where it must fail, and then with the change, where it must pass.
+- **Test** runs the one test the plan names, on its own: first against the old version, where it must fail, and then with the change, where it must pass. If it could not even load in the old version, the proof says so, because that failure shows nothing.
+- **Screenshot** shows the same page before and after the change, in light and dark.
+- **Command** runs one command with the change in place and keeps what it printed. Use it for a figure, a generated file or work that is not code. A command that names a shared or production database is never run.
+- **You** captures nothing. You look at it at review.
+
+Each thing you asked for has its own proof, and the reviewer reads that one and not the others.
 
 Screenshots use a browser that Factory downloads once. Install it from the Orchestrator's settings (the Orchestrator panel, then the gear). You tell Factory how to start your app in [Project settings](/docs/project-settings#proof).
 
 ## When something fails
 
-The card goes back to the build with the reason, and tries again. It does this twice by default, then stops and asks you.
+What happens next depends on whose fault it is.
 
-If the fault is your computer and not the work, such as a missing program or a database that is not running, the card says **Environment problem** and no retry is used up. Fix it, then press **Run the Checks again**.
-
-If a check already fails without the change, Factory says so and does not blame the card.
+- **The work.** A check fails, a test fails with the change, or the reviewer says something is wrong. The card goes back to the build with the reason and tries again, twice by default. If the same thing fails twice in a row, it stops and asks you, because another try is unlikely to help.
+- **The setup.** A program or recipe is missing, a database is not running, or a check already fails without the change. The card stops and shows the fix, and no try is used up. Fix it, then press **Run the Checks again**.
+- **Nothing is wrong, but something is not shown.** The card goes on to your review marked "not proved".
 
 ## Problems and notes
 
@@ -42,6 +45,6 @@ The builder is told these rules before it starts. When a card comes back for ano
 
 ## When you disagree
 
-You can overrule the reviewer or the criteria check. Press **Override**, write why, and press **Override with note**. Your note is kept on the card. Once nothing else is open, the card goes on as if the check had passed.
+You can overrule the reviewer on a criterion, a `check` line or the whole review. Press **Override**, write why, and press **Override with note**. Your note is kept on the card. Once nothing else is open, the card goes on as if the check had passed.
 
-Press **Send to review** when you are satisfied. If some criteria are not proved, the button says **Send to review anyway**, and the pull request lists what was not proved.
+Where your project lets Factory open pull requests, a card that passes goes to Review by itself, and the pull request lists what was not proved. Otherwise press **Send to review** when you are satisfied. If some criteria are not proved, the button says **Send to review anyway**.

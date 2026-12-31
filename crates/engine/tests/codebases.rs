@@ -162,30 +162,6 @@ fn checks_services_and_proof_are_read_from_the_cards_codebase_file() {
 }
 
 #[test]
-fn trying_each_codebase_holds_only_the_cards_of_the_one_that_fails() {
-    let (fakes, engine) = factory(&[7, 8]);
-    for (folder, file) in [(API, api_file()), (UI, ui_file())] {
-        fakes.repo.put_in(folder, "factory.toml", &format!("{file}\n[readiness]\nbefore_build = \"hold\"\n"));
-    }
-    let mut engine = {
-        drop(engine);
-        Engine::new(fakes.ports(100)).unwrap()
-    };
-    fakes.worktrees.script_check("make api-test", false, "api tests fail on main");
-    set(&mut engine, 7, API).unwrap();
-    set(&mut engine, 8, UI).unwrap();
-
-    engine.dispatch(Command::TryProject { repo: API.into() }).unwrap();
-    engine.dispatch(Command::TryProject { repo: UI.into() }).unwrap();
-
-    assert!(!engine.readiness(API).unwrap().ready);
-    assert!(engine.readiness(UI).unwrap().ready, "the UI's result was kept beside the API's");
-    let held = engine.start_build(7, API, None, false).unwrap_err().to_string();
-    assert!(held.contains("Check api tests"), "{held}");
-    assert!(engine.start_build(8, API, None, false).is_ok(), "the UI Card builds although the API is not ready");
-}
-
-#[test]
 fn a_single_codebase_board_keeps_using_the_folder_it_is_given() {
     let fakes = Fakes::new();
     fakes.repo.put_in("/only", "factory.toml", &ui_file());

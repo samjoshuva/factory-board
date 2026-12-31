@@ -6,6 +6,17 @@ nav: Plan
 ---
 A plan is a short list of steps and how each result will be proved. The planning agent can read your project but cannot change it.
 
+## What proves each result
+
+The plan names one proof for each thing you asked for:
+
+| Proof | What the plan names | What you get |
+| --- | --- | --- |
+| Test | A test, by its file and name | That test on its own: failing without the change, passing with it |
+| Screenshot | A page | The page before and after |
+| Command | A command, and what it must show | What it printed |
+| You | What to look at | Nothing is captured. You look at it at review |
+
 ## Which Codebase
 
 When a Factory has several Codebases (the API and the UI, say), each card is built in exactly one of them. It shows on the card in the board and in the card's header.
@@ -14,7 +25,7 @@ The plan chooses it. The planning agent reads what each Codebase owns and the pl
 
 Until the first run starts you can also pick another one from the **Codebase** field; after that it is fixed, so make a new card for work in the other Codebase. The worktree, the Checks, the Services and the Proof all come from that Codebase's file, and the agent can write only inside it.
 
-If one Codebase cannot be built (a Check fails on its base branch), only its cards wait. The others go on. [Try the Project](/docs/how-you-work) once for each Codebase.
+If something one Codebase needs does not work, only the plans of its own cards are stopped.
 
 ## Get a plan
 
@@ -29,6 +40,17 @@ Open a card in Plan and press **Draft a plan**. You can also ask the [Orchestrat
 
 If the request leaves something open, the plan asks you a question first. Your answer goes into the plan and the build.
 
+## The proof is tried first
+
+Before you can approve, Factory tries the plan's proof on your base branch. It uses a temporary copy, starts no agent and costs nothing. The result is used for later plans too, until you change the Codebase file or your base branch moves on.
+
+| What it finds | What happens |
+| --- | --- |
+| Something the proof needs is missing: a recipe, a program, a service that is down | The plan says what and how to fix it, and cannot be approved yet |
+| A check or a test that already fails on your base branch | The plan shows it. You can still approve, since this card may be the one that repairs it |
+
+Fix what it names and press **Try again**. A change to the Codebase file is tried again by itself. Or press **I will judge it** next to a criterion: nothing is captured for it, and you look at it at review.
+
 ## When the work is too big
 
 The plan may suggest splitting the card into smaller tickets. Press **Create these tickets** to accept. The original card becomes the parent and shows their progress. This needs a connected GitHub repo.
@@ -39,7 +61,6 @@ When the work needs more than one Codebase, the plan splits it into one ticket f
 
 If a ticket already says exactly what to do, press **Build as written**. The build starts the same way. You choose how it will be proved:
 
-- **UI.** Screenshots from before and after.
-- **Performance.** The same measurement before and after.
-- **Behaviour or data.** A test that fails without the change and passes with it.
-- **None.** Only your tests run.
+- **Screenshot.** Pages from before and after.
+- **Test.** A test that fails without the change and passes with it.
+- **Neither.** Only your checks run.

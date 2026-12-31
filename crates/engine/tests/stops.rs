@@ -67,7 +67,7 @@ fn plan(fakes: &Fakes, engine: &mut Engine, card: u64) {
     let draft = PlanDraft {
         summary: "Do it".into(),
         proof_kinds: vec![ProofKind::None],
-        criteria: vec![CriterionPlan { number: 1, proof: ProofKind::None, recipe: None, page: None }],
+        criteria: vec![CriterionPlan { number: 1, proof: ProofKind::None, ..Default::default() }],
         ..Default::default()
     };
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::planning("p", draft));
@@ -94,7 +94,6 @@ fn delivered(fakes: &Fakes, time: &Time, engine: &mut Engine) {
     time.advance(120);
     fakes.worktrees.script_check("cargo test", true, "ok");
     engine.dispatch(Command::RunProving { card: CARD, repo: "/repo".into() }).unwrap();
-    engine.dispatch(Command::SendToReview { card: CARD, approve_unproved: true }).unwrap();
     time.advance(10);
     engine.dispatch(Command::MergeLocally { card: CARD, repo: "/repo".into() }).unwrap();
 }
@@ -138,8 +137,8 @@ fn an_undelivered_card_adds_its_cost_but_not_a_delivery() {
     assert!((figures.cost_usd - 0.8).abs() < 1e-9, "{figures:?}");
     assert_eq!(figures.cost_per_delivered_usd, Some(figures.cost_usd));
     assert_eq!(figures.avg_secs_to_delivered, Some(1_220));
-    assert_eq!(figures.stops, 6, "five on the delivered card (one of them sending it to review), one on the other: {figures:?}");
-    assert_eq!(figures.stops_per_delivered, Some(6.0));
+    assert_eq!(figures.stops, 5, "four on the delivered card, one on the other: {figures:?}");
+    assert_eq!(figures.stops_per_delivered, Some(5.0));
     assert_eq!(figures.kinds[0].kind, StopKind::PlanApproval);
     assert_eq!(figures.kinds[0].count, 3);
 }

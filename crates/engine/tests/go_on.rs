@@ -101,29 +101,12 @@ fn an_approval_during_the_usage_pause_starts_after_the_reset() {
 }
 
 #[test]
-fn an_approval_waits_for_a_project_that_is_not_ready_then_starts() {
-    let (fakes, mut engine) = board("[readiness]\nbefore_build = \"hold\"\n[[checks]]\nname = \"build\"\ncommand = \"cargo build\"\n", &[1]);
-    fakes.worktrees.script_check("cargo build", false, "broken");
-    engine.dispatch(Command::TryProject { repo: DIR.into() }).unwrap();
-    plan(&fakes, &mut engine, 1);
-    approve(&mut engine, 1);
-
-    assert!(engine.take_ready_jobs().jobs.is_empty());
-    assert_eq!(status(&engine, 1), Status::Idle, "held, not Needs you");
-    assert!(engine.take_ready_jobs().jobs.is_empty());
-
-    fakes.worktrees.script_check("cargo build", true, "ok");
-    engine.dispatch(Command::TryProject { repo: DIR.into() }).unwrap();
-    assert_eq!(started(&engine.take_ready_jobs().jobs), vec![1]);
-}
-
-#[test]
 fn taking_an_idea_on_drafts_its_plan_and_a_note_sends_the_agent_back() {
     let (fakes, mut engine) = board("[[checks]]\nname = \"build\"\ncommand = \"cargo build\"\n", &[]);
     engine.dispatch(Command::CaptureIdea { title: "Export".into() }).unwrap();
     let card = engine.state().cards[0].id;
     // The Project is known from a command that named it.
-    engine.dispatch(Command::TryProject { repo: DIR.into() }).unwrap();
+    engine.dispatch(Command::ConnectFolder { folder: DIR.into() }).unwrap();
 
     engine.dispatch(Command::TakeOn { card }).unwrap();
     let mut jobs = engine.take_ready_jobs().jobs;

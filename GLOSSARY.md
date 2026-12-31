@@ -106,20 +106,16 @@ Something a Codebase needs running on this machine before its commands can work,
 _Avoid_: Dependency, container
 
 **Proof kind**:
-The type of evidence a ticket needs: UI, performance, behaviour or data, or none.
+What shows one acceptance criterion: a Test (by its file and name), a Screenshot (of a page), a Command (what it prints) or You (a person looks at it at review). The plan names one for each criterion. In code and saved boards they are `behaviour_or_data`, `ui`, `command` and `none`.
 _Avoid_: Proof type
 
 **Proof**:
-The before-and-after screenshots or metrics that show what a ticket changed.
+The screenshots, test results or output that show what a ticket changed, each kept for the criterion it shows.
 _Avoid_: Evidence, results
 
-**Criteria judge**:
-A fresh read-only agent session that runs in Checks after the Checks and Proof pass. It reads each acceptance criterion with the evidence Proof claimed for it and answers `shows`, `does_not_show` or `cannot_tell`. It never saw the build and can only withhold "proved".
-_Avoid_: Verifier, grader
-
 **Reviewer**:
-A fresh read-only agent session that audits the diff and tests. It runs in Checks, after the Checks, Proof and Criteria judge pass, wherever there is a diff to read and `[review] max_reviews` is not used up. It reads the diff against the Card's title, text and approved plan, audits the changed test files and the end-to-end suite result the board got fresh, and answers `pass` or `fail` with findings, each saying where, what was tried and what happened. It only reads: its worktree and what this Checks run stored. It does not run or probe the change (an explore run is not built yet). A pass means nothing found, not proved. It never saw the build, and it cannot approve, merge or deliver. The judge settles criteria; the Reviewer looks for what is wrong. A person may override a failed review with a note; the next Checks run reviews afresh. It is not Review, where a person approves.
-_Avoid_: Verifier, grader, auditor, second judge
+The one fresh read-only agent session that reads finished work in Checks, after the project's commands and the Proof pass. It answers `shown`, `wrong` or `not shown` for each acceptance criterion and each `check` line of the step, then lists what else is wrong in the change. It is given the request, the approved plan, the change and the evidence, never the build session or its report. It can only withhold: `wrong` sends the work back, `not shown` goes to Review marked not proved and is never merged by the board. It cannot approve, merge or deliver, and a person may override it with a note. It is not Review, where a person approves.
+_Avoid_: Judge, verifier, grader, scorer, auditor
 
 **Board browser**:
 The headless Chrome for Testing the board downloads once into its own data folder and uses to take UI proof screenshots when a recipe names `serve` and `ready_url` instead of a `capture` command. It opens only localhost pages. Settings shows whether it is installed.
@@ -134,7 +130,7 @@ The founder's decision on an action the guard stopped: approve once, approve for
 _Avoid_: Permission, always-approve
 
 **Retro**:
-The card for a look back at the board's own records. It holds a short report with numbers and at most five proposals. It can change or add a skill and attach it to a step, and may propose changes to its own instructions, never to the judge's or the reviewer's. It judges whether an earlier change made things better: keep, revert or not enough data, by a measure the board chooses.
+The card for a look back at the board's own records. It holds a short report with numbers and at most five proposals. It can change or add a skill and attach it to a step, and may propose changes to its own instructions, never to the reviewer's. It judges whether an earlier change made things better: keep, revert or not enough data, by a measure the board chooses.
 _Avoid_: Review, post-mortem
 
 **Proposal**:
@@ -172,9 +168,9 @@ _Avoid_: Subagent, child agent
 One piece of long work the board does without a person: a build, a check of a Step, a Checks run, a plan, a retro, a Setup draft or an Orchestrator turn. The board decides which Job follows a finished one, and a Job that cannot start or be recorded stops its Card at Needs you with the reason on the Card.
 _Avoid_: Task (a person's, or dpaperwork's), run (a build's record)
 
-**Readiness**:
-Whether a Codebase can build and prove a Card today, found by trying it on the base branch with no Card and no agent. The app says "Try the Codebase", never "readiness check": a Check keeps its own meaning.
-_Avoid_: Doctor, health check, preflight
+**Try**:
+Running what a waiting plan's Proof needs once on the base branch, with no Card and no agent, so that what cannot run is found before the plan is approved. The app says "trying this proof".
+_Avoid_: Readiness, health check, preflight, Check (which keeps its own meaning)
 
 **Brief**:
 What the Orchestrator writes for a Worker when it starts it: the goal, the approved plan, the criteria and what was learned from other Cards.

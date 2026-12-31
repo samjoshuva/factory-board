@@ -338,6 +338,7 @@ export interface ConfigValues {
   /** What the board starts before a build and before Proving when it is down. */
   services: { name: string; ready: string; start: string }[];
   checks: ConfigCheck[];
+  /** `performance` is no longer used; it is read so that an older file still opens. */
   proof: { screenshot: unknown[]; performance: unknown | null; behaviour: unknown | null };
   gates: { migration_paths: string[]; migration_commands: string[]; auth_paths: string[]; outward_allow: string[] };
   limits: { concurrency: number; retries: number; command_minutes: number; cost_usd_per_card: number | null; max_turns_per_card: number | null };
@@ -502,13 +503,13 @@ export interface ProofItem {
   failure?: FailureClass | null;
 }
 
-/** A person's override of a failed checklist item. The score itself is kept. */
+/** A person's override of something found wrong. The answer itself is kept. */
 export interface ChecklistOverride {
   note: string;
   at: number;
 }
 
-/** One item of a checks phase's written checklist, scored by a second agent. */
+/** One `check` line of the step that built the work, answered by the reviewer. `skipped`: not shown. */
 export interface ChecklistResult {
   number: number;
   item: string;
@@ -517,13 +518,13 @@ export interface ChecklistResult {
   overridden: ChecklistOverride | null;
 }
 
-/** What the criteria judge says one criterion's evidence does. */
+/** What the reviewer says of one criterion: shown, wrong, or not shown (the saved words are older). */
 export type CriterionVerdict = "shows" | "does_not_show" | "cannot_tell";
 
-/** The criteria judge's verdict on one criterion of a Proving run. A rejection can be overridden; the verdict itself is kept. */
+/** The reviewer's answer on one criterion of a Proving run. A rejection can be overridden; the verdict itself is kept. */
 export interface CriterionJudgement {
   number: number;
-  /** The criterion's words as judged; absent or empty for runs saved before they were kept. */
+  /** The criterion's words as read; absent or empty for runs saved before they were kept. */
   criterion?: string;
   verdict: CriterionVerdict;
   /** One sentence naming what was seen. */
@@ -556,12 +557,20 @@ export interface Review {
   overridden?: ChecklistOverride | null;
   /** The suite failed and the reviewer gave no verdict: nobody read the work, so it cannot be overridden. */
   no_answer?: boolean;
-  /** Criteria (number, evidence link) the run would have proved had the review not failed. */
-  held?: [number, string][];
   /** Whether a person may override this review now. Set on the card page. */
   can_override?: boolean;
   /** The checks phase to move the card to first, when nothing else stands in the way of an override. */
   override_in?: string | null;
+}
+
+/** `work`: back to the builder. `setup`: stops with the fix. `not_proved`: on to Review, marked so. */
+export interface Fault {
+  cause: "work" | "setup" | "not_proved";
+  source: string;
+  key: string;
+  reason: string;
+  /** The later run in which it was gone. */
+  fixed_by?: number;
 }
 
 export interface ProvingRun {
@@ -572,7 +581,7 @@ export interface ProvingRun {
   checks: CheckResult[];
   proofs: ProofItem[];
   checklist: ChecklistResult[];
-  /** Empty when the phase does not judge, the judge did not run, or the run is older than judging. */
+  /** Empty when the reviewer did not run. */
   verdicts: CriterionJudgement[];
   /** Absent for a phase that is not a checks phase and for runs older than the reviewer. */
   review?: Review;
@@ -580,6 +589,8 @@ export interface ProvingRun {
   explanation: string | null;
   /** Set when the run failed. */
   failure?: FailureClass | null;
+  /** Everything that kept it from passing or from being fully proved. */
+  faults?: Fault[];
   /** An agent has worked on the card since this run, so it says nothing about that work. */
   superseded?: boolean;
   /** Ways the change weakens what checks it: deleted or switched-off tests, edited CI files. */
@@ -594,7 +605,8 @@ export interface ProvingRecord {
   approved_unproved: number[];
 }
 
-export type ProofKind = "ui" | "performance" | "behaviour_or_data" | "none";
+/** `ui` is a screenshot, `behaviour_or_data` a test, `none` a person's look. */
+export type ProofKind = "ui" | "behaviour_or_data" | "command" | "none";
 /** A card with acceptance criteria still waiting for a plan. */
 export interface AsWrittenCandidate {
   id: number;
@@ -611,8 +623,15 @@ export interface CriterionPlan {
   number: number;
   proof: ProofKind;
   recipe?: string | null;
-  /** For UI proof, the page that shows it, such as `/clients`. */
+  /** For a screenshot, the page that shows it, such as `/clients`. */
   page?: string | null;
+  /** For a test, its file and its name in that file. */
+  test_file?: string;
+  test_name?: string;
+  /** For a command, what is run. */
+  command?: string;
+  /** For a command, what its output must show; for a person, what to look at. */
+  expect?: string;
 }
 
 /** A smaller Ticket proposed in place of one too big for one agent run. */
@@ -773,8 +792,27 @@ export interface PlanCodebase {
   question: number | null;
 }
 
+/** One thing that did not work when a plan's proof was tried on the base branch. */
+export interface TriedFault {
+  fault: Fault;
+  /** The kind of Proof this stops; null when nothing can be proved without it. */
+  needs: ProofKind | null;
+  /** The end of what it printed. */
+  output: string;
+}
+
+/** Whether a waiting plan's proof can run. A plan with `stops` cannot be approved; `shown` failed on the base branch too and does not stop it. */
+export interface PlanTry {
+  trying: boolean;
+  base: string;
+  stops: TriedFault[];
+  shown: TriedFault[];
+}
+
 export interface CardPage {
   card: Card;
+  /** Null when there is no waiting plan whose proof the board tries. */
+  plan_try?: PlanTry | null;
   /** Where the plan says the card is built; null unless the Factory has several Codebases. */
   plan_codebase?: PlanCodebase | null;
   /** The Codebase the card is built in; null unless the Factory has several. */
@@ -915,6 +953,10 @@ const tauriEngine = {
   /** Run the planning agent in the repo checkout (background). Progress arrives on `run-event`. */
   planCard: (card: number, repo: string) => invoke("plan_card", { card, repo }),
   approvePlan: (card: number) => invoke("dispatch", { command: { type: "approve_plan", card } }),
+  /** Try the waiting plan's proof again, after something outside the project was fixed. */
+  tryProofAgain: (card: number) => invoke("dispatch", { command: { type: "try_proof_again", card } }),
+  /** Leave a criterion of the waiting plan to the person, with no proof captured. */
+  judgeMyself: (card: number, criterion: number) => invoke("dispatch", { command: { type: "judge_myself", card, criterion } }),
   denyPlan: (card: number, note: string) =>
     invoke("dispatch", { command: { type: "deny_plan", card, note } }),
   /** Mark the person's task a card waits on as done; the card moves on. */
@@ -1140,7 +1182,6 @@ export type StopKind =
   | "question"
   | "guard"
   | "environment"
-  | "readiness"
   | "send_to_review"
   | "merge"
   | "your_task"
@@ -1616,65 +1657,6 @@ export function onUpdateStatus(cb: (s: UpdateView) => void): () => void {
   const pending = listen<UpdateView>("update-status", (e) => cb(e.payload));
   return () => void pending.then((off) => off());
 }
-
-/** Whether one thing the Project needs works. */
-export type ReadyState = "ready" | "not_ready" | "not_set_up" | "not_tried";
-
-/** One thing the Project needs, tried or not, with what ran, what it printed and the fix. */
-export interface ReadinessItem {
-  name: string;
-  state: ReadyState;
-  ran: string | null;
-  output: string | null;
-  fix: string | null;
-  waits_for: string | null;
-  note: string | null;
-}
-
-/** The last try of the Project. `trusted` is false once the project file changed, or a day passed and the base branch moved. */
-export interface ReadinessView {
-  items: ReadinessItem[];
-  base_commit: string | null;
-  made_at: number;
-  ready: boolean;
-  trusted: boolean;
-}
-
-/** A try that is running: when it began, and the item it is at. */
-export interface TryingView {
-  started_at: number;
-  item: string | null;
-  item_since: number | null;
-}
-
-/** A Card held for the Project, and what it waits for. */
-export interface WaitingCard {
-  card: number;
-  waits: string[];
-}
-
-/** Everything the page and the board show about trying the Project. `now` is the board's clock in seconds. */
-export interface ProjectReadiness {
-  view: ReadinessView | null;
-  trying: TryingView | null;
-  waiting: WaitingCard[];
-  now: number;
-}
-
-/** Trying the Project: whether it can build and prove a Card today. */
-export const readiness = {
-  read: (repo: string): Promise<ProjectReadiness> => (mock ? mock.readiness.read(repo) : invoke<ProjectReadiness>("project_readiness", { repo })),
-  /** Start a try in the background. Does nothing while one runs. */
-  tryNow: (repo: string): Promise<void> => (mock ? mock.readiness.tryNow(repo) : invoke<void>("try_project", { repo })),
-  /** Stop after the item it is at. */
-  stop: (): Promise<boolean> => (mock ? mock.readiness.stop() : invoke<boolean>("stop_try")),
-  /** Ask for a fix: a Setup draft is made from what failed, to read before anything is written. Empty means every item that is not ready. */
-  askForFix: (repo: string, items: string[]): Promise<void> => (mock ? mock.readiness.askForFix(repo, items) : invoke<void>("ask_for_fix", { repo, items })),
-  /** Make a Ticket whose criterion is that the Check passes. */
-  makeTicket: (repo: string, item: string): Promise<void> => (mock ? mock.readiness.makeTicket(repo, item) : invoke<void>("make_repair_ticket", { repo, item })),
-  /** Start a held Card though the Project is not ready. A note is needed and stays on the timeline. */
-  startAnyway: (card: number, note: string): Promise<void> => (mock ? mock.readiness.startAnyway(card, note) : invoke<void>("start_anyway", { card, note })),
-};
 
 /** Subscribe to `browser-status` pushes (the download ended). Returns an unsubscribe. */
 export function onBrowserStatus(cb: (s: BrowserInfo) => void): () => void {

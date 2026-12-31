@@ -7,7 +7,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use factory_board_engine::ports::{
-    BranchState, CommandEnv, CommandOutput, Sandbox, ScreenshotRequest, SeriesOutput, WorktreeInfo, Worktrees,
+    BranchState, CommandEnv, CommandOutput, Sandbox, ScreenshotRequest, WorktreeInfo, Worktrees,
 };
 use factory_board_engine::config::{MergeMethod, Service};
 use factory_board_engine::{CardId, EngineError};
@@ -678,33 +678,6 @@ impl Worktrees for GitWorktrees {
         sh_output(&base.dir(), command, env)
     }
 
-    fn run_series_on_base(
-        &self,
-        worktree: &str,
-        base_branch: &str,
-        build: &str,
-        measure: &str,
-        count: u32,
-        env: &CommandEnv,
-    ) -> Result<SeriesOutput, EngineError> {
-        let base = BaseCheckout::new(worktree, base_branch, "perf")?;
-        base.copy_modules();
-        let dir = base.dir();
-        let built = sh_output(&dir, build, env)?;
-        let mut runs = vec![];
-        if built.success {
-            for _ in 0..count {
-                let one = sh_output(&dir, measure, env)?;
-                let ok = one.success;
-                runs.push(one);
-                if !ok {
-                    break;
-                }
-            }
-        }
-        Ok(SeriesOutput { build: built, runs })
-    }
-
     fn diff(&self, worktree: &str, base_branch: &str) -> Result<String, EngineError> {
         // The branch's own git settings must not hide or rewrite what it changed.
         let range = format!("{}...HEAD", base_ref(worktree, base_branch));
@@ -917,6 +890,71 @@ mod tests {
 
     fn test_env() -> CommandEnv {
         CommandEnv { inherit: vec!["PATH".into(), "HOME".into()], ..Default::default() }
+    }
+
+    /// The whole of Proving with real git and real commands: a plan's proof is tried on the base
+    /// branch, then each criterion's own test and command are run on both sides of the change.
+    #[test]
+    fn a_plan_is_tried_and_each_criterion_proved_with_real_git() {
+        use factory_board_engine::fakes::{Fakes, ScriptedRun};
+        use factory_board_engine::{Card, Command as Do, CriterionPlan, Engine, Mover, Phase, PlanDraft, ProofKind, Status, Verdict};
+        let root = std::env::temp_dir().join(format!("fb-proof-{}/repo", nanos()));
+        std::fs::create_dir_all(root.join("tests")).unwrap();
+        let d = root.to_str().unwrap().to_string();
+        let write = |dir: &str, name: &str, text: &str| std::fs::write(Path::new(dir).join(name), text).unwrap();
+        let git = |dir: &str, args: &[&str]| assert!(Command::new("git").arg("-C").arg(dir).args(args).output().unwrap().status.success(), "git {args:?}");
+        write(&d, "say.sh", "echo hello\n");
+        write(&d, "tests/hello.test.sh", "says_hello() { sh say.sh | grep -q hello; }\n");
+        write(&d, "tests/run.sh", ". \"./$1\"\n[ -z \"$2\" ] || \"$2\"\n");
+        git(&d, &["init", "-q", "-b", "main"]);
+        git(&d, &["config", "user.email", "t@example.com"]);
+        git(&d, &["config", "user.name", "T"]);
+        git(&d, &["add", "."]);
+        git(&d, &["commit", "-qm", "base"]);
+
+        let fakes = Fakes::new();
+        let file = "[repo]\nbase_branch = \"main\"\n\n[proof.behaviour]\ntest = \"sh tests/run.sh {file} {name}\"\ntest_paths = [\"tests/*.test.sh\"]\n";
+        fakes.repo.put("factory.toml", file);
+        {
+            let mut state = fakes.store.saved.lock().unwrap();
+            state.cards.push(Card { id: 7, title: "Say bye".into(), phase: Phase::new("Plan"), waiting: false, status: Status::Idle, kind: Default::default(), created_at: 0, origin: Default::default() });
+            state.github.issues.entry(7).or_default().body = "## Acceptance criteria\n\n1. It says bye\n2. It still says hello first\n3. It prints two lines\n".into();
+        }
+        let test = |number, name: &str| CriterionPlan { number, proof: ProofKind::BehaviourOrData, test_file: Some("tests/bye.test.sh".into()), test_name: Some(name.into()), ..Default::default() };
+        let command = CriterionPlan { number: 3, proof: ProofKind::Command, command: Some("sh say.sh".into()), expect: Some("two lines".into()), ..Default::default() };
+        let draft = PlanDraft { summary: "Say bye too".into(), criteria: vec![test(1, "says_bye"), test(2, "says_hello_then_bye"), command], ..Default::default() };
+        let seen = [(1, Verdict::Shown, "yes"), (2, Verdict::Shown, "yes"), (3, Verdict::Shown, "yes")];
+        fakes.agent.scripted.lock().unwrap().extend([ScriptedRun::planning("plan", draft), ScriptedRun::clean("build", &["Built"], 0.1, 1), ScriptedRun::judging(&seen, 0.0)]);
+        let mut ports = fakes.ports(100);
+        ports.worktrees = std::sync::Arc::new(GitWorktrees);
+        ports.folders = std::sync::Arc::new(crate::card_folders::FsCardFolders);
+        ports.try_plans = true;
+        let mut engine = Engine::new(ports).unwrap();
+
+        engine.dispatch(Do::PlanCard { card: 7, repo: d.clone() }).unwrap();
+        for job in engine.take_ready_jobs().jobs {
+            let report = job.execute(&mut |_| {}, &mut |_| vec![]);
+            engine.finish_job_alone(&job, report).unwrap();
+        }
+        let tried = engine.card_page(7).unwrap().plan_try.unwrap();
+        assert!(!tried.trying && tried.stops.is_empty() && tried.shown.is_empty(), "{tried:?}");
+        engine.dispatch(Do::ApprovePlan { card: 7 }).unwrap();
+        engine.dispatch(Do::StartRun { card: 7, repo: d.clone(), prompt: None }).unwrap();
+        let worktree = engine.state().runs[&7].worktree.clone().unwrap();
+        write(&worktree, "say.sh", "echo hello\necho bye\n");
+        write(&worktree, "tests/bye.test.sh", "says_bye() { sh say.sh | grep -q bye; }\nsays_hello_then_bye() { [ \"$(sh say.sh | tr '\\n' ' ')\" = 'hello bye ' ]; }\n");
+        git(&worktree, &["add", "."]);
+        git(&worktree, &["commit", "-qm", "say bye"]);
+        engine.dispatch(Do::MoveCard { card: 7, to: Phase::new("Checks"), by: Mover::Agent }).unwrap();
+        engine.dispatch(Do::RunProving { card: 7, repo: d.clone() }).unwrap();
+
+        let run = engine.card_page(7).unwrap().proving.unwrap().runs[0].clone();
+        assert!(run.passed, "{:?} {:?}", run.explanation, run.proofs);
+        assert_eq!(run.proofs.len(), 3);
+        let first = fakes.proof.text(7, 1, "behaviour/criterion-1-before.log").unwrap();
+        assert!(first.contains("'tests/bye.test.sh' 'says_bye'") && first.contains("[failed]"), "{first}");
+        assert!(fakes.proof.text(7, 1, "command/criterion-3.txt").unwrap().contains("hello\nbye"));
+        std::fs::remove_dir_all(root.parent().unwrap()).unwrap();
     }
 
     #[test]

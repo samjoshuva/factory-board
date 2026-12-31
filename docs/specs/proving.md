@@ -1,8 +1,16 @@
 # Proving
 
-Status: draft for the founder to read. Not built.
+Status: built 2026-12-31. The last measure under "Done when" needs real cards, so it is still open.
 
-Proving answers one question for each acceptance criterion: what shows that this is done? Today it cannot, for the reasons below.
+Decided while building:
+
+- A Check or a test that already fails on the base branch is shown on the plan and does not stop it. The card may be the one that repairs it.
+- A command the plan names is not run before approval, because an agent wrote it and nobody has read it yet. One that names a shared or production database stops the plan.
+- The result of a try is used for later plans until the Codebase file changes, or a day has passed and the base branch moved.
+- The kinds of setup failure in the records were replayed, not the 86 runs one by one.
+- `checklist.rs` stays for steps whose work does not go through Checks.
+
+Proving answers one question for each acceptance criterion: what shows that this is done? Before this it could not, for the reasons below.
 
 ## What the records say
 
@@ -86,6 +94,6 @@ Cheap things run first: Checks, then proof, then the reviewer. The builder is to
 
 ## Removed
 
-`judge.rs`, `checklist.rs` as separate runs, `proof_performance.rs`, the judge's rubric file, the Try the Project page and its hold on Cards.
+`judge.rs`, `checklist.rs` as a separate run in Checks, `proof_performance.rs`, the judge's rubric file, the Try the Project page and its hold on Cards.
 
 A project file with a performance recipe still loads; the board says it is no longer used.

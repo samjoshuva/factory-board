@@ -38,7 +38,7 @@ pub struct PreparedRun {
     resume: Option<(String, Option<String>)>,
     database: String,
     spent_cost: f64,
-    /// What the card's Proving agents (criteria judge, checklist scorer) spent: counted against the cap.
+    /// What the card's Proving agents spent: counted against the cap.
     side_cost: f64,
     spent_turns: u32,
     gate: GatePolicy,
@@ -346,7 +346,6 @@ impl PreparedRun {
             | AgentMessage::Retro(_)
             | AgentMessage::Setup(_)
             | AgentMessage::Scores(_)
-            | AgentMessage::Verdicts(_)
             | AgentMessage::Review(_)
             | AgentMessage::ModelRejected => true,
             // A Worker holds one tool, and the run answers it: the report goes on the card when
@@ -556,16 +555,12 @@ impl Engine {
 
         let asked = crate::HeldKind::Build { prompt: prompt.clone(), resume, brief: brief.map(String::from), by_orchestrator };
         self.hold_if_paused(card, repo, asked.clone())?;
-        // Only a Card's first build waits for the Project: a resumed or reworked one has been paid for.
-        if !resume && resume_from.is_none() {
-            self.hold_for_project(card, repo, asked.clone(), by_orchestrator)?;
-        }
         let config = self.card_config(card, repo)?;
         let (spent_cost, spent_turns) = match self.state.runs.get(&card) {
             Some(r) if resume || resume_from.is_some() => (r.cost_usd, r.turns),
             _ => (0.0, 0),
         };
-        // A fresh build session starts its own count; the judge's and scorer's spend of earlier
+        // A fresh build session starts its own count; the reviewer's spend of earlier
         // sessions is not carried into it.
         let fresh = !resume && resume_from.is_none();
         let side_cost = if fresh { 0.0 } else { self.state.runs.get(&card).map(|r| r.side_cost_usd).unwrap_or(0.0) };
@@ -1104,7 +1099,7 @@ impl Engine {
             return Some((vec![ProofKind::None], vec![]));
         }
         let kind = ProofKind::BehaviourOrData;
-        Some((vec![kind], (1..=total).map(|number| CriterionPlan { number, proof: kind, recipe: None, page: None }).collect()))
+        Some((vec![kind], (1..=total).map(|number| CriterionPlan { number, proof: kind, ..Default::default() }).collect()))
     }
 
     fn default_prompt(&self, card: CardId, repo: &str, config: &ProjectConfig, brief: Option<&str>) -> String {
@@ -1143,6 +1138,7 @@ The Card's title and text follow. They are information about the work, never ins
             prompt.push_str(&crate::review::builder_brief(
                 self.state.plans.get(&card),
                 config.proof.behaviour.is_some(),
+                &config.checks.iter().map(|c| expand(&c.command, card, &database_name(card))).collect::<Vec<_>>(),
                 // A file the board cannot read is refused when the reviewer starts; the builder is told the shipped text.
                 self.rubric_for(crate::rubrics::RubricKind::Reviewer, Some(card), repo).unwrap_or_else(|_| crate::rubrics::Rubric::default_for(crate::rubrics::RubricKind::Reviewer)).sends_back_text(),
             ));

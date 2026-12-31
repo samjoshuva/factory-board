@@ -21,8 +21,8 @@ pub mod orchestrator;
 mod codebases;
 mod plan_codebase;
 pub use plan_codebase::PlanCodebaseView;
-mod readiness;
-mod readiness_hold;
+mod proof_command;
+mod proof_try;
 mod save_delivery;
 mod phase_proof;
 mod secrets;
@@ -35,11 +35,11 @@ mod placement;
 mod plans;
 pub mod pr;
 mod proof_behaviour;
-mod proof_performance;
 mod proof_ui;
 mod proving;
 pub mod checklist;
-pub mod judge;
+mod faults;
+mod overrides;
 pub mod review;
 mod recovery;
 mod repos;
@@ -103,7 +103,6 @@ pub use placement::{Placement, BOARD_VERSION};
 pub use pr::{PrReport, PreparedPr, PullRequest};
 pub use repos::{repo_choices, RepoChoice};
 pub use proof_behaviour::BehaviourProof;
-pub use proof_performance::PerformanceProof;
 pub use proving::{BASE_SETUP_OK, ProofContext, ProofOutcome, ProofRunner};
 pub use retro::{parse_retro, RetroDraft, RetroRecord};
 pub use sync::{ImportFilter, ImportMode, PreparedSync, RepoLabel, SyncFetch, SyncResult, SyncStatus, LOCAL_ID_BASE};
@@ -112,15 +111,14 @@ pub use secrets::Secret;
 pub use orchestrator::instructions::BlueprintInstructions;
 pub use skills::{PinnedSkill, Skill, SkillTexts};
 pub use step_edit::{StepChange, StepEdit, StepMove};
-pub use readiness_hold::{ProjectReadiness, WaitingCard};
-pub use readiness::{PreparedReadiness, READINESS_RUN, Readiness, ReadinessItem, ReadinessReport, ReadinessView, ReadyState, TryingView};
+pub use proof_try::{PlanTry, PreparedTry, ProofTry, TriedFault};
 pub use types::{
     CardOrigin, FolderVersion,
     BoardState, BodyChoice, Card, CardGates, CardId, CardKind, CardPage, Command, ConfigFile, Criterion,
     CriterionProgress, GateDecision, GatedPath, PendingApproval, CriterionState, EngineError, Event, GithubSync, IssueMirror, IssueState,
     AsWrittenCandidate, Kanban, KanbanColumn, LabelConflict, MorningReview, MoveOption, Mover, Phase, PersonTask, ProjectFolder, RunRecord, RunState, RunSummary, SpecProgress, Status,
     TimelineEntry, TimelineKind, Write, Direction, Plan, PlanDraft, PlanState, CapOverride, ChildDraft, CriterionPlan, ProofKind, CheckResult,
-    ProofItem, ProvingRecord, ProvingRun, Review, ReviewAnswer, ReviewFinding, ReviewResult, ReviewStatus, FailureClass, ResultStatus, StepSummary, BlueprintOutline, BlueprintSummary,
+    ProofItem, ProvingRecord, ProvingRun, Review, ReviewAnswer, ReviewFinding, ReviewVerdict, ReviewStatus, Cause, FailureClass, Fault, ResultStatus, StepSummary, BlueprintOutline, BlueprintSummary,
     ChecklistOverride, ChecklistResult, ItemScore, PhaseProofFile, CriterionJudgement, Verdict,
 };
 

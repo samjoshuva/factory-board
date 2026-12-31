@@ -8,7 +8,7 @@ use crate::ports::{CardReport, ReplyKind, SourceContext, SourceNote, SourceReply
     UsageLimit,
     CommandEnv,
     AgentInfo, AgentStatus, BranchState, PrComment, AgentMessage, AgentRunner, Clock, GitHub, IssueList, PrOutcome, PrSpec, ProofFolder, PullState, RemoteIssue, RemotePull, RepoFiles,
-    filter_repos, RepoSummary, CommandOutput, RunOutcome, RunRequest, RunResult, SeriesOutput, Store, WorktreeInfo, Worktrees, NOT_SIGNED_IN,
+    filter_repos, RepoSummary, CommandOutput, RunOutcome, RunRequest, RunResult, Store, WorktreeInfo, Worktrees, NOT_SIGNED_IN,
 };
 use crate::config::MergeMethod;
 use crate::gates::{self, Verdict};
@@ -102,29 +102,18 @@ impl ScriptedRun {
         }
     }
 
-    /// A criteria judge run that answers with these verdicts, costing `cost_usd` over 2 turns.
+    /// A reviewer that says this about the criteria and finds nothing else, costing `cost_usd`.
     pub fn judging(verdicts: &[(u32, crate::Verdict, &str)], cost_usd: f64) -> Self {
-        let list = verdicts
-            .iter()
-            .map(|(number, verdict, reason)| crate::CriterionJudgement {
-                number: *number,
-                criterion: String::new(),
-                verdict: *verdict,
-                reason: (*reason).into(),
-                evidence: None,
-                overridden: None,
-            })
-            .collect();
-        Self {
-            messages: vec![AgentMessage::Verdicts(list), AgentMessage::Usage { cost_usd, turns: 2 }],
-            outcome: RunOutcome::Completed,
-            attempts: vec![],
-        }
+        Self::reviewing(verdicts, &[], cost_usd)
     }
 
-    /// A reviewer run that answers with this result and these findings (where, tried, happened),
-    /// costing `cost_usd` over 4 turns.
-    pub fn reviewing(result: crate::ReviewResult, findings: &[(&str, &str, &str)], cost_usd: f64) -> Self {
+    /// A reviewer that says this about the criteria and these are its findings (where, tried,
+    /// happened), costing `cost_usd` over 4 turns.
+    pub fn reviewing(verdicts: &[(u32, crate::Verdict, &str)], findings: &[(&str, &str, &str)], cost_usd: f64) -> Self {
+        let criteria = verdicts
+            .iter()
+            .map(|(number, answer, reason)| crate::ReviewVerdict { number: *number, answer: *answer, reason: (*reason).into(), ask: None })
+            .collect();
         let findings = findings
             .iter()
             .map(|(location, tried, happened)| crate::ReviewFinding {
@@ -138,12 +127,30 @@ impl ScriptedRun {
             .collect();
         Self {
             messages: vec![
-                AgentMessage::Review(Ok(crate::ReviewAnswer { result, findings })),
+                AgentMessage::Review(Ok(crate::ReviewAnswer { criteria, lines: vec![], findings })),
                 AgentMessage::Usage { cost_usd, turns: 4 },
             ],
             outcome: RunOutcome::Completed,
             attempts: vec![],
         }
+    }
+
+    /// The same reviewer's answer on each `check` line: number, whether it holds, why.
+    pub fn with_lines(mut self, lines: &[(u32, bool, &str)]) -> Self {
+        for m in &mut self.messages {
+            if let AgentMessage::Review(Ok(answer)) = m {
+                answer.lines = lines
+                    .iter()
+                    .map(|(number, holds, reason)| crate::ReviewVerdict {
+                        number: *number,
+                        answer: if *holds { crate::Verdict::Shown } else { crate::Verdict::Wrong },
+                        reason: (*reason).into(),
+                        ask: None,
+                    })
+                    .collect();
+            }
+        }
+        self
     }
 
     /// A run that opens a session and then tries these tool calls through the guard.
@@ -288,7 +295,7 @@ impl AgentRunner for FakeAgentRunner {
                 && request.prompt.starts_with("Review the change made for card #")
                 && !s.first().is_some_and(|r| r.messages.iter().any(|m| matches!(m, AgentMessage::Review(_))));
             if unscripted_review {
-                ScriptedRun::reviewing(crate::ReviewResult::Pass, &[], 0.0)
+                ScriptedRun::reviewing(&[], &[], 0.0)
             } else if s.is_empty() {
                 ScriptedRun { messages: vec![], outcome: RunOutcome::Completed, attempts: vec![] }
             } else {
@@ -315,8 +322,7 @@ impl AgentRunner for FakeAgentRunner {
                 | AgentMessage::Retro(_)
                 | AgentMessage::Setup(_)
                 | AgentMessage::Scores(_)
-                | AgentMessage::Verdicts(_)
-                | AgentMessage::Review(_)
+                    | AgentMessage::Review(_)
                 | AgentMessage::ToolCall { .. }
                 | AgentMessage::ModelRejected => {}
             }
@@ -397,10 +403,9 @@ struct FakeWorktreeState {
     changed: Vec<String>,
     /// Scripted answers for `run_check` and `run_on_base`: the latest matching one wins.
     checks: Vec<ScriptedCheck>,
-    /// Scripted measurements (performance proof), consumed one per run.
-    measures: Vec<ScriptedMeasure>,
     commits: Option<(String, String)>,
     capture_error: Option<String>,
+    capture_works_on_base: bool,
     never_ready: bool,
     capture_environment_error: Option<String>,
     service_down: Option<String>,
@@ -421,13 +426,6 @@ struct FakeWorktreeState {
     checkouts_made: usize,
     main_branch: Option<String>,
     missing_branch: bool,
-}
-
-struct ScriptedMeasure {
-    contains: String,
-    on_base: bool,
-    values: Vec<f64>,
-    used: usize,
 }
 
 impl FakeWorktrees {
@@ -454,12 +452,6 @@ impl FakeWorktrees {
     /// Throwaway checkouts made and not yet removed.
     pub fn open_checkouts(&self) -> Vec<String> {
         self.inner.lock().unwrap().checkouts.clone()
-    }
-    fn measured(s: &mut FakeWorktreeState, command: &str, on_base: bool) -> Option<CommandOutput> {
-        let m = s.measures.iter_mut().rev().find(|m| m.on_base == on_base && command.contains(&m.contains))?;
-        let value = m.values[m.used.min(m.values.len() - 1)];
-        m.used += 1;
-        Some(CommandOutput { success: true, output: format!("{value}\n") })
     }
 }
 
@@ -507,6 +499,7 @@ impl FakeWorktrees {
     }
     /// Script what a Check (or proof) command containing `contains` does inside the worktree.
     /// Unscripted commands pass and print `ok`.
+    /// `{run}` in the output is a different word each time, for a failure that is not the same one again.
     pub fn script_check(&self, contains: &str, success: bool, output: &str) {
         self.inner.lock().unwrap().checks.push(ScriptedCheck {
             contains: contains.into(),
@@ -556,18 +549,6 @@ impl FakeWorktrees {
             output: output.into(),
         });
     }
-    /// Script the numbers a measuring command containing `contains` prints, one per run in order
-    /// (warm-up runs use up values too; the last value repeats). `on_base` picks the base
-    /// branch's checkout or the card's worktree.
-    pub fn script_measurements(&self, contains: &str, on_base: bool, values: &[f64]) {
-        assert!(!values.is_empty());
-        self.inner.lock().unwrap().measures.push(ScriptedMeasure {
-            contains: contains.into(),
-            on_base,
-            values: values.to_vec(),
-            used: 0,
-        });
-    }
     /// Set the patch `diff` reports.
     pub fn set_diff(&self, patch: &str) {
         self.inner.lock().unwrap().diff = Some(patch.into());
@@ -604,6 +585,12 @@ impl FakeWorktrees {
     /// Make a served app never answer its ready URL.
     pub fn never_ready(&self) {
         self.inner.lock().unwrap().never_ready = true;
+    }
+    /// Make every capture fail with the change in place, and work on the base branch.
+    pub fn break_capture(&self, why: &str) {
+        let mut s = self.inner.lock().unwrap();
+        s.capture_error = Some(why.into());
+        s.capture_works_on_base = true;
     }
     /// Make every screenshot capture fail with this output.
     pub fn fail_capture(&self, why: &str) {
@@ -684,9 +671,6 @@ impl Worktrees for FakeWorktrees {
         }
         s.commands.push(format!("{worktree}: {command}"));
         s.envs.push((command.to_string(), env.clone()));
-        if let Some(out) = Self::measured(&mut s, command, false) {
-            return Ok(out);
-        }
         let hit = s.checks.iter().rev().find(|c| !c.on_base && command.contains(&c.contains));
         if hit.is_some_and(|c| c.times_out) {
             return Err(EngineError::TimedOut(format!("`{command}` ran too long and was stopped.")));
@@ -695,7 +679,10 @@ impl Worktrees for FakeWorktrees {
             return Err(EngineError::Environment("no such program".into()));
         }
         Ok(match hit {
-            Some(c) => CommandOutput { success: c.success, output: c.output.clone() },
+            Some(c) => {
+                let word: String = s.commands.len().to_string().bytes().map(|d| (d - b'0' + b'a') as char).collect();
+                CommandOutput { success: c.success, output: c.output.replace("{run}", &word) }
+            }
             None => CommandOutput { success: true, output: "ok".into() },
         })
     }
@@ -726,28 +713,6 @@ impl Worktrees for FakeWorktrees {
             Some(c) => CommandOutput { success: c.success, output: c.output.clone() },
             None => CommandOutput { success: false, output: "failed".into() },
         })
-    }
-    fn run_series_on_base(
-        &self,
-        worktree: &str,
-        base: &str,
-        build: &str,
-        measure: &str,
-        count: u32,
-        _env: &CommandEnv,
-    ) -> Result<SeriesOutput, EngineError> {
-        let mut s = self.inner.lock().unwrap();
-        s.commands.push(format!("{worktree} on {base}: {build}"));
-        let hit = s.checks.iter().rev().find(|c| c.on_base && build.contains(&c.contains));
-        if let Some(c) = hit.filter(|c| !c.success) {
-            return Ok(SeriesOutput { build: CommandOutput { success: false, output: c.output.clone() }, runs: vec![] });
-        }
-        let mut runs = vec![];
-        for _ in 0..count {
-            s.commands.push(format!("{worktree} on {base}: {measure}"));
-            runs.push(Self::measured(&mut s, measure, true).unwrap_or(CommandOutput { success: true, output: "ok".into() }));
-        }
-        Ok(SeriesOutput { build: CommandOutput { success: true, output: "ok".into() }, runs })
     }
     fn diff(&self, _worktree: &str, _base: &str) -> Result<String, EngineError> {
         let set = self.inner.lock().unwrap().diff.clone();
@@ -824,7 +789,8 @@ impl Worktrees for FakeWorktrees {
         if let Some(why) = s.capture_environment_error.clone() {
             return Err(EngineError::Environment(why));
         }
-        let why = if base.is_some() { s.base_capture_error.clone() } else { None }.or_else(|| s.capture_error.clone());
+        let change_broke = s.capture_error.clone().filter(|_| base.is_none() || !s.capture_works_on_base);
+        let why = if base.is_some() { s.base_capture_error.clone() } else { None }.or(change_broke);
         if let Some(why) = why {
             return Err(EngineError::Invalid(why));
         }
@@ -1884,7 +1850,7 @@ impl Fakes {
             folders: self.folders.clone(),
             secrets: self.secrets.clone(),
             sources: Arc::new(FakeSourceConnector(self.tasks.clone())),
-            before_build: crate::config::BeforeBuild::Off,
+            try_plans: false,
         }
     }
 }

@@ -269,7 +269,7 @@ impl Place {
             if crate::rubrics::RubricKind::of_path(path).is_some() {
                 out.extend(crate::rubrics::problems_of(path, text));
             } else if path != blueprint::BLUEPRINT_FILE && !config::is_file(path) && !instructions && skill_of(path).is_none() {
-                out.push(format!("a setup may not write \"{path}\". Fix: it holds blueprint.toml, project.toml, .claude/skills/<name>/<file>, .claude/rubrics/<judge|reviewer|retro>.md and .claude/orchestrator/<blueprint>.md."));
+                out.push(format!("a setup may not write \"{path}\". Fix: it holds blueprint.toml, project.toml, .claude/skills/<name>/<file>, .claude/rubrics/<reviewer|retro>.md and .claude/orchestrator/<blueprint>.md."));
             }
             out.extend(skills::credential_problems(text).into_iter().map(|p| format!("{path}: {p}")));
         }

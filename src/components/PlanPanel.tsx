@@ -6,19 +6,43 @@ import { Check, ClipboardList, Hand, RotateCcw } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { NoteDecision } from "@/components/Decisions";
+import { PlanTry } from "@/components/PlanTry";
 import { useActions } from "@/lib/actions";
 import { useBoard } from "@/lib/board";
 import { cn } from "@/lib/utils";
-import type { CardPage as Page, Codebase, ProofKind } from "@/lib/engine";
+import type { CardPage as Page, Codebase, CriterionPlan, ProofKind } from "@/lib/engine";
 
 export const PROOF_LABEL: Record<ProofKind, string> = {
-  ui: "UI",
-  performance: "Performance",
-  behaviour_or_data: "Behaviour or data",
-  none: "None",
+  ui: "Screenshot",
+  behaviour_or_data: "Test",
+  command: "Command",
+  none: "You",
 };
 
 const heading = "font-mono text-xs uppercase tracking-widest";
+
+/** What the plan names as one criterion's proof, in words. */
+function ProofOf({ link }: { link: CriterionPlan }) {
+  if (link.proof === "none") return <>You look at it at review{link.expect ? `: ${link.expect}` : ""}</>;
+  if (link.proof === "command")
+    return (
+      <>
+        Command: <code className="break-all font-mono text-xs">{link.command}</code>
+        {link.expect ? `. It must show: ${link.expect}` : ""}
+      </>
+    );
+  if (link.proof === "behaviour_or_data")
+    return link.test_file ? (
+      <>
+        Test: {link.test_name ? `"${link.test_name}" in ` : ""}
+        <code className="break-all font-mono text-xs">{link.test_file}</code>
+      </>
+    ) : (
+      <>The tests this card adds</>
+    );
+  const page = [link.recipe, link.page].filter(Boolean).join(" ");
+  return <>Screenshot{page ? `: ${page}` : ""}</>;
+}
 
 /** Where the plan says the card is built, and why. Changeable here until approval; undecided asks for a pick. */
 function PlanCodebaseRow({ page, changeable }: { page: Page; changeable: boolean }) {
@@ -58,7 +82,7 @@ function PlanCodebaseRow({ page, changeable }: { page: Page; changeable: boolean
   );
 }
 
-/** The plan as a document: summary, Proof kinds and PR grouping. Approving it is `PlanDecision`. */
+/** The plan as a document: summary, what proves each criterion and PR grouping. Approving it is `PlanDecision`. */
 export function PlanPanel({ page }: { page: Page }) {
   const { card, plan } = page;
   const actions = useActions();
@@ -143,20 +167,31 @@ export function PlanPanel({ page }: { page: Page }) {
           {links.length > 0 && (
             <div>
               <h4 className={cn(heading, "mb-1 text-muted-foreground")}>What proves each criterion</h4>
-              <ul className="text-sm">
+              <ul className="flex flex-col gap-2 text-sm">
                 {links.map((l) => (
-                  <li key={l.number}>
-                    {l.number}. {l.proof === "none" ? "No automatic proof: you judge it" : PROOF_LABEL[l.proof]}
-                    {l.recipe || l.page ? ` (${[l.recipe, l.page].filter(Boolean).join(" ")})` : ""}
+                  <li key={l.number} className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p>
+                        {l.number}. <Markdown inline text={page.criteria.find((c) => c.number === l.number)?.text ?? ""} />
+                      </p>
+                      <p className="text-muted-foreground">
+                        <ProofOf link={l} />
+                      </p>
+                    </div>
+                    {waiting && l.proof !== "none" && (
+                      <Button size="sm" variant="ghost" className="h-7 shrink-0 px-2" aria-label={`I will judge criterion ${l.number}`} onClick={() => void actions.judgeMyself(card.id, l.number)}>
+                        I will judge it
+                      </Button>
+                    )}
                   </li>
                 ))}
               </ul>
             </div>
           )}
           <div className={cn("grid gap-3 sm:grid-cols-2", split.length > 0 && "hidden")}>
-            <div>
-              <h4 className={cn(heading, "mb-1 text-muted-foreground")}>Proof kinds</h4>
-              <ul className="flex flex-wrap gap-1" aria-label="Proof kinds">
+            <div className={cn(links.length > 0 && "hidden")}>
+              <h4 className={cn(heading, "mb-1 text-muted-foreground")}>Proof</h4>
+              <ul className="flex flex-wrap gap-1" aria-label="Proof">
                 {plan.proof_kinds.map((k) => (
                   <li key={k}>
                     <Badge variant="secondary">{PROOF_LABEL[k]}</Badge>
@@ -188,7 +223,7 @@ export function PlanPanel({ page }: { page: Page }) {
         </>
       ) : planning && (
         <p className="text-sm text-muted-foreground">
-          No plan yet. The planning agent reads the repo and proposes the steps, the Proof kinds and which tickets share
+          No plan yet. The planning agent reads the repo and proposes the steps, what proves each criterion and which tickets share
           a pull request.
         </p>
       )}
@@ -206,7 +241,7 @@ export function PlanPanel({ page }: { page: Page }) {
             criterion at review.
           </p>
           <div className="flex flex-wrap items-center gap-2">
-            {(["ui", "behaviour_or_data", "performance"] as const).map((k) => (
+            {(["ui", "behaviour_or_data"] as const).map((k) => (
               <Button
                 key={k}
                 size="sm"
@@ -252,14 +287,14 @@ export function PlanDecision({ page }: { page: Page }) {
           <p className="text-sm">
             {split.length > 0
               ? "Approving creates these as sub-issues waiting for a plan, and this card is done when they are."
-              : "Approving sends the card on to be built with these Proof kinds."}{" "}
+              : "Approving sends the card on to be built, and proved as the plan says."}{" "}
             Denying keeps it where it is; the next plan is written with your note.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button
             size="sm"
-            disabled={busy || (split.length === 0 && page.plan_codebase?.codebase === null)}
+            disabled={busy || (split.length === 0 && page.plan_codebase?.codebase === null) || page.plan_try?.trying || (page.plan_try?.stops.length ?? 0) > 0}
             onClick={async () => {
               setBusy(true);
               await actions.approvePlan(card.id);
@@ -275,6 +310,7 @@ export function PlanDecision({ page }: { page: Page }) {
           )}
         </div>
       </div>
+      <PlanTry page={page} />
       {denying && (
         <NoteDecision
           id={`plan-deny-${card.id}`}

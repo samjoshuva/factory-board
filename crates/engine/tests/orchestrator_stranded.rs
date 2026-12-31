@@ -105,7 +105,7 @@ fn approved_cards_are_started_built_and_checked_with_no_orchestrator_turn() {
 #[test]
 fn a_failed_check_sends_the_work_back_and_stops_at_the_limit_with_no_orchestrator_turn() {
     let (fakes, mut engine) = board("[limits]\nconcurrency = 1\nretries = 1\n");
-    fakes.worktrees.script_check("cargo test", false, "error: broken");
+    fakes.worktrees.script_check("cargo test", false, "error: broken {run}");
     engine.dispatch(Command::SetLater { card: 8, later: true }).unwrap();
     builds(&fakes, 2);
 

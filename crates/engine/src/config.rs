@@ -68,30 +68,10 @@ pub struct ProjectConfig {
     pub autopilot: AutopilotSection,
     #[serde(default)]
     pub review: ReviewSection,
+    /// No longer used: a plan's proof is tried before it is approved. Read so that a file that has it
+    /// still opens.
     #[serde(default)]
-    pub readiness: ReadinessSection,
-}
-
-/// Whether the board waits for the Project to be ready before a Card's first build.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "lowercase")]
-pub enum BeforeBuild {
-    /// Try the Project, and hold a Card whose needs are not ready. The default.
-    #[default]
-    Hold,
-    /// Show the list and hold nothing.
-    Tell,
-    /// Try nothing unless a person asks.
-    Off,
-}
-
-/// `[readiness]`: what the board does about a Project that is not ready.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ReadinessSection {
-    /// Absent: what the board's own default is (`hold` in the app).
-    #[serde(default)]
-    pub before_build: Option<BeforeBuild>,
+    pub readiness: Option<serde_json::Value>,
 }
 
 /// What the reviewer of a checks phase with `review` is given besides the diff.
@@ -101,7 +81,7 @@ pub struct ReviewSection {
     /// The project's agentic end-to-end suite. The board runs it in the card's worktree before
     /// the reviewer starts; its exit status alone says whether it passed. May use `{db}` and `{card}`.
     pub e2e: Option<String>,
-    /// The model of the judge, the checklist scorer and the reviewer. They read and answer, so a
+    /// The model of the reviewer and of whoever reads a step's `check` lines. They read and answer, so a
     /// small one does: absent means `haiku`, not the model that builds.
     #[serde(default)]
     pub model: Option<String>,
@@ -331,7 +311,8 @@ pub struct Check {
 pub struct ProofSection {
     #[serde(default)]
     pub screenshot: Vec<ScreenshotRecipe>,
-    pub performance: Option<PerformanceRecipe>,
+    /// No longer used: the board takes no measurements. Read so that a file that has it still opens.
+    pub performance: Option<serde_json::Value>,
     /// Behaviour or data proof: a failing-first test plus a query or record count.
     pub behaviour: Option<BehaviourRecipe>,
 }
@@ -340,10 +321,10 @@ pub struct ProofSection {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BehaviourRecipe {
-    /// The test command. It runs against the base branch with the card's new test files on top
-    /// (it must fail), then in the card's worktree (it must pass). May use `{db}`, `{card}` and
-    /// `{files}`: the changed files matching `test_paths`, shell-quoted and space separated.
-    /// Without `{files}` the command runs as written.
+    /// How one test is run. It runs against the base branch with the card's new test files on top
+    /// (it must fail), then in the card's worktree (it must pass). May use `{db}` and `{card}`,
+    /// `{file}` for the test's file and `{name}` for its name, both quoted for the shell. Without
+    /// `{name}` the whole file is run. `{files}` is the same as `{file}`.
     pub test: String,
     /// Globs of test files; the card's changed files matching them are the failing-first tests.
     pub test_paths: Vec<String>,
@@ -416,28 +397,6 @@ fn default_themes() -> Vec<String> {
 }
 fn default_role() -> String {
     "member".into()
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct PerformanceRecipe {
-    /// A production build.
-    pub build: String,
-    pub run: String,
-    #[serde(default = "default_warmup")]
-    pub warmup: u32,
-    #[serde(default = "default_runs")]
-    pub runs: u32,
-    /// Unused, accepted so older files still load: the approved plan links criteria to Proof.
-    #[serde(default)]
-    pub criteria: Vec<u32>,
-}
-
-fn default_warmup() -> u32 {
-    1
-}
-fn default_runs() -> u32 {
-    5
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema)]
@@ -711,15 +670,6 @@ fn check_values(c: &ProjectConfig, text: &str) -> Vec<ConfigProblem> {
             ));
         }
     }
-    if let Some(p) = &c.proof.performance {
-        if p.runs < 3 {
-            out.push(problem(
-                locate(text, &["runs"]),
-                "performance proof needs at least 3 runs to report a median and spread. Fix: set runs to 3 or more.",
-            ));
-        }
-        out.extend(performance_problems(p, text));
-    }
     if let Some(b) = &c.proof.behaviour {
         if b.test.trim().is_empty() {
             out.push(problem(locate(text, &["test"]), "behaviour proof needs a test command. Fix: set `test` in [proof.behaviour]."));
@@ -730,10 +680,16 @@ fn check_values(c: &ProjectConfig, text: &str) -> Vec<ConfigProblem> {
                 "behaviour proof needs test_paths. Fix: list the globs of your test files, for example [\"tests/**\"].",
             ));
         }
-        if b.query.as_deref().is_some_and(|q| q.contains("{files}")) {
+        if b.query.as_deref().is_some_and(|q| ["{files}", "{file}", "{name}"].iter().any(|p| q.contains(p))) {
             out.push(problem(
                 locate(text, &["query"]),
-                "{files} only works in `test`, where it stands for the changed test files. Fix: remove it from `query`.",
+                "{files}, {file} and {name} only work in `test`, where they stand for the test to run. Fix: remove them from `query`.",
+            ));
+        }
+        if ["{files}", "{file}", "{name}"].iter().any(|p| b.test.contains(&format!("'{p}'")) || b.test.contains(&format!("\"{p}\""))) {
+            out.push(problem(
+                locate(text, &["test"]),
+                "{file} and {name} are quoted by the board. Fix: write them in `test` without quotes around them.",
             ));
         }
         if b.criteria.contains(&0) {
@@ -752,60 +708,6 @@ fn check_values(c: &ProjectConfig, text: &str) -> Vec<ConfigProblem> {
                 ),
             ));
         }
-    }
-    out
-}
-
-/// Words that start a dev server or a watcher: a measurement of those says nothing about production.
-fn is_dev_server_word(w: &str) -> bool {
-    matches!(w, "dev" | "serve" | "watch" | "--watch" | "-w" | "runserver" | "start:dev")
-        || w.starts_with("dev:")
-        || w.ends_with(":dev")
-}
-
-/// Why a command must not be measured, in plain words, or None.
-fn measuring_problem(command: &str) -> Option<&'static str> {
-    let words = command.split(|c: char| c.is_whitespace() || c == '&' || c == ';' || c == '|');
-    if words.filter(|w| !w.is_empty()).any(is_dev_server_word) {
-        return Some(
-            "uses a dev server, which is not what ships. Fix: measure the production build (for example `pnpm build`, then run the built output).",
-        );
-    }
-    let lower = command.to_lowercase();
-    let has_url = ["postgres://", "postgresql://", "mysql://", "mongodb://", "mongodb+srv://", "redis://"]
-        .iter()
-        .any(|s| lower.contains(s));
-    let mentions_db_var = lower.contains("database_url") || lower.contains("db_url") || lower.contains("pghost");
-    let private = command.contains("{db}") || command.contains("FACTORY_DB_NAME");
-    let names_prod = lower
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .any(|w| matches!(w, "prod" | "production" | "shared" | "staging"));
-    if names_prod || ((has_url || mentions_db_var) && !private) {
-        return Some(
-            "points at a shared or production database. Fix: use the card's private database, written as {db} (or $FACTORY_DB_NAME), for example `DATABASE_URL=postgres:///{db}`.",
-        );
-    }
-    None
-}
-
-fn performance_problems(p: &PerformanceRecipe, text: &str) -> Vec<ConfigProblem> {
-    let mut out = Vec::new();
-    for (key, value) in [("build", &p.build), ("run", &p.run)] {
-        let line = text
-            .lines()
-            .position(|l| l.trim_start().starts_with(key) && l.contains('='))
-            .map(|i| i + 1);
-        if value.trim().is_empty() {
-            out.push(problem(line, format!("performance proof needs a `{key}` command. Fix: set `{key}` in [proof.performance].")));
-        } else if let Some(why) = measuring_problem(value) {
-            out.push(problem(line, format!("`{key}` in [proof.performance] {why}")));
-        }
-    }
-    if p.warmup == 0 {
-        out.push(problem(
-            text.lines().position(|l| l.trim_start().starts_with("warmup")).map(|i| i + 1),
-            "performance proof needs at least 1 warm-up run, so a cold start is not counted. Fix: set warmup to 1 or more.",
-        ));
     }
     out
 }

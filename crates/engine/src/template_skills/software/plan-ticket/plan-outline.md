@@ -7,7 +7,7 @@ Steps:
 2. ...
 
 Proof, by acceptance criterion:
-1. Criterion text: proof kind (ui, performance, behaviour_or_data or none), and the check that shows it.
+1. Criterion text: test (file and name), screenshot (page), command (what to run and what it must print) or you (what to look at).
 2. ...
 
 Left out: what this plan deliberately does not do.
