@@ -31,7 +31,6 @@ import type {
   PhaseCommands,
   SecretStatus,
   Skill,
-  InstalledSkill,
   BlueprintOutline,
   CheckResult,
   BlueprintTemplate,
@@ -225,14 +224,6 @@ export function createMock() {
       w.steps.filter((s) => s.step.skills?.includes(name)).map((s) => `${w.name} / ${s.step.name}`),
     );
 
-  // --- Skills installed on this machine, which can be copied into the Project ---
-  type Installed = { name: string; invoked_as: string; source: string; content: string; files: string[] };
-  const installedSkills: Installed[] = [
-    { name: "review-diff", invoked_as: "review-diff", source: "~/.claude/skills", content: "---\nname: review-diff\ndescription: Review a change against the card's acceptance criteria before it ships\n---\n\nInstalled copy, differs from the Project's.\n", files: [] },
-    { name: "brandkit", invoked_as: "brandkit", source: "~/.claude/skills", content: "---\nname: brandkit\ndescription: Make a brand kit from a short brief\n---\n\n# Brand kit\n\nStart from the brief.\n", files: ["palette.md", "refs/fonts.md"] },
-    { name: "tdd", invoked_as: "mattpocock-skills:tdd", source: "plugin mattpocock-skills", content: "---\nname: tdd\ndescription: Test-driven development, one failing test at a time\n---\n\n# TDD\n\nRed, then green.\n", files: ["tests.md"] },
-    { name: "find-skills", invoked_as: "find-skills", source: "~/.agents/skills", content: "---\nname: find-skills\ndescription: Help find an installable skill\n---\n\nSearch first.\n", files: [] },
-  ];
   /** The names of the two agent places, from the default Blueprint when it has two steps. */
   const agentSteps = (): [string, string] => {
     const found = outlineOf(blueprintFile ?? defaultBlueprintFull()).blueprints.find((w) => w.is_default)?.steps;
@@ -1426,31 +1417,6 @@ export function createMock() {
         };
       }
       return delay([{ type: "orchestrator_instructions_saved", repo: _repo, blueprint }], 60);
-    },
-    installedSkills: async () =>
-      delay(
-        installedSkills
-          .map((i): InstalledSkill => ({
-            name: i.name,
-            invoked_as: i.invoked_as,
-            source: i.source,
-            description: frontMatter(i.content).description,
-            files: i.files,
-            in_project: skillFiles.has(i.name),
-          }))
-          .sort((a, b) => a.name.localeCompare(b.name)),
-        70,
-      ),
-    copySkill: async (_repo, name, source) => {
-      const wanted = name.trim().replace(/^\//, "");
-      const found = installedSkills.find((i) => (i.name === wanted || i.invoked_as === wanted) && (!source || i.source === source));
-      if (!found) throw new Error(`no skill "${wanted}" is installed on this machine. Fix: pick one from the list; nothing was copied.`);
-      if (skillFiles.has(found.name))
-        throw new Error(`this Project already has a skill named "${found.name}", so the installed one was not copied over it. Fix: keep the Project's, or delete or rename it first; nothing was changed.`);
-      const refused = skillProblems(found.content).filter((p) => p.includes("credential") || p.includes("empty"));
-      if (refused.length) throw new Error(`the skill "${found.name}" was not copied: ${refused.join(" ")}`);
-      skillFiles.set(found.name, { content: found.content, files: found.files.filter((f) => !f.includes("/")) });
-      return delay([{ type: "skill_copied", repo: _repo, name: found.name, files: found.files, skipped: [] }], 80);
     },
     openSkillFolder: async () => delay(undefined, 40),
     stepChange: async (_folder, edit) => {

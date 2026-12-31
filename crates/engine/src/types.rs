@@ -1663,12 +1663,6 @@ pub enum Command {
     /// Delete a skill's whole folder. Refused while a phase uses it, naming the phases, unless
     /// `even_if_used`.
     DeleteSkill { repo: String, name: String, even_if_used: bool },
-    /// Copy a skill installed on this machine into the project's `.claude/skills`, with its
-    /// supporting files. `name` is the installed skill's folder name or the name Claude Code
-    /// invokes it by; `source` picks one when several places hold that name. Never overwrites a
-    /// project skill of the same name (refused, nothing written) and refuses a skill holding
-    /// something that looks like a credential, without repeating it.
-    CopySkill { repo: String, name: String, source: Option<String> },
     /// The founder sends a Proving card to Review (the PR ready gate). With a criterion still
     /// pending or unproved this is refused unless `approve_unproved` is true; the approval is
     /// recorded on the timeline.
@@ -1784,8 +1778,6 @@ pub enum Event {
     /// The Orchestrator's instructions for a Blueprint were created or edited.
     OrchestratorInstructionsSaved { repo: String, #[serde(alias = "workflow")] blueprint: String },
     SkillDeleted { repo: String, name: String },
-    /// An installed skill was copied into the project. `skipped` lists files that are not text and were left out.
-    SkillCopied { repo: String, name: String, files: Vec<String>, skipped: Vec<String> },
     RunStarted { card: CardId, worktree: String, database: String, resumed: bool },
     /// One live line of the agent's progress.
     RunProgress { card: CardId, text: String },
@@ -1893,7 +1885,6 @@ impl Command {
             | Command::SaveSkill { repo, .. }
             | Command::SaveOrchestratorInstructions { repo, .. }
             | Command::DeleteSkill { repo, .. }
-            | Command::CopySkill { repo, .. }
             | Command::StartRun { repo, .. }
             | Command::RunChain { repo, .. }
             | Command::ResumeRun { repo, .. }

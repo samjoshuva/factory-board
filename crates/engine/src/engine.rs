@@ -23,8 +23,6 @@ pub struct Ports {
     pub clock: Arc<dyn Clock>,
     pub proof: Arc<dyn ProofFolder>,
     pub repo: Arc<dyn RepoFiles>,
-    /// The skills installed on this machine, which can be copied into a Project.
-    pub installed: Arc<dyn crate::ports::InstalledSkills>,
     pub worktrees: Arc<dyn Worktrees>,
     /// The board's own headless browser (UI proof without a capture command).
     pub browser: Arc<dyn crate::ports::Browser>,
@@ -997,7 +995,6 @@ impl Engine {
                 self.save_orchestrator_instructions(&repo, &blueprint, &text, previous)
             }
             Command::DeleteSkill { repo, name, even_if_used } => self.delete_skill(&repo, &name, even_if_used),
-            Command::CopySkill { repo, name, source } => self.copy_skill(&repo, &name, source.as_deref()),
             Command::SaveBlueprint { repo, text, previous } => {
                 let path = self.blueprint_path(&repo);
                 if self.read_blueprint_text(&repo)? != previous {

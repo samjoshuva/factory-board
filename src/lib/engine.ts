@@ -308,21 +308,6 @@ export interface BlueprintInstructions {
   problems: string[];
 }
 
-/** A skill installed on this machine that can be copied into the Project. */
-export interface InstalledSkill {
-  /** The folder name; what the copy is called in the Project. */
-  name: string;
-  /** How Claude Code invokes it, for example `plugin:name`. */
-  invoked_as: string;
-  /** Where it was found, in words. */
-  source: string;
-  description: string;
-  /** Its other files, copied with it. */
-  files: string[];
-  /** The Project already has a skill of this name: a copy is refused, never overwrites. */
-  in_project: boolean;
-}
-
 /** One step added or changed. Mirrors the engine's `StepEdit`. */
 export interface StepEdit {
   blueprint: string;
@@ -1105,11 +1090,6 @@ const tauriEngine = {
   /** Create (`previous` null) or edit a Blueprint's instructions. Rejects with a message that never repeats a secret. They steer the Orchestrator; they cannot widen what it may do. */
   saveOrchestratorInstructions: (repo: string, blueprint: string, text: string, previous: string | null) =>
     invoke("dispatch", { command: { type: "save_orchestrator_instructions", repo, blueprint, text, previous } }),
-  /** The skills installed on this machine (user folder, plugins), each saying whether the Project already has one of that name. */
-  installedSkills: (folder: string) => invoke<InstalledSkill[]>("installed_skills", { folder }),
-  /** Copy an installed skill into the Project with its supporting files. Rejects, writing nothing, when the Project has one of that name or the skill holds a credential (never repeated). */
-  copySkill: (repo: string, name: string, source: string | null) =>
-    invoke("dispatch", { command: { type: "copy_skill", repo, name, source } }),
   /** Open a skill's folder in the machine's editor or file manager. */
   openSkillFolder: (folder: string, name: string) => invoke<void>("open_skill_folder", { folder, name }),
   checkBlueprintText: (text: string) => invoke<string[]>("check_blueprint_text", { text }),

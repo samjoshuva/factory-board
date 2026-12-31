@@ -1714,38 +1714,6 @@ impl RepoFiles for FakeRepoFiles {
     }
 }
 
-/// Skills "installed on this machine": `put` adds one to a place.
-#[derive(Default)]
-pub struct FakeInstalledSkills {
-    entries: Mutex<Vec<(crate::ports::InstalledEntry, BTreeMap<String, String>)>>,
-}
-impl FakeInstalledSkills {
-    /// A skill named `name` found in `source`, invoked by its name, with these files.
-    pub fn put(&self, source: &str, name: &str, files: &[(&str, &str)]) {
-        self.put_as(source, name, name, files);
-    }
-    /// The same, invoked as `invoked_as` (for example `plugin:name`).
-    pub fn put_as(&self, source: &str, name: &str, invoked_as: &str, files: &[(&str, &str)]) {
-        let mut e = self.entries.lock().unwrap();
-        let id = format!("{source}/{name}#{}", e.len());
-        e.push((
-            crate::ports::InstalledEntry { id, source: source.into(), name: name.into(), invoked_as: invoked_as.into() },
-            files.iter().map(|(p, t)| (p.to_string(), t.to_string())).collect(),
-        ));
-    }
-}
-impl crate::ports::InstalledSkills for FakeInstalledSkills {
-    fn list(&self) -> Result<Vec<crate::ports::InstalledEntry>, EngineError> {
-        Ok(self.entries.lock().unwrap().iter().map(|(e, _)| e.clone()).collect())
-    }
-    fn files(&self, id: &str) -> Result<Vec<String>, EngineError> {
-        Ok(self.entries.lock().unwrap().iter().find(|(e, _)| e.id == id).map(|(_, f)| f.keys().cloned().collect()).unwrap_or_default())
-    }
-    fn read(&self, id: &str, path: &str) -> Result<Option<String>, EngineError> {
-        Ok(self.entries.lock().unwrap().iter().find(|(e, _)| e.id == id).and_then(|(_, f)| f.get(path).cloned()))
-    }
-}
-
 /// Pretend project folders. Every folder is a Git repository unless `set_folder` says otherwise;
 /// a folder not named does not exist only after `set_folder(.., ..)` has been used for others.
 #[derive(Default)]
@@ -1878,7 +1846,6 @@ pub struct Fakes {
     pub factory_store: Arc<InMemoryFactoryStore>,
     pub proof: Arc<InMemoryProofFolder>,
     pub repo: Arc<FakeRepoFiles>,
-    pub installed: Arc<FakeInstalledSkills>,
     pub worktrees: Arc<FakeWorktrees>,
     pub browser: Arc<FakeBrowser>,
     pub secrets: Arc<InMemorySecretStore>,
@@ -1897,7 +1864,6 @@ impl Fakes {
             store,
             proof: Arc::default(),
             repo: Arc::default(),
-            installed: Arc::default(),
             worktrees: Arc::default(),
             browser: Arc::default(),
             secrets: Arc::default(),
@@ -1913,7 +1879,6 @@ impl Fakes {
             clock: Arc::new(FixedClock(now)),
             proof: self.proof.clone(),
             repo: self.repo.clone(),
-            installed: self.installed.clone(),
             worktrees: self.worktrees.clone(),
             browser: self.browser.clone(),
             folders: self.folders.clone(),

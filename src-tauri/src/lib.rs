@@ -24,7 +24,6 @@ mod process_tree;
 mod orchestrator;
 mod platform;
 mod proof_folder;
-mod installed_skills;
 pub mod repo_files;
 mod sync;
 mod updates;
@@ -79,7 +78,6 @@ pub fn run() {
             std::thread::spawn(keychain::forget_github_token);
             app.manage(Arc::new(clone::CloneJob::default()));
             ports.repo = Arc::new(repo_files::FsRepoFiles);
-            ports.installed = Arc::new(installed_skills::FsInstalledSkills::new());
             ports.clock = Arc::new(SystemClock);
             let runner = Arc::new(ClaudeRunner::with_sandbox(agent_sandbox::DockerSandbox::from_env(dir.join("sandboxes"), app.path().resource_dir().ok())));
             ports.agent = runner.clone();
@@ -196,7 +194,6 @@ pub fn run() {
             commands::project::command_approvals,
             commands::project::skills,
             commands::project::orchestrator_instructions,
-            commands::project::installed_skills,
             commands::project::open_skill_folder,
             commands::project::secrets,
             commands::project::default_clone_parent,
