@@ -15,7 +15,7 @@ import { GettingStarted, useGettingStarted } from "@/components/GettingStarted";
 import { NeedsYouList } from "@/components/NeedsYouList";
 import { useBoard } from "@/lib/board";
 import { repoForRun, useRepoFolder } from "@/lib/repoFolder";
-import { navigate, openCard } from "@/lib/route";
+import { openCard } from "@/lib/route";
 import { prefetchCardPage } from "@/lib/useCardPage";
 import { useDensity, type Density } from "@/lib/prefs";
 import { focusCapture, useQueue, useUi } from "@/lib/ui";

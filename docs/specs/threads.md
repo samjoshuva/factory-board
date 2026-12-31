@@ -108,14 +108,14 @@ The guard is unchanged: `gates::guard`, the canary before every run, credentials
 
 ### Board tools a Thread holds
 
-- The Orchestrator's tools that read and direct: `read_board`, `read_card`, `read_stuck`, `start_worker`, `resume_worker`, `draft_plan`, `run_proving`, `hold_back`, `record_lesson`.
+- The Orchestrator's tools that read and direct: `read_board`, `read_card`, `start_worker`, `resume_worker`, `draft_plan`, `run_proving`, `record_lesson`.
 - New: `capture_idea`, `draft_criteria`, `reorder`, `set_later`, `stop_worker`, `propose`.
 
 Every limit the engine puts on the Orchestrator (blockers, slots, caps, retries) applies here too.
 
 ### The Orchestrator
 
-It stays what it is: the agent that works unattended, off by default. Its notes and questions show in one pinned Thread, and the panel beside the board shows whichever Thread is open. Standing instructions become a list the person edits, or adds to by saying "from now on". Instructions already saved move to that list.
+It stays what it is: the agent that works unattended, off by default. Its questions show in one pinned Thread, and the panel beside the board shows whichever Thread is open. Standing instructions become a list the person edits, or adds to by saying "from now on". Instructions already saved move to that list.
 
 ### Runs
 

@@ -13,8 +13,6 @@ use crate::SourceChoice;
 pub const FACTORY_FILE: &str = ".factory/factory.toml";
 /// Where the Blueprints file is, relative to the home. The old place (`blueprint.toml` at the root) is still read.
 pub const FACTORY_BLUEPRINT_FILE: &str = ".factory/blueprint.toml";
-/// Where Orchestrator instructions are. The old place (`.claude/orchestrator`) is still read.
-pub const FACTORY_INSTRUCTIONS_DIR: &str = ".factory/orchestrator";
 
 /// One Codebase as the Factory file lists it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -174,29 +172,6 @@ impl crate::Engine {
             FACTORY_BLUEPRINT_FILE
         } else {
             crate::blueprint::BLUEPRINT_FILE
-        }
-    }
-
-    /// The Orchestrator instructions of a Blueprint: `.factory/orchestrator/`, else the old folder.
-    pub(crate) fn read_instructions_text(&self, repo: &str, blueprint: &str) -> Result<Option<String>, crate::EngineError> {
-        let name = crate::orchestrator::instructions::file_name(blueprint);
-        match self.ports.repo.read(self.home_for(repo), &format!("{FACTORY_INSTRUCTIONS_DIR}/{name}"))? {
-            Some(t) => Ok(Some(t)),
-            None => self.ports.repo.read(repo, &crate::orchestrator::instructions::path_for(blueprint)),
-        }
-    }
-
-    /// Where a change to a Blueprint's instructions goes; the same rule as [`Self::blueprint_path`].
-    pub(crate) fn instructions_path(&self, repo: &str, blueprint: &str) -> String {
-        let name = crate::orchestrator::instructions::file_name(blueprint);
-        let new = format!("{FACTORY_INSTRUCTIONS_DIR}/{name}");
-        let old = crate::orchestrator::instructions::path_for(blueprint);
-        let home = self.home_for(repo);
-        let there = |p: &str| self.ports.repo.exists(home, p).unwrap_or(false);
-        if there(&new) || (!there(&old) && there(FACTORY_FILE)) {
-            new
-        } else {
-            old
         }
     }
 }

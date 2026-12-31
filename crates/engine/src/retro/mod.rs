@@ -692,13 +692,14 @@ impl Engine {
     fn set_step_skill(&mut self, next: &mut BoardState, repo: &str, at: &StepRef, skill: &str, take_out: bool) -> Result<(), EngineError> {
         let file = self.project_blueprints(repo)?;
         let step = file.blueprints.get(&at.blueprint).and_then(|b| b.steps.iter().find(|s| s.name == at.step));
-        let mut step = step.cloned().ok_or_else(|| EngineError::Invalid("the step is no longer there.".into()))?;
-        step.skills.retain(|s| s != skill);
+        let gone = || EngineError::Invalid("the step is no longer there.".into());
+        let mut skills = step.ok_or_else(gone)?.skills.clone();
+        skills.retain(|s| s != skill);
         if !take_out {
-            step.skills.push(skill.to_string());
+            skills.push(skill.to_string());
         }
-        let edit = crate::StepEdit { blueprint: at.blueprint.clone(), original: Some(at.step.clone()), after: None, step };
-        let crate::StepChange { before, after } = self.step_change(repo, &edit)?;
+        let before = self.read_blueprint_text(repo)?;
+        let after = crate::step_edit::set_skills(before.as_deref().unwrap_or(crate::blueprint::DEFAULT_BLUEPRINT), &at.blueprint, &at.step, &skills).ok_or_else(gone)?;
         self.apply(next, crate::Command::SaveBlueprint { repo: repo.to_string(), text: after, previous: before })?;
         Ok(())
     }

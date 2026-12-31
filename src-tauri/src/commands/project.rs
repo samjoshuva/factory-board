@@ -41,11 +41,6 @@ pub fn read_config(engine: State<AppEngine>, folder: String) -> Result<ConfigFil
 }
 
 #[tauri::command(async)]
-pub fn check_config(engine: State<AppEngine>, text: String) -> Vec<String> {
-    engine.lock().config_problems(&text)
-}
-
-#[tauri::command(async)]
 pub fn config_outline_of(engine: State<AppEngine>, text: String) -> factory_board_engine::ConfigOutline {
     engine.lock().config_outline_of(&text)
 }
@@ -66,31 +61,11 @@ pub fn read_blueprint(engine: State<AppEngine>, folder: String) -> Result<Config
 }
 
 #[tauri::command(async)]
-pub fn blueprint_outline(engine: State<AppEngine>, folder: String) -> factory_board_engine::BlueprintOutline {
-    engine.lock().blueprint_outline(folder.trim())
-}
-
-#[tauri::command(async)]
 pub fn blueprint_outline_of(engine: State<AppEngine>, text: String, folder: Option<String>) -> factory_board_engine::BlueprintOutline {
     match folder.as_deref().map(str::trim).filter(|f| !f.is_empty()) {
         Some(folder) => engine.lock().blueprint_outline_in(folder, &text),
         None => engine.lock().blueprint_outline_of(&text),
     }
-}
-
-#[tauri::command(async)]
-pub fn step_reshape(engine: State<AppEngine>, folder: String, blueprint: String, step: String, how: factory_board_engine::StepMove) -> Result<factory_board_engine::StepChange, String> {
-    engine.lock().step_reshape(folder.trim(), &blueprint, &step, how).map_err(|e| e.to_string())
-}
-
-#[tauri::command(async)]
-pub fn checks_change(engine: State<AppEngine>, folder: String, blueprint: String, pick: factory_board_engine::blueprint::AgentPick) -> Result<factory_board_engine::StepChange, String> {
-    engine.lock().checks_change(folder.trim(), &blueprint, &pick).map_err(|e| e.to_string())
-}
-
-#[tauri::command(async)]
-pub fn step_change(engine: State<AppEngine>, folder: String, edit: factory_board_engine::StepEdit) -> Result<factory_board_engine::StepChange, String> {
-    engine.lock().step_change(folder.trim(), &edit).map_err(|e| e.to_string())
 }
 
 #[tauri::command(async)]
@@ -197,13 +172,6 @@ mod link_tests {
 #[tauri::command(async)]
 pub fn skills(engine: State<AppEngine>, folder: String) -> Result<Vec<factory_board_engine::Skill>, String> {
     engine.lock().skills(folder.trim()).map_err(|e| e.to_string())
-}
-
-/// The Orchestrator's instructions for each Blueprint of the Project. Create and edit them with
-/// the `save_orchestrator_instructions` command through `dispatch`.
-#[tauri::command(async)]
-pub fn orchestrator_instructions(engine: State<AppEngine>, folder: String) -> Result<Vec<factory_board_engine::BlueprintInstructions>, String> {
-    engine.lock().orchestrator_instructions(folder.trim()).map_err(|e| e.to_string())
 }
 
 /// Open a skill's folder in the machine's file manager or default editor. The engine names the

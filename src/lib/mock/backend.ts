@@ -1,5 +1,4 @@
 import softwareToml from "../../../crates/engine/src/software.toml?raw";
-import { applyChecker, applyStep, reshapeStep } from "@/lib/mock/stepEdit";
 import { outlineFlows, readFlows, writeFlows } from "@/lib/mock/blueprintFile";
 import planTicket from "../../../crates/engine/src/template_skills/software/plan-ticket/SKILL.md?raw";
 import triageBug from "../../../crates/engine/src/template_skills/software/triage-bug/SKILL.md?raw";
@@ -40,7 +39,6 @@ import type {
   TimelineKind,
   RunSummary,
   PlanTry,
-  TriedFault,
 } from "../engine";
 import { configEdit, configOutline } from "@/lib/mock/config";
 import { createSetup } from "./setup";
@@ -113,11 +111,9 @@ type TemplateSkill = [string, string, string[]];
 const LOCAL_ID_BASE = 1_000_000_000_000;
 
 export function createMock() {
-  // `?demo=empty` starts from an empty board, to see the first-visit state.
-  const demoFlag = new URLSearchParams(location.search).get("demo");
-  // `?demo=newfactory` is a first visit with a new-factory draft part way.
-  // `?demo=noagent` and `?demo=agentsignedout` are one on a computer where Claude Code is not ready.
-  const empty = ["empty", "newfactory", "noagent", "agentsignedout"].includes(demoFlag ?? "");
+  // The demo's states: `?demo=empty` (a first visit), `codebases`, `dpaperwork` and `error`.
+  const demo = new URLSearchParams(location.search).get("demo");
+  const empty = demo === "empty";
   // The first visit has no project either, whatever an earlier visit chose.
   if (empty) {
     writePref("factory-board.repo-folder", "");
@@ -129,7 +125,7 @@ export function createMock() {
   let nextId = seed.nextId;
   // `?demo=dpaperwork`: work comes from a pretend Project's Tasks. One card's Task is gone, one
   // captured thought shares a Task's name, and finished cards show what was posted.
-  const demoTasks = new URLSearchParams(location.search).get("demo") === "dpaperwork";
+  const demoTasks = demo === "dpaperwork";
   const demoProject = { kind: "dpaperwork" as const, address: "https://tasks.example/api/workspaces/demo/mcp", project_id: "web", project_name: "Acme web" };
   let sourceChoice: SourceChoice = demoTasks ? demoProject : { kind: "github" };
   let statusWrites = true;
@@ -155,22 +151,12 @@ export function createMock() {
   /** Null when the Project has no project.toml: a first visit (`?demo=empty`). */
   let projectFile: string | null = empty ? null : demoConfig;
 
-  // `?demo=usagelimit`: Claude's usage limit stopped the agents for another two hours.
-  let usage: UsageView = { pause: null, held: [] };
-  if (new URLSearchParams(location.search).get("demo") === "usagelimit") {
-    const stopped = [...recs.values()].filter((r) => (r.card.phase === "Build" && !readyOrder.includes(r.card.id)) || r.card.phase === "Checks").slice(0, 2);
-    for (const r of stopped) {
-      r.card.status = "idle";
-      r.timeline.push({ delivered: false, at: nowSec() - 900, kind: { type: "usage_limit" }, text: "Paused: Claude's usage limit was reached. It carries on by itself when the limit resets." });
-    }
-    usage = { pause: { since: nowSec() - 900, until: nowSec() + 7200, exact: true }, held: stopped.map((r) => r.card.id) };
-  }
+  const usage: UsageView = { pause: null, held: [] };
 
   /** Null until the demo saves one: the board then uses its built-in blueprint. */
   let blueprintFile: string | null = null;
 
   // --- Orchestrator instructions: one file per Blueprint, kept in the Project ---
-  const instructionFiles = new Map<string, string>();
 
   // --- Skills: folders with a SKILL.md, kept in the Project ---
   const skillFiles = new Map<string, { content: string; files: string[] }>(
@@ -226,40 +212,15 @@ export function createMock() {
     const found = outlineOf(blueprintFile ?? defaultBlueprintFull()).blueprints.find((w) => w.is_default)?.steps;
     return found?.length === 2 ? [found[0].step.name, found[1].step.name] : ["Plan", "Build"];
   };
-  // `?demo=blueprints` adds a second Blueprint ("docs") with its own columns and cards, and one card
-  // whose labels match both Blueprints (refused, but visible in every Inbox).
-  const demoBlueprints = new URLSearchParams(location.search).get("demo") === "blueprints";
-  const docsCards = new Set<number>();
-  const conflictCards = new Set<number>();
-  const DOCS_COLUMNS: { name: string; step: StepType | null; plan: boolean; phase: string }[] = [
-    { name: "Inbox", step: null, plan: false, phase: "Inbox" },
-    { name: "Draft", step: "agent", plan: false, phase: "Draft" },
-    { name: "Legal check", step: "task", plan: false, phase: "Legal check" },
-    { name: "Review", step: "approval", plan: false, phase: "Review" },
-    { name: "Done", step: null, plan: false, phase: "Done" },
-  ];
-  const CONFLICT_REASON =
-    'this card\'s labels match more than one blueprint ("docs" and "software"). Fix: remove one of those labels from the issue.';
   const TEMPLATES = [
     { id: "software", name: "Software", summary: "Build a small fix straight away or plan the rest first, prove it with checks, review it and merge the pull request.", text: softwareToml, skills: [["plan-ticket", planTicket, ["plan-outline.md"]], ["triage-bug", triageBug, []], ["build-ticket", buildTicket, []]] as TemplateSkill[] },
   ];
-  /** The built-in Blueprint, or that plus a second one for `?demo=blueprints`. */
+  /** The built-in Blueprint. */
   const defaultBlueprintFull = (): string => {
     const file = readFlows(softwareToml);
     file.default = "software";
     // The demo project does not hold the Template's skills, so its steps name none.
     for (const step of file.blueprints.software.steps) delete step.skills;
-    if (new URLSearchParams(window.location.search).get("demo") === "blueprints") {
-      file.blueprints.docs = {
-        labels: ["docs"],
-        deliver: "folder",
-        checker: null,
-        steps: [
-          { name: "Draft", do: "Write the first draft from the brief.", skills: ["write-article"] },
-          { name: "Legal check", who: "you", do: "Ask legal to read the terms and reply on the card." },
-        ],
-      };
-    }
     return writeFlows(file);
   };
   /** The outline of a file, with what only this board knows of each step's skills. */
@@ -292,9 +253,6 @@ export function createMock() {
   /** Names a started card still holds from an older version of the file, and the place they stood for. */
   const retired = new Map<string, Place>();
   const ph = (c: Pick<Card, "id" | "phase" | "waiting">): Place => {
-    if (docsCards.has(c.id) || conflictCards.has(c.id)) {
-      return c.phase === "Inbox" ? "inbox" : c.phase === "Draft" ? "building" : c.phase === "Review" ? "review" : "shipped";
-    }
     if (c.waiting) return "ready";
     return columnDefs().find((d) => d.name === c.phase)?.place ?? retired.get(c.phase) ?? "inbox";
   };
@@ -332,7 +290,6 @@ export function createMock() {
     if (!r) throw new Error(`Card #${id} does not exist on this board`);
     return r;
   };
-  const folderDemo = new URLSearchParams(location.search).get("demo") === "folder";
   const log = (r: Rec, kind: TimelineKind, text: string, delivered = true) => {
     r.timeline.push({ at: nowSec(), kind, text, delivered });
   };
@@ -383,7 +340,7 @@ export function createMock() {
   };
   const cards = () => [...recs.values()].map((r) => r.card);
   // `?demo=codebases`: one Factory, two Codebases. Each card is built in one; the first by default.
-  const demoCodebases = new URLSearchParams(location.search).get("demo") === "codebases";
+  const demoCodebases = demo === "codebases";
   const codebaseList: Codebase[] = demoCodebases
     ? [
         { name: "api", folder: "/demo/acme-api", git: true, owns: "the HTTP API, the database and its migrations" },
@@ -398,20 +355,6 @@ export function createMock() {
   /** What each plan says about its card's Codebase: the folder (null when it could not tell), why, and its Question. */
   const planCodebase = new Map<number, { folder: string | null; reason: string; question: number | null }>();
   const codebaseNames = (list: Card[]) => Object.fromEntries(list.flatMap((c) => { const cb = codebaseOf(c.id); return cb ? [[c.id, cb.name]] : []; }));
-  if (demoBlueprints) {
-    const writing = create({ title: "Write the onboarding guide", kind: "idea", status: "idle", phase: "inbox" });
-    const drafting = create({ title: "Draft the release notes", kind: "idea", status: "idle", phase: "inbox" });
-    drafting.card.phase = "Draft";
-    const review = create({ title: "Edit the pricing page copy", kind: "idea", status: "idle", phase: "inbox" });
-    review.card.phase = "Review";
-    const legal = create({ title: "Review the pricing terms", kind: "idea", status: "idle", phase: "inbox" });
-    legal.card.phase = "Legal check";
-    docsCards.add(legal.card.id);
-    const both = create({ title: "Tidy the changelog", kind: "idea", status: "idle", phase: "inbox" });
-    [writing, drafting, review].forEach((r) => docsCards.add(r.card.id));
-    conflictCards.add(both.card.id);
-  }
-
   // A running card keeps reporting progress, so the activity panel has something live to show.
   const progress = [
     "Editing src/components/Onboarding.tsx.",
@@ -429,8 +372,6 @@ export function createMock() {
     tick += 1;
   }, 7000);
 
-  /** A docs card sitting in the person's own step: the agent and the Orchestrator never move it on. */
-  const taskOf = (c: Card) => (docsCards.has(c.id) && c.phase === "Legal check" ? { phase: c.phase, instructions: "Ask legal to read the terms and reply on the card." } : null);
   /** Questions the demo Orchestrator asked; a Worker's go to the Orchestrator, which answers them itself. */
   const questions: Question[] = [];
   const sinceMap = (list: Card[]) => Object.fromEntries(list.map((c) => [c.id, sinceOf(get(c.id))]));
@@ -443,7 +384,7 @@ export function createMock() {
       list.forEach((c) => taken.add(c.id));
       return list;
     };
-    const needs_you = pick((c) => c.status === "needs_you" || taskOf(c) !== null);
+    const needs_you = pick((c) => c.status === "needs_you");
     const failed = pick((c) => c.status === "failed");
     const inbox_ideas = pick((c) => ph(c) === "inbox" && c.kind === "idea" && c.status === "idle");
     const ready = readyOrder.map((id) => recs.get(id)!.card).filter((c) => !taken.has(c.id) && ph(c) === "ready");
@@ -591,7 +532,7 @@ export function createMock() {
   });
 
   // Several Factories: each keeps its own Cards. Opening one puts its board in place of the open
-  // one's; nothing is shared. `?demo=factories` has a second Factory with a board of its own.
+  // one's; nothing is shared.
   const boards = new Map<string, { recs: [number, Rec][]; readyOrder: number[]; nextId: number }>();
   const switchBoard = (from: string, to: string, fresh = false) => {
     boards.set(from, { recs: [...recs], readyOrder: [...readyOrder], nextId });
@@ -601,35 +542,15 @@ export function createMock() {
     readyOrder = [...next.readyOrder];
     nextId = next.nextId;
   };
-  if (demoFlag === "factories") {
-    // The second Factory's board, made now and put aside until it is opened.
-    const home = { recs: [...recs], readyOrder: [...readyOrder], nextId };
-    recs.clear();
-    readyOrder = [];
-    nextId = 8000;
-    create({ title: "Write the pricing page article", kind: "idea", status: "idle", phase: "inbox" });
-    create({ title: "Find questions people ask about issue trackers", kind: "ticket", status: "idle", phase: "ready" });
-    create({ title: "Publish the getting-started article", kind: "ticket", status: "idle", phase: "shipped" });
-    boards.set("factory-2", { recs: [...recs], readyOrder: [...readyOrder], nextId });
-    recs.clear();
-    home.recs.forEach(([k, v]) => recs.set(k, v));
-    readyOrder = home.readyOrder;
-    nextId = home.nextId;
-  }
-
   // The new-factory flow: the draft, read into files and commands, and nothing written before Create.
   const factories = createFactories({
     switchBoard,
-    several: demoFlag === "factories",
     templates: TEMPLATES.map((x) => ({ id: x.id, text: x.text, skills: x.skills.map(([name, text]) => ({ name, text })) })),
     way: setup.way,
     defaultConfig: demoConfig,
     empty,
     // Creating writes the first Codebase's files into the demo board and approves what was shown.
     write: writeProjectFile,
-    // Read when asked: the repo list is made further down, and follows the demo's sign-in.
-    repos: () => repos.list(),
-    login: "samjoshuva",
     // Creating makes the chosen Source the demo board's.
     useSource: (choice) => {
       sourceChoice = choice;
@@ -637,26 +558,14 @@ export function createMock() {
     },
   });
 
-  // A waiting plan's proof is tried first: 1.5 seconds here. `?demo=notready`: the project has no
-  // screenshot recipe and a Check fails on main, so a plan with a UI criterion cannot be approved.
-  const notReady = new URLSearchParams(location.search).get("demo") === "notready";
+  // A waiting plan's proof is tried first: 1.5 seconds here, and nothing stops it.
   const triedAt = new Map<number, number>();
   const planTry = (r: Rec): PlanTry | null => {
     if (r.plan?.state !== "proposed" || (r.plan.split?.length ?? 0) > 0) return null;
     const at = triedAt.get(r.card.id);
     if (at === undefined) triedAt.set(r.card.id, Date.now());
     if (at === undefined || Date.now() - at < 1500) return { trying: true, base: "main", stops: [], shown: [] };
-    const recipe: TriedFault = {
-      fault: { cause: "setup", source: "screenshot recipe", key: "proof:screenshot-recipe:setup", reason: "The Codebase file has no [[proof.screenshot]] recipe. Fix: add one in Settings." },
-      needs: "ui",
-      output: "",
-    };
-    const check: TriedFault = {
-      fault: { cause: "setup", source: "Check lint", key: "check:lint:base", reason: "`pnpm lint` fails on main already, before anything is changed." },
-      needs: null,
-      output: "src/export.ts\n  12:3  error  'rows' is never used\n\n1 problem",
-    };
-    return { trying: false, base: "main", stops: notReady && r.plan.proof_kinds.includes("ui") ? [recipe] : [], shown: notReady ? [check] : [] };
+    return { trying: false, base: "main", stops: [], shown: [] };
   };
 
   const engine: Engine = {
@@ -679,11 +588,6 @@ export function createMock() {
         r.run = { ...run, state: "completed", discardable: true };
         ledger.push({ card, at: nowSec(), kind: "build", cost: 0.35, turns: 13, secs: 4 });
         log(r, { type: "run_ended" }, "The build finished cleanly.");
-        if (folderDemo) {
-          const v = { id: `v${(r.versions?.length ?? 0) + 1}`, at: nowSec(), label: "After a run" };
-          (r.versions ??= []).push(v);
-          log(r, { type: "version_kept" }, `Version ${v.id} kept: the run changed the folder`);
-        }
         place(r, "proving", "idle");
         log(r, { type: "moved", from: nm("building"), to: nm("proving"), by: "agent" }, `Moved from ${nm("building")} to ${nm("proving")} by the agent.`);
         // The Checks follow the build by themselves.
@@ -783,13 +687,7 @@ export function createMock() {
       return delay(undefined);
     },
     completeTask: async (card) => {
-      const r = get(card);
-      const task = taskOf(r.card);
-      if (!task) throw new Error(`Card #${card} is not in a person's task. Fix: only a card waiting on a task can be marked done.`);
-      const to = "Bank statement";
-      r.card.phase = to;
-      log(r, { type: "task_done", phase: task.phase }, `You marked the task in ${task.phase} done. Moved to ${to}.`);
-      return delay(undefined, 60);
+      throw new Error(`Card #${card} is not in a person's task. Fix: only a card waiting on a task can be marked done.`);
     },
     useCurrentBlueprint: async (card) => {
       const r = get(card);
@@ -868,11 +766,6 @@ export function createMock() {
         if (q && q.answer === null) q.withdrawn = true;
         planCodebase.set(card, { folder, reason: "You chose it.", question: null });
       }
-      return delay(undefined, 60);
-    },
-    addCodebase: async (codebase) => {
-      if (codebaseList.some((c) => c.folder === codebase.folder)) throw new Error(`${codebase.folder} is already a Codebase of this Factory.`);
-      codebaseList.push(codebase);
       return delay(undefined, 60);
     },
     setCardCaps: async (card, costCents, maxTurns) => {
@@ -983,14 +876,8 @@ export function createMock() {
       }
       return delay([{ type: "pull_request_merged" }]);
     },
-    restoreVersion: async (card, _repo, version) => {
-      const r = get(card);
-      const list = (r.versions ??= []);
-      if (!list.some((v) => v.id === version)) throw new Error(`Card #${card} has no version ${version}. Fix: pick one from its list of versions.`);
-      if (r.card.status === "running") throw new Error(`Card #${card} is running. Fix: stop it before restoring a version.`);
-      list.push({ id: `v${list.length + 1}`, at: nowSec(), label: `Before restoring ${version}` });
-      log(r, { type: "version_restored" }, `Restored version ${version}. Every version is still kept.`);
-      return delay(undefined);
+    restoreVersion: async (card) => {
+      throw new Error(`Card #${card} has no earlier versions in the demo.`);
     },
     saveToFolder: async (card, _repo, folder, overwrite) => {
       const r = get(card);
@@ -1019,12 +906,11 @@ export function createMock() {
       const r = get(card);
       const page: CardPage = pageOf(r);
       page.run = r.run ?? (r.card.status === "running" ? { state: "running", resumable: true, has_worktree: true, discardable: false, reason: null, brief: null } : null);
-      page.task = taskOf(r.card);
       page.lapse = lapses.get(card) ?? null;
       page.result = results.get(card) ?? null;
       page.moves = movesOf(r);
       const flows = outlineOf(blueprintFile ?? defaultBlueprintFull()).blueprints;
-      const flow = docsCards.has(card) ? flows.find((w) => w.name === "docs") : flows.find((w) => w.is_default);
+      const flow = flows.find((w) => w.is_default);
       const known = knowledge();
       page.knowledge =
         known.context_on && r.card.origin.source === "dpaperwork"
@@ -1185,28 +1071,13 @@ export function createMock() {
       return delay(undefined);
     },
     readConfig: async () => delay({ text: projectFile ?? demoConfig, on_disk: projectFile !== null, path: "project.toml", ignored: null }, 80),
-    checkBlueprint: async () =>
-      delay(
-        new URLSearchParams(window.location.search).get("demo") === "badblueprint"
-          ? 'blueprint "bug": the board cannot show named proof files yet.'
-          : null,
-        30,
-      ),
+    checkBlueprint: async () => delay(null, 30),
     configOutlineOf: async (text) => delay(configOutline(text), 30),
     editConfigText: async (text, change) => delay(configEdit(text, change), 30),
-    checkConfig: async (text) => delay(/\[repo\][^[]*base_branch\s*=/.test(text) ? [] : ["[repo] needs a base_branch. Fix: add base_branch = \"main\" under [repo]."], 30),
     readBlueprint: async () => delay({ text: blueprintFile ?? defaultBlueprintFull(), on_disk: blueprintFile !== null, path: "blueprint.toml", ignored: null }, 80),
     blueprintOutlineOf: async (text) => delay({ ...outlineOf(text), on_disk: true }, 30),
     blueprintTemplates: async () =>
       delay<BlueprintTemplate[]>(TEMPLATES.map((t) => { const w = outlineFlows(t.text).blueprints[0]; return { id: t.id, name: t.name, summary: t.summary, steps: w.steps, deliver: w.deliver, skills: t.skills.map(([n]) => n) }; }), 30),
-    blueprintOutline: async () => {
-      const bad = new URLSearchParams(window.location.search).get("demo") === "badblueprint";
-      const out = outlineOf(blueprintFile ?? defaultBlueprintFull());
-      return delay(
-        bad ? { ...out, problems: ['blueprint "bug": the board cannot show named proof files yet.'] } : out,
-        80,
-      );
-    },
     skills: async () =>
       delay(
         [...skillFiles.entries()]
@@ -1238,7 +1109,7 @@ export function createMock() {
         for (const r of recs.values()) {
           const at = ph(r.card);
           if (at === "inbox" || at === "shipped") continue;
-          const update = r.blueprintUpdate ?? { blueprint: "software", lands_in: r.card.phase, changed_skills: [], instructions_changed: false };
+          const update = r.blueprintUpdate ?? { blueprint: "software", lands_in: r.card.phase, changed_skills: [] };
           if (!update.changed_skills.includes(name)) update.changed_skills = [...update.changed_skills, name].sort();
           r.blueprintUpdate = update;
         }
@@ -1253,59 +1124,7 @@ export function createMock() {
       skillFiles.delete(name);
       return delay([{ type: "skill_deleted", repo: _repo, name }], 60);
     },
-    orchestratorInstructions: async () =>
-      delay(
-        outlineOf(blueprintFile ?? defaultBlueprintFull()).blueprints.map((w) => {
-          const content = instructionFiles.get(w.name) ?? null;
-          return {
-            blueprint: w.name,
-            path: `.claude/orchestrator/${w.name.toLowerCase().replace(/[^a-z0-9_-]+/g, "-")}.md`,
-            content,
-            problems: content ? skillProblems(content).filter((p) => p.includes("credential")) : [],
-          };
-        }),
-        70,
-      ),
-    saveOrchestratorInstructions: async (_repo, blueprint, text, previous) => {
-      if (!outlineOf(blueprintFile ?? defaultBlueprintFull()).blueprints.some((w) => w.name === blueprint))
-        throw new Error(`this Project has no blueprint "${blueprint}". Fix: pick one from the Blueprints page; nothing was changed.`);
-      const current = instructionFiles.get(blueprint);
-      if (previous === null && current !== undefined)
-        throw new Error(`the blueprint "${blueprint}" already has instructions. Fix: edit those instead; nothing was changed.`);
-      if (previous !== null && current !== previous)
-        throw new Error(`the instructions for "${blueprint}" changed on disk since you opened them. Fix: reload them, then make your edit again.`);
-      const refused = skillProblems(text).filter((p) => p.includes("credential"));
-      if (refused.length) throw new Error(`the instructions for "${blueprint}" were not saved: ${refused.join(" ")}`);
-      instructionFiles.set(blueprint, text);
-      // A started card keeps the instructions it started with; it is offered the new ones.
-      for (const r of recs.values()) {
-        const at = ph(r.card);
-        if (at === "inbox" || at === "shipped") continue;
-        r.blueprintUpdate = {
-          blueprint: "software",
-          lands_in: r.card.phase,
-          changed_skills: r.blueprintUpdate?.changed_skills ?? [],
-          instructions_changed: true,
-        };
-      }
-      return delay([{ type: "orchestrator_instructions_saved", repo: _repo, blueprint }], 60);
-    },
     openSkillFolder: async () => delay(undefined, 40),
-    stepChange: async (_folder, edit) => {
-      const before = blueprintFile;
-      const after = applyStep(before ?? defaultBlueprintFull(), edit);
-      return delay({ before, after }, 60);
-    },
-    checksChange: async (_folder, blueprint, pick) => {
-      const before = blueprintFile;
-      return delay({ before, after: applyChecker(before ?? defaultBlueprintFull(), blueprint, pick) }, 60);
-    },
-    stepReshape: async (_folder, blueprint, step, how) => {
-      const before = blueprintFile;
-      const text = before ?? defaultBlueprintFull();
-      const after = reshapeStep(text, blueprint, step, how);
-      return delay({ before, after }, 60);
-    },
     checkBlueprintText: async (text) => delay(outlineFlows(text).problems, 30),
     saveBlueprint: async (_repo, text) => {
       // A card that has started keeps the version it started with: it holds its old phase name and
@@ -1316,7 +1135,7 @@ export function createMock() {
         const started = at !== "inbox" && at !== "shipped";
         if (started && nm(at) !== name) {
           retired.set(name, at);
-          r.blueprintUpdate = { blueprint: "software", lands_in: nm(at), changed_skills: r.blueprintUpdate?.changed_skills ?? [], instructions_changed: r.blueprintUpdate?.instructions_changed ?? false };
+          r.blueprintUpdate = { blueprint: "software", lands_in: nm(at), changed_skills: r.blueprintUpdate?.changed_skills ?? [] };
         } else {
           r.card.phase = nm(at);
         }
@@ -1328,39 +1147,16 @@ export function createMock() {
       return delay(undefined);
     },
     morningReview: async () => delay(review(), 120),
-    kanban: async (blueprint) => {
-      const flows = demoBlueprints ? ["software", "docs"] : ["software"];
-      const name = blueprint && flows.includes(blueprint) ? blueprint : "software";
+    kanban: async () => {
+      const name = "software";
       // Specs are rollups, not cards on the board.
-      const all = cards().filter((c) => c.kind !== "spec");
-      const mine = all.filter((c) => conflictCards.has(c.id) || docsCards.has(c.id) === (name === "docs"));
-      const conflicts = [...conflictCards].map((card) => ({ card, reason: CONFLICT_REASON }));
+      const mine = cards().filter((c) => c.kind !== "spec");
       const carries = Object.fromEntries(mine.filter((c) => get(c.id).carries.length > 0).map((c) => [c.id, get(c.id).carries]));
-      if (name === "docs") {
-        return delay(
-          clone({
-            blueprint: name,
-            blueprints: flows,
-            since: sinceMap(mine),
-            columns: DOCS_COLUMNS.map((def, i) => ({
-              ...def,
-              cards: mine.filter((c) => (c.phase === "Done" ? i === DOCS_COLUMNS.length - 1 : c.phase === def.phase)),
-              waiting: [],
-            })),
-            carries,
-            need_you: all.filter((c) => c.status === "needs_you" || taskOf(c) !== null).length,
-            conflicts,
-            usage,
-            codebases: codebaseNames(mine),
-          } satisfies Kanban),
-          120,
-        );
-      }
       const defs = columnDefs();
       const waiting = readyOrder.map((id) => get(id).card).filter((c) => ph(c) === "ready" && mine.includes(c));
       const k: Kanban = {
         blueprint: name,
-        blueprints: flows,
+        blueprints: [name],
         since: sinceMap(mine),
         columns: defs.map((def, i) => {
           const isBuild = def.place === "building" && def.step !== null;
@@ -1375,8 +1171,8 @@ export function createMock() {
           };
         }),
         carries,
-        need_you: all.filter((c) => c.status === "needs_you").length,
-        conflicts,
+        need_you: mine.filter((c) => c.status === "needs_you").length,
+        conflicts: [],
         usage,
         codebases: codebaseNames(mine),
       };
@@ -1385,14 +1181,6 @@ export function createMock() {
     timeline: async (card): Promise<TimelineEntry[]> => delay(clone(get(card).timeline), 40),
     moveCard: async (card, to) => {
       const r = get(card);
-      if (conflictCards.has(card)) throw new Error(CONFLICT_REASON.charAt(0).toUpperCase() + CONFLICT_REASON.slice(1));
-      if (docsCards.has(card)) {
-        const from = r.card.phase;
-        if (!DOCS_COLUMNS.some((d) => d.name === to)) throw new Error(`There is no step called ${to}. Fix: choose one from the board.`);
-        r.card.phase = to;
-        log(r, { type: "moved", from, to, by: "founder" }, `Moved from ${from} to ${to} by you.`);
-        return delay(undefined, 60);
-      }
       const target = columnDefs().find((d) => d.name === to);
       if (!target) throw new Error(`There is no step called ${to}. Fix: choose one from the board.`);
       const from = r.card.phase;
@@ -1423,7 +1211,7 @@ export function createMock() {
       return delay(undefined, 60);
     },
     moveToColumn: async (card, column) => {
-      const def = (docsCards.has(card) ? DOCS_COLUMNS : columnDefs())[column];
+      const def = columnDefs()[column];
       if (!def) throw new Error(`There is no column ${column}. Fix: choose one from the board.`);
       return engine.moveCard(card, def.name);
     },
@@ -1496,12 +1284,11 @@ export function createMock() {
     },
     sync: async () => delay(undefined),
     endUsagePause: async () => {
-      usage = { pause: null, held: [] };
       return delay(undefined);
     },
   };
   // `?demo=error` makes every read fail, to see the error states.
-  const broken = new URLSearchParams(location.search).get("demo") === "error";
+  const broken = demo === "error";
   const fail = () => Promise.reject(new Error("The demo engine is set to fail (?demo=error)"));
   if (broken) {
     for (const name of ["morningReview", "kanban", "specs", "cardPage", "timeline"] as const) {
@@ -1509,24 +1296,16 @@ export function createMock() {
     }
   }
 
-  // `?demo=signedout` and `?demo=noagent` start with no gh login; it turns up after some seconds.
-  const flag = new URLSearchParams(location.search).get("demo");
-  const loginAt = flag === "signedout" || flag === "noagent" ? Date.now() + 12_000 : 0;
-  const authStatus = (): GithubAuthStatus =>
-    Date.now() < loginAt
-      ? { via: "signed_out", login: null, summary: "Not signed in to GitHub" }
-      : { via: "gh_cli", login: "samjoshuva", summary: "Signed in as @samjoshuva via the gh CLI" };
+  const authStatus: GithubAuthStatus = { via: "gh_cli", login: "samjoshuva", summary: "Signed in as @samjoshuva via the gh CLI" };
   const githubAuth = {
-    status: async () => delay(authStatus(), 120),
+    status: async () => delay(authStatus, 120),
     openInBrowser: async (url: string) => {
       window.open(url, "_blank", "noopener,noreferrer");
     },
   };
 
   // GitHub sync, simulated against a made-up repo of 54 issues, none labelled `inbox` (the
-  // founder's real case: sync works, nothing imports). `?demo=syncerror` makes every pass fail,
-  // `?demo=syncing` makes a pass take a long time, `?demo=notconnected` starts without a repo.
-  const syncFlag = new URLSearchParams(location.search).get("demo");
+  // founder's real case: sync works, nothing imports).
   const remoteIssues = Array.from({ length: 54 }, (_, i) => {
     const n = i + 1;
     const labels = [
@@ -1538,23 +1317,12 @@ export function createMock() {
     return { number: n, title: `Repo issue ${n}`, labels, closed: n % 6 === 0 };
   });
   const importedNumbers = new Set<number>();
-  let syncRepo: string | null = syncFlag === "notconnected" || empty ? null : "samjoshuva/factory-demo";
+  let syncRepo: string | null = empty ? null : "samjoshuva/factory-demo";
   let syncFilter: ImportFilter = demoTasks ? { mode: { labels: ["factory"] }, include_closed: false } : { mode: "inbox", include_closed: false };
   let filterChanged = false;
   let syncing = false;
   const syncListeners = new Set<(s: SyncSnapshot) => void>();
-  const syncStatus: SyncStatus =
-    syncFlag === "syncerror"
-      ? {
-          last_attempt_at: nowSec() - 40,
-          last_success_at: nowSec() - 3 * 3600,
-          needs_sign_in: true,
-          last_result: { error: "GitHub sign-in is not working. Sign in again, then retry." },
-          issues_seen: 54,
-          imported_total: 0,
-          pending_writes: 2,
-        }
-      : { needs_sign_in: false, last_attempt_at: nowSec() - 130, last_success_at: nowSec() - 130, last_result: "unchanged", issues_seen: 54, imported_total: 0, pending_writes: 0, skipped_automated: demoTasks ? 2 : 0 };
+  const syncStatus: SyncStatus = { needs_sign_in: false, last_attempt_at: nowSec() - 130, last_success_at: nowSec() - 130, last_result: "unchanged", issues_seen: 54, imported_total: 0, pending_writes: 0, skipped_automated: demoTasks ? 2 : 0 };
   // What the pretend dpaperwork knows about the work.
   let contextOn = demoTasks;
   const demoSkills = [
@@ -1585,24 +1353,19 @@ export function createMock() {
       if ((!syncRepo && sourceChoice.kind !== "dpaperwork") || sourceChoice.kind === "none" || syncing) return syncSnapshot();
       syncing = true;
       pushSync();
-      await delay(undefined, syncFlag === "syncing" ? 20000 : 1400);
+      await delay(undefined, 1400);
       const now = nowSec();
       syncStatus.last_attempt_at = now;
-      if (syncFlag === "syncerror") {
-        syncStatus.needs_sign_in = true;
-        syncStatus.last_result = { error: "GitHub sign-in is not working. Sign in again, then retry." };
-      } else {
-        const fresh = remoteIssues.filter((i) => !importedNumbers.has(i.number) && picks(syncFilter, i));
-        for (const i of fresh) {
-          importedNumbers.add(i.number);
-          const r = create({ title: i.title, kind: "idea", phase: i.closed ? "shipped" : "inbox", status: "idle" });
-          log(r, { type: "imported" }, "Imported from GitHub as an idea (not changed on GitHub)");
-        }
-        syncStatus.last_success_at = now;
-        syncStatus.imported_total += fresh.length;
-        syncStatus.last_result = fresh.length > 0 || filterChanged ? { imported: fresh.length } : "unchanged";
-        filterChanged = false;
+      const fresh = remoteIssues.filter((i) => !importedNumbers.has(i.number) && picks(syncFilter, i));
+      for (const i of fresh) {
+        importedNumbers.add(i.number);
+        const r = create({ title: i.title, kind: "idea", phase: i.closed ? "shipped" : "inbox", status: "idle" });
+        log(r, { type: "imported" }, "Imported from GitHub as an idea (not changed on GitHub)");
       }
+      syncStatus.last_success_at = now;
+      syncStatus.imported_total += fresh.length;
+      syncStatus.last_result = fresh.length > 0 || filterChanged ? { imported: fresh.length } : "unchanged";
+      filterChanged = false;
       syncing = false;
       pushSync();
       return syncSnapshot();
@@ -1625,7 +1388,6 @@ export function createMock() {
   };
   let signInPolls = 0;
   const source = {
-    // `?demo=signindenied` and `?demo=signinexpired`: the person says no, or the code runs out.
     signIn: {
       start: async (host: string): Promise<SignInStart> => {
         if (!host.trim().startsWith("https://")) throw new Error("The token would cross the network unprotected: only https is allowed, except on this computer.");
@@ -1635,8 +1397,6 @@ export function createMock() {
       poll: async (): Promise<SignInState> => {
         signInPolls += 1;
         if (signInPolls < 4) return delay({ status: "pending", interval: 1 }, 100);
-        if (demoFlag === "signindenied") return { status: "denied", message: "You did not let Factory in, so nothing was connected. Try again when you are ready." };
-        if (demoFlag === "signinexpired") return { status: "expired", message: "The code ran out before it was approved. Start again to get a new one." };
         return { status: "signed_in", address: "https://app.dpaperwork.in/api/workspaces/demo/mcp", workspace: "Acme", you: "Asha" };
       },
       cancel: async () => void (signInPolls = 0),
@@ -1695,7 +1455,7 @@ export function createMock() {
     syncRepo = repo;
     pushSync();
   };
-  const repos = createRepos(flag, () => authStatus().via !== "signed_out");
+  const repos = createRepos();
 
   const orchestrator = createOrchestrator(() => {
     const r = [...recs.values()].find((c) => c.card.phase === "Inbox" && c.card.kind === "ticket") ?? [...recs.values()][0];
@@ -1707,13 +1467,7 @@ export function createMock() {
       questions.push({ id: 1, card: ticket.card.id, from: "orchestrator", to: "founder", text, asked_at: nowSec(), passed: false, answer: null, answered_at: null });
       log(ticket, { type: "question_asked", id: 1 }, `The Orchestrator asked the founder: ${text}`);
     }
-  }, () =>
-    [...recs.values()]
-      .filter((r) => r.card.kind !== "spec" && (r.card.status === "failed" || r.card.status === "needs_you"))
-      .map((r) => {
-        const last = [...r.timeline].reverse()[0]?.text ?? "See its timeline.";
-        return `#${r.card.id} ${r.card.title}: ${r.card.status === "failed" ? "It failed." : "It needs you."} ${last}`;
-      }), () => usage.pause !== null, async (text, card) => {
+  }, async (text, card) => {
     // Enough to try the chat: it reads the card it is about, and "add ..." puts a card in the Inbox.
     const r = card === null ? undefined : recs.get(card);
     if (r) {
@@ -1755,58 +1509,14 @@ export function createMock() {
     },
   };
 
-  // The app's own updates. `?demo=updateavailable` has a newer version out, `?demo=updatewaiting`
-  // does too and keeps the install waiting for work to finish, `?demo=updatefailed` makes every check
-  // fail; otherwise the app is up to date (a check finds nothing).
-  const updateFlag = new URLSearchParams(location.search).get("demo");
-  const newer = { version: "0.1.0-beta.3", notes: "- Updates itself and says when a new version is out\n- Fixes a card stuck in Checks after a retry", declined: false };
-  let updateView: UpdateView = {
-    current: "0.1.0-beta.2",
-    last_checked: nowSec() - 3600,
-    phase: "idle",
-    available: updateFlag === "updateavailable" || updateFlag === "updatewaiting" ? { ...newer } : null,
-    error: null,
-    working: updateFlag === "updatewaiting",
-  };
-  const updateListeners = new Set<(s: UpdateView) => void>();
-  const setUpdate = (patch: Partial<UpdateView>) => {
-    updateView = { ...updateView, ...patch };
-    updateListeners.forEach((f) => f({ ...updateView }));
-    return { ...updateView };
-  };
+  // The app is up to date, and a check finds nothing.
+  const updateView: UpdateView = { current: "0.1.0-beta.2", last_checked: nowSec() - 3600, phase: "idle", available: null, error: null, working: false };
   const updates = {
     status: async () => delay({ ...updateView }, 10),
-    check: async () => {
-      if (updateView.phase !== "idle") return { ...updateView };
-      setUpdate({ phase: "checking" });
-      await delay(null, 700);
-      if (updateFlag === "updatefailed") {
-        return setUpdate({ phase: "idle", error: "Could not check for a new version because GitHub could not be reached. Nothing has changed. Fix: check your internet connection, then press Check now." });
-      }
-      return setUpdate({ phase: "idle", error: null, last_checked: nowSec() });
-    },
-    install: async () => {
-      if (updateView.phase !== "idle" || !updateView.available) return { ...updateView };
-      setUpdate({ phase: "downloading", error: null });
-      setTimeout(() => {
-        // `?demo=updatewaiting`: work is running, so the install is ready and waits for it.
-        if (updateFlag === "updatewaiting") {
-          setUpdate({ phase: "waiting" });
-          setTimeout(() => setUpdate({ phase: "restarting" }), 12000);
-        } else {
-          setUpdate({ phase: "restarting" });
-        }
-      }, 1500);
-      return { ...updateView };
-    },
-    decline: async (version: string) => {
-      if (updateView.available?.version === version) setUpdate({ available: { ...updateView.available, declined: true } });
-      return { ...updateView };
-    },
-    onStatus: (cb: (s: UpdateView) => void) => {
-      updateListeners.add(cb);
-      return () => void updateListeners.delete(cb);
-    },
+    check: async () => delay(Object.assign(updateView, { last_checked: nowSec() }), 700),
+    install: async () => updateView,
+    decline: async (_version: string) => updateView,
+    onStatus: (_cb: (s: UpdateView) => void) => () => {},
   };
 
   return {

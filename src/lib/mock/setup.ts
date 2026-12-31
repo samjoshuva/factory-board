@@ -2,7 +2,7 @@ import { addCheck } from "@/lib/mock/blueprintFile";
 /**
  * The demo's stand-in for the engine's setup: a draft that takes a few seconds, a summary read from
  * the drafted files, and nothing in the Project before it is accepted. The draft itself is a fixed
- * example, since no agent runs in a browser. `?demo=setuperror` makes the first draft fail.
+ * example, since no agent runs in a browser.
  */
 import type { SetupFile, SetupNews, SetupView, WayOfWorking, BlueprintOutline } from "@/lib/engine";
 import { configOutline } from "./config";
@@ -42,7 +42,6 @@ export function createSetup(board: Board) {
   let draft = null as Draft | null;
   let files: Record<string, string> = {};
   let run = 0;
-  let failNext = new URLSearchParams(location.search).get("demo") === "setuperror";
 
   const way = (text: string | null, config: string | null, drafted: Record<string, string> = {}): WayOfWorking => {
     const blueprint = text ?? board.defaultBlueprint();
@@ -116,11 +115,6 @@ export function createSetup(board: Board) {
       tell({ type: "progress", text });
     }
     if (!draft) return;
-    if (failNext) {
-      failNext = false;
-      draft = { ...draft, state: "failed", failure: "Claude Code stopped before it finished: the connection was lost. Fix: check you are online, then try again." };
-      return tell({ type: "changed" });
-    }
     const first = !board.read("blueprint.toml") && !files["blueprint.toml"];
     files = !first ? revise(words) : board.hasGit() ? fromTemplate("software") : { "blueprint.toml": FOLDER_BLUEPRINT };
     draft = {

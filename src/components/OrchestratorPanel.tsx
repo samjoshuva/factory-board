@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { CircleHelp, NotebookPen, Settings, Square, X, Zap } from "lucide-react";
+import { Settings, Square, X } from "lucide-react";
 import { ChatModel } from "@/components/ChatModel";
 import { Markdown } from "@/components/Markdown";
 import { RunningDot } from "@/components/card-bits";
-import { OrchestratorInstructionsDialog } from "@/components/OrchestratorInstructionsDialog";
 import { FounderQuestion } from "@/components/QuestionsPanel";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
@@ -23,7 +22,7 @@ const usd = (n: number) => `$${n.toFixed(2)}`;
  * you for at the end of the thread and one box to write in.
  */
 export function OrchestratorPanel() {
-  const { status, busy, wake, send, dropInstruction, stop, choose, askStuck } = useOrchestrator();
+  const { status, busy, send, dropInstruction, stop, choose } = useOrchestrator();
   const { review, kanban } = useBoard();
   const { toggleOrchestrator, chatCard, setChatCard } = useUi();
   const [text, setText] = useState("");
@@ -79,36 +78,22 @@ export function OrchestratorPanel() {
           {state}
         </span>
         <span className="flex-1" />
+        <IconButton dense label="Orchestrator settings" onClick={() => openSettings("orchestrator")}>
+          <Settings />
+        </IconButton>
         <IconButton dense label="Close" onClick={toggleOrchestrator}>
           <X />
         </IconButton>
       </header>
 
-      <div className="flex items-center gap-3 border-b px-4 py-2">
-        {status && (
+      {status && (
+        <p className="border-b px-4 py-2">
           <span className="font-mono text-xs tabular-nums text-muted-foreground" title="What the Orchestrator's own runs cost, apart from the Workers'">
             {usd(spent)}
             {limit !== null ? ` / ${usd(limit)}` : ""} today
           </span>
-        )}
-        <span className="ml-auto flex items-center">
-          <IconButton label="Wake the Orchestrator now" variant="ghost" disabled={busy || !status?.status.can_wake} onClick={wake}>
-            <Zap />
-          </IconButton>
-          <OrchestratorInstructionsDialog>
-            <Button size="icon" variant="ghost" aria-label="Orchestrator instructions" title="Instructions per blueprint">
-              <NotebookPen aria-hidden />
-            </Button>
-          </OrchestratorInstructionsDialog>
-          <IconButton label="What is stuck?" variant="ghost" disabled={busy} onClick={() => void askStuck()}>
-            <CircleHelp />
-          </IconButton>
-          <IconButton label="Orchestrator settings" variant="ghost" onClick={() => openSettings("orchestrator")}>
-            <Settings />
-          </IconButton>
-        </span>
-      </div>
-
+        </p>
+      )}
       {reason && <p className={cn("border-b px-4 py-2 text-sm", paused ? "bg-status-info-muted" : "bg-status-danger-muted")}>{reason}</p>}
 
       <div ref={thread} className="min-h-0 flex-1 overflow-y-auto p-4">

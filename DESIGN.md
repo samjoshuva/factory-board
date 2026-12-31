@@ -52,7 +52,7 @@ Columns are the Blueprint's steps between Inbox and Done, with Checks and Review
 
 The app opens here. The header says how many cards need you, counting every Blueprint; pressing it lists them and each opens its card, where the decision is made with its evidence. Beside it is Build as written, when a Ticket qualifies. A started card that stands still says why, on its tile and in that list. Waiting cards carry their place in the start order: drag one onto another, or use the arrows at Comfortable density. When the Project is not ready, one row above the columns says so.
 
-The Orchestrator is not a page. The indicator at the right of the title bar opens it on every page as a panel beside the content (24rem, in the same place as Run activity; one of the two shows at a time). The panel is a chat: spend, Wake, instructions and Settings in one row; messages oldest first; the questions waiting for you at the end of the thread with their answer boxes; and one message box at the foot (Cmd+Enter sends, and what you send is kept for every later turn). While a question waits, the indicator turns to the warning colour and says how many.
+The Orchestrator is not a page. The indicator at the right of the title bar opens it on every page as a panel beside the content (24rem, in the same place as Run activity; one of the two shows at a time). The panel is a chat: spend and Settings in one row; messages oldest first; the questions waiting for you at the end of the thread with their answer boxes; and one message box at the foot (Cmd+Enter sends, and what you send is kept for every later turn). While a question waits, the indicator turns to the warning colour and says how many.
 
 ### Settings
 
@@ -64,7 +64,7 @@ With no Factory the app opens the new-factory flow in the whole window. Before a
 
 ### Project file
 
-`factory.toml` as a form with instructions, or as text; both edit the same file. A section index on the left (hidden below 1280px) jumps to each section and counts its problems. Every setting shows its name, the key it writes, one line of help and its control, stacked. Placeholders show a default, or an example starting "For example:". Proof recipes and sandbox are written as text. Save is off while the file has a problem; unsaved edits stay when you leave the page.
+`factory.toml` as a form with the everyday settings, or as text; both edit the same file. Settings without a field are named under Everything else, which opens the text. Every setting shows its name, the key it writes, one line of help and its control, stacked. Placeholders show a default, or an example starting "For example:". Save is off while the file has a problem; unsaved edits stay when you leave the page.
 
 ### Blueprint
 

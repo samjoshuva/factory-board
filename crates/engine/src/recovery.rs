@@ -98,7 +98,7 @@ impl Engine {
             .map(|c| c.id)
             .collect();
         let turn_lost = next.orchestrator.working;
-        let setup_lost = Self::recover_setup(&mut next);
+        let setup_lost = next.setup.as_mut().is_some_and(crate::setup::SetupDraft::recover);
         let limited = self.recover_limited(&mut next);
         if lost.is_empty() && !turn_lost && !setup_lost && !limited {
             return Ok(());
@@ -112,7 +112,7 @@ impl Engine {
             if next.orchestrator.wakes.is_empty() {
                 self.wake_for(&mut next, "The app closed during your last turn. Look at the board and carry on.".into(), false);
             }
-            next.orchestrator.failure = Some("The app closed while the Orchestrator was working. Fix: wake it again.".into());
+            next.orchestrator.failure = Some("The app closed while the Orchestrator was working. Fix: write to it again.".into());
         }
         for card in lost {
             if next.runs.get(&card).is_some_and(|r| r.brief.is_some()) {

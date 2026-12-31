@@ -502,8 +502,7 @@ fn an_environment_problem_is_not_retried_and_the_orchestrator_cannot_send_the_ca
     assert_eq!(engine.state().proving[&1].retries_used, 0);
     assert_eq!(runs_of(&fakes, 1), 1, "no retry");
     assert!(!refusals(&engine, 1, "resume_worker").is_empty());
-    let stuck = engine.stuck_cards();
-    assert!(stuck.iter().any(|s| s.card == 1 && s.reason.contains("no retry spent")), "{stuck:?}");
+    assert!(engine.timeline(1).iter().any(|e| e.text.contains("no retry spent")), "{:?}", engine.timeline(1));
 }
 
 #[test]
@@ -653,7 +652,7 @@ fn after_a_failed_turn_it_tries_again_by_itself_a_few_times() {
     let mut engine = engine_on(&fakes, &toml(1, ""));
     // A turn that never reads the board is a failed one.
     orch(&fakes, vec![]);
-    engine.dispatch(Command::SendInstruction { text: "Look at the board".into() }).unwrap();
+    engine.dispatch(Command::SendMessage { text: "Look at the board".into(), card: None }).unwrap();
     engine.dispatch(Command::WakeOrchestrator { repo: "/repo".into() }).unwrap();
     assert!(!engine.orchestrator_wanted(), "not straight away");
     assert!(engine.orchestrator_status().reason.unwrap().contains("tries again by itself, in about 5 minute(s)"));

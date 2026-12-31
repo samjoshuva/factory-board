@@ -126,10 +126,9 @@ fn the_run_is_read_only_in_a_throwaway_checkout_of_the_base_branch_with_the_boar
             "take_path",
             "ask_founder",
             "answer_worker",
-            "read_stuck",
             "reply_to_founder",
-            "hold_back",
-            "keep_notes", "add_card", "keep_instruction"
+            "add_card",
+            "keep_instruction"
         ]
     );
 }

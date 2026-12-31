@@ -72,50 +72,9 @@ fn a_first_blueprint_goes_to_dot_factory_once_the_factory_has_a_file_and_to_the_
     assert!(after.repo.get("blueprint.toml").is_none());
 }
 
-fn first_blueprint(engine: &Engine) -> String {
-    engine.orchestrator_instructions(REPO).unwrap()[0].blueprint.clone()
-}
-
-fn write_instructions(engine: &mut Engine, text: &str) {
-    let blueprint = first_blueprint(engine);
-    engine
-        .dispatch(Command::SaveOrchestratorInstructions { repo: REPO.into(), blueprint, text: text.into(), previous: None })
-        .unwrap();
-}
-
-#[test]
-fn instructions_in_dot_factory_are_read_and_so_are_the_old_ones() {
-    let fakes = Fakes::new();
-    let e = engine(&fakes);
-    let name = first_blueprint(&e);
-    let file = factory_board_engine::orchestrator::instructions::path_for(&name);
-    let stem = file.rsplit('/').next().unwrap().to_string();
-
-    fakes.repo.put(&file, "old words");
-    assert_eq!(e.orchestrator_instructions(REPO).unwrap()[0].content.as_deref(), Some("old words"));
-
-    fakes.repo.put(&format!(".factory/orchestrator/{stem}"), "new words");
-    let found = &e.orchestrator_instructions(REPO).unwrap()[0];
-    assert_eq!(found.content.as_deref(), Some("new words"));
-    assert_eq!(found.path, format!(".factory/orchestrator/{stem}"));
-}
-
-#[test]
-fn new_instructions_go_to_dot_factory_only_once_the_factory_has_a_file() {
-    let old = Fakes::new();
-    write_instructions(&mut engine(&old), "words");
-    assert!(old.repo.list_all().iter().any(|p| p.starts_with(".claude/orchestrator/")));
-
-    let new = Fakes::new();
-    new.repo.put(".factory/factory.toml", "name = \"F\"\n");
-    write_instructions(&mut engine(&new), "words");
-    assert!(new.repo.list_all().iter().any(|p| p.starts_with(".factory/orchestrator/")), "{:?}", new.repo.list_all());
-    assert!(!new.repo.list_all().iter().any(|p| p.starts_with(".claude/orchestrator/")));
-}
-
 #[test]
 fn a_change_to_a_factory_file_is_a_change_to_the_boards_rules() {
-    for path in [".factory/factory.toml", ".factory/blueprint.toml", ".factory/orchestrator/build.md"] {
+    for path in [".factory/factory.toml", ".factory/blueprint.toml"] {
         assert!(gates::is_rule_path(path), "{path}");
     }
 }

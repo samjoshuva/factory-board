@@ -4,17 +4,9 @@ import type { AgentChoice, Effort, OrchestratorMessage, OrchestratorState, Orche
  * The demo Orchestrator: a turn takes a moment, then records what it would do next on one card.
  * `decide` does the recording and says whether there was a card to record it on.
  */
-export function createOrchestrator(decide: () => void, stuck: () => string[], paused: () => boolean, answer: (text: string, card: number | null) => Promise<{ steps: string[]; text: string }>) {
+export function createOrchestrator(decide: () => void, answer: (text: string, card: number | null) => Promise<{ steps: string[]; text: string }>) {
   // What the demo's adapter reports; the real one asks each agent's command.
   const choices: AgentChoice[] = [{ id: "claude", name: "Claude", models: ["opus", "sonnet", "haiku"], efforts: ["low", "medium", "high", "xhigh", "max"], installed: true, signed_in: true }];
-  // `?demo=noagent`: Claude Code is not installed (nor GitHub signed in); it turns up, then is signed in, some seconds later.
-  // `?demo=agentsignedout`: it is there and signed in some seconds later.
-  const demo = new URLSearchParams(location.search).get("demo");
-  if (demo === "noagent" || demo === "agentsignedout") {
-    Object.assign(choices[0], { installed: demo === "agentsignedout", signed_in: false });
-    setTimeout(() => (choices[0].installed = true), 12_000);
-    setTimeout(() => (choices[0].signed_in = true), 24_000);
-  }
   const state: Omit<OrchestratorState, "status"> = {
     settings: { agent: "claude", models: {}, effort: null, daily_limit_usd: 5 },
     repo: null,
@@ -41,16 +33,13 @@ export function createOrchestrator(decide: () => void, stuck: () => string[], pa
     let kind: OrchestratorStatus["state"] = "waiting";
     let reason: string | null = null;
     if (state.working) kind = "working";
-    else if (paused()) [kind, reason] = ["paused", "Claude's usage limit is reached. It carries on by itself when the limit resets."];
     else if (limitReached()) [kind, reason] = ["stopped", `It reached its daily limit of $${(limit() as number).toFixed(2)} and stops until tomorrow. Fix: raise the limit in Settings to carry on today.`];
     else if (state.failure) [kind, reason] = ["stopped", state.failure];
-    const can_wake = !state.working && !paused() && !limitReached();
-    return { state: kind, reason, can_wake, spend_today_usd: spentToday, spend_total_usd: spentTotal, daily_limit_usd: limit() };
+    return { state: kind, reason, spend_today_usd: spentToday, spend_total_usd: spentTotal, daily_limit_usd: limit() };
   };
   const copy = async (): Promise<OrchestratorState> => ({ ...state, messages: [...state.messages], status: status() });
 
   const turn = () => {
-    if (paused()) return;
     state.working = true;
     timer = setTimeout(() => {
       decide();
@@ -62,12 +51,6 @@ export function createOrchestrator(decide: () => void, stuck: () => string[], pa
   };
 
   return {
-    wake: async () => {
-      if (state.working) throw new Error("The Orchestrator is already working. Fix: wait for it to finish.");
-      if (limitReached()) throw new Error(status().reason as string);
-      turn();
-      return copy();
-    },
     /** You answered or commented: it wakes at once, unless it is already looking. */
     hear: () => {
       if (!state.working) turn();
@@ -115,13 +98,6 @@ export function createOrchestrator(decide: () => void, stuck: () => string[], pa
     onStep: (cb: (text: string) => void) => {
       listeners.add(cb);
       return () => void listeners.delete(cb);
-    },
-    askStuck: async () => {
-      say("founder", "ask", "What is stuck, and why?");
-      const lines = stuck();
-      say("orchestrator", "reply", lines.length === 0 ? "Nothing is stuck." : `${lines.length} stuck. ${lines.join(" | ")}`);
-      if (!state.working) turn();
-      return copy();
     },
     status: copy,
     findAgents: async () => (await new Promise((r) => setTimeout(r, 400)), { ready: choices.some((c) => c.installed && c.signed_in), agents: structuredClone(choices), not_yet: ["OpenCode"] }),

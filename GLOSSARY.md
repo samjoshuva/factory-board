@@ -145,16 +145,13 @@ _Avoid_: gate (a founder-only move), Check (a Codebase's command), eval
 The same mistake happening again after it has been seen. Fewer of them is what a Retro's changes are meant to achieve.
 _Avoid_: mistake caught, reward
 
-**Orchestrator instructions**:
-A file per Blueprint in the Factory's home saying how to run that kind of work: what to do first, when to rework, when to ask the founder. The Orchestrator is given the instructions of each Card's Blueprint, kept with the Card's version like its skills. They guide; they never grant permission.
+**Standing instruction**:
+Something the founder told the Orchestrator in the chat to do "from now on". It is given in every later turn until the founder drops it. It guides; it never grants permission.
+_Avoid_: Orchestrator instructions, notes, memory
 
 **Orchestrator**:
 The one agent that stays with a Factory, for what needs judgement. The board does the routine moves by rule without it: starting a waiting Card, running the Checks, sending a failure back, opening or updating the pull request where the Factory lets it. The Orchestrator is woken when a Step's `when` or `end_when` must be judged, a Worker asks something or its run failed, or the founder writes to it. It never does the work, and never approves, merges or Delivers, promotes an Idea or completes a person's task or a wait. It adds a Card, always an Idea, only when the founder asked for one in the chat. It has no switch; a daily limit bounds what it spends.
 _Avoid_: Manager, lead agent, supervisor
-
-**Orchestrator's notes**:
-One short page the Orchestrator keeps for itself and is given in every turn. Notes inform; they are never instructions.
-_Avoid_: memory
 
 **Worker**:
 The agent session that does one Card's work, in that Card's own worktree or folder.

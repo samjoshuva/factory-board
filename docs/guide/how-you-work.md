@@ -16,19 +16,15 @@ Each step says what is done there, and where it stops for you. The board adds th
 
 Write what should be different, such as "Add a step where I check the wording before it is merged". An agent drafts the change, you read it back, and nothing is saved until you press **Use this**. Each draft is one agent run.
 
-## Change a step
-
-Press the pencil on a step to change it where it sits: its name, who does it (an agent or you), what to do, the skills it follows, what must be true of the result, whether it waits for your approval, and when a card goes through it. Press **Add a step** under the list to add one. You see the change to `blueprint.toml` first, and nothing is written until you press **Write the file**.
-
-The **More** menu on a step moves it up or down, adds a step after it, copies it or removes it.
+## Read a step
 
 Where a step stops for you, the page says so in the same words everywhere, such as "Stops for your approval".
 
-You can also edit the text yourself. It is a file called `blueprint.toml` in your project. [The blueprint file](/docs/blueprint-file) explains what goes in it.
+To change one line yourself, press **File** and edit the text. It is a file called `blueprint.toml` in your project. [The blueprint file](/docs/blueprint-file) explains what goes in it.
 
 ## Choose the model for a step
 
-Each step an agent does has a **Provider** and a **Model**. Left on **Default**, the step uses the model in your project's settings. Pick another to plan with a stronger model and build with a faster one, for example. The **Checks** row has the same two, for the agents that check the work. Claude is the only provider for now.
+Each step uses the model in your project's settings unless the Blueprint names another. Say so in words, such as "Plan with opus and build with sonnet", or press **File** and set `model` on the step. The [checker](/docs/blueprint-file) setting does the same for the agents that check the work. Claude is the only provider for now.
 
 ## Cards already started
 

@@ -19,7 +19,7 @@ import { LogoMark } from "@/components/LogoMark";
 import { LinkedCodebasesStep, LinkedSourceStep, LinkedBlueprintStep } from "@/components/newfactory/LinkedSteps";
 import { FindAgents } from "@/components/newfactory/FindAgents";
 import { ProjectStep, ReviewStep, SourceStep, StartStep, BlueprintStep, type StepProps } from "@/components/newfactory/steps";
-import { factories, type DraftStep, type DraftView, type FactoryCommand } from "@/lib/engine";
+import { type DraftStep, type DraftView, type FactoryCommand } from "@/lib/engine";
 import { message } from "@/lib/message";
 import { navigate } from "@/lib/route";
 import { repoName, writeConnection } from "@/lib/repoFolder";
@@ -175,12 +175,6 @@ export function NewFactory({ firstVisit, onCreated }: { firstVisit: boolean; onC
     const first = view?.draft.codebases[0];
     if (!(await act({ type: "create_factory" }))) return;
     if (first) writeConnection(repoName(first.folder), first.folder);
-    // A GitHub home: say where the files went, or why they did not, in words.
-    const [made, open] = await factories.list().catch(() => [[], ""] as const);
-    const published = made.find((f) => f.id === open)?.home_repo;
-    if (published?.problem) toast.error("The files are not on GitHub yet", { description: published.problem });
-    else if (published?.pull_request) toast.success("Pull request opened", { description: `The Factory works from the local files until ${published.pull_request} is merged.` });
-    else if (published) toast.success(`Made ${published.repo}`, { description: "The Factory's files are its first commit." });
     toast.success(`${view?.draft.name ?? "The Factory"} is ready`, { description: "Write down the first piece of work and it goes through the steps you read." });
     navigate("kanban");
     factoryOpened();

@@ -1,6 +1,6 @@
 # 0023. The Orchestrator is one ongoing agent, and the board makes the routine moves
 
-Status: accepted, 2026-12-23.
+Status: accepted, 2026-12-23. Since then its own notes, holding a Card back, the instructions per Blueprint, and the buttons to wake it and to list what is stuck were removed: the chat and "from now on" cover them.
 
 There were two movers. With the Orchestrator's switch on, a paid turn started Cards, ran the Checks and sent failures back; with it off, a person did, or a setting (`routine_by_rules`) had the board do it. Every feature had to work three ways, and a Card could stand still because the mover it waited for was off.
 

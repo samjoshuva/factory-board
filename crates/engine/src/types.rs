@@ -183,10 +183,9 @@ pub struct BoardState {
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     #[serde(alias = "workflow_skills")]
     pub blueprint_skills: std::collections::BTreeMap<String, crate::skills::SkillTexts>,
-    /// The Orchestrator's instructions for each Blueprint as the Project had them when last read
-    /// (`orchestrator/instructions.rs`); a Card takes a copy when it leaves the Inbox.
-    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    #[serde(alias = "workflow_instructions")]
+    /// Orchestrator instructions of a board from when they were files. Read once: see
+    /// `OrchestratorState::keep_file_instructions`.
+    #[serde(default, skip_serializing, alias = "workflow_instructions")]
     pub blueprint_instructions: std::collections::BTreeMap<String, String>,
     /// The local mirror of GitHub: connected repo, sync cursor, pending writes, per-issue fields.
     #[serde(default)]
@@ -1230,10 +1229,6 @@ pub struct BlueprintUpdate {
     /// The skills whose text differs between the Card's version and the current one.
     #[serde(default)]
     pub changed_skills: Vec<String>,
-    /// The Orchestrator's instructions for the Blueprint differ between the Card's version and
-    /// the current one.
-    #[serde(default)]
-    pub instructions_changed: bool,
 }
 
 /// Whether an issue is open or closed. GitHub always decides this.
@@ -1488,9 +1483,6 @@ pub enum Command {
     WakeOrchestrator { repo: String },
     /// The founder answers a question the Orchestrator asked on a Card. Wakes the Orchestrator.
     AnswerQuestion { question: u64, text: String },
-    /// The founder gives the Orchestrator a standing instruction. Recorded, wakes it and goes into
-    /// every later turn.
-    SendInstruction { text: String },
     /// The founder writes to the Orchestrator in the chat, about `card` if they are looking at one.
     /// Answered by a turn, also while it is off.
     SendMessage {
@@ -1500,8 +1492,6 @@ pub enum Command {
     },
     /// The founder drops a standing instruction, by its message's number.
     DropInstruction { message: u64 },
-    /// The founder asks what is stuck. The board answers at once and the Orchestrator is woken.
-    AskWhatIsStuck,
     /// Put a card in or out of Later. Only its owner does this.
     SetLater { card: CardId, later: bool },
     /// A board tool called by an agent actor; `input` is the call's JSON arguments. Answered by
@@ -1674,12 +1664,6 @@ pub enum Command {
     /// overwrites a skill, and an edit is refused when the file changed since. Refused for an
     /// invalid name, empty content and credential-like content (the message never repeats it).
     SaveSkill { repo: String, name: String, text: String, previous: Option<String> },
-    /// Create or edit the Orchestrator's instructions for one Blueprint: the file
-    /// `.claude/orchestrator/<blueprint>.md`. `previous` is the text the person opened (`None` when
-    /// creating). Refused for an unknown Blueprint, a file that changed since, and credential-like
-    /// content (the message never repeats it). The text steers the Orchestrator; it cannot widen
-    /// what it may do.
-    SaveOrchestratorInstructions { repo: String, #[serde(alias = "workflow")] blueprint: String, text: String, previous: Option<String> },
     /// Delete a skill's whole folder. Refused while a phase uses it, naming the phases, unless
     /// `even_if_used`.
     DeleteSkill { repo: String, name: String, even_if_used: bool },
@@ -1746,11 +1730,8 @@ pub enum Event {
     OrchestratorSet { enabled: bool },
     OrchestratorSettingsChanged,
     QuestionAnswered { card: CardId, question: u64 },
-    InstructionRecorded,
     /// The founder's message is in the conversation, or an instruction in it no longer holds.
     MessageRecorded,
-    /// Each Card that cannot go on by itself, with its reason.
-    StuckReported { stuck: Vec<crate::StuckCard> },
     ToolAnswered { actor: crate::Actor, tool: String, text: String, is_error: bool },
     OrchestratorTurnEnded { failure: Option<String> },
     /// Its spend today reached the daily limit; it runs again tomorrow.
@@ -1784,8 +1765,6 @@ pub enum Event {
     SetupAccepted { repo: String, files: Vec<String> },
     /// A skill was created or edited in the project's `.claude/skills`.
     SkillSaved { repo: String, name: String },
-    /// The Orchestrator's instructions for a Blueprint were created or edited.
-    OrchestratorInstructionsSaved { repo: String, #[serde(alias = "workflow")] blueprint: String },
     SkillDeleted { repo: String, name: String },
     RunStarted { card: CardId, worktree: String, database: String, resumed: bool },
     /// One live line of the agent's progress.
@@ -1887,7 +1866,6 @@ impl Command {
             | Command::StandardSetup { repo, .. }
             | Command::AcceptSetup { repo, .. }
             | Command::SaveSkill { repo, .. }
-            | Command::SaveOrchestratorInstructions { repo, .. }
             | Command::DeleteSkill { repo, .. }
             | Command::StartRun { repo, .. }
             | Command::RunChain { repo, .. }

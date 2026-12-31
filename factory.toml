@@ -31,6 +31,12 @@ serve = "pnpm dev --port {port} --strictPort"
 url = "http://localhost:{port}/"
 ready_url = "http://localhost:{port}/"
 
+# A test that fails without the change and passes with it. Only the engine's scenarios are named:
+# the shell's tests sit in its source files, so they cannot be run on the base branch by themselves.
+[proof.behaviour]
+test = "cargo test -p factory-board-engine {name}"
+test_paths = ["crates/engine/tests/**/*.rs"]
+
 [gates]
 # This repo has no database; there is nothing to gate yet.
 migration_paths = []

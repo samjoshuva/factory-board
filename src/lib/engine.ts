@@ -275,35 +275,6 @@ export interface BlueprintTemplate {
   skills: string[];
 }
 
-/** The Orchestrator's instructions for one Blueprint: a file in the Project, kept with a card's version like its skills. */
-export interface BlueprintInstructions {
-  blueprint: string;
-  /** Where the file is, relative to the Project. */
-  path: string;
-  /** The text as written; null when there is no file yet. */
-  content: string | null;
-  /** What is wrong with it, in words that never repeat the text. */
-  problems: string[];
-}
-
-/** One step added or changed. Mirrors the engine's `StepEdit`. */
-export interface StepEdit {
-  blueprint: string;
-  /** The step being changed, by its name now; null adds one. */
-  original: string | null;
-  /** For a new step, the one it follows; null puts it first. */
-  after: string | null;
-  step: Step;
-}
-
-export type StepMove = "up" | "down" | "remove";
-
-/** The blueprint file before and after a step change; `before` is null when the project has none yet. */
-export interface StepChange {
-  before: string | null;
-  after: string;
-}
-
 /** One skill of the Project: a folder in `.claude/skills` with a SKILL.md. */
 export interface Skill {
   /** The folder name. */
@@ -905,8 +876,6 @@ export interface BlueprintUpdate {
   lands_in: Phase;
   /** Skills whose text differs between the card's version and the current one. */
   changed_skills: string[];
-  /** The Orchestrator's instructions for the Blueprint differ between the card's version and the current one. */
-  instructions_changed: boolean;
 }
 
 export interface RepoInspection {
@@ -1026,8 +995,6 @@ const tauriEngine = {
   /** Say which Codebase a card is built in. Rejects once its first run has started. */
   setCardCodebase: (card: number, folder: string) =>
     invoke("dispatch", { command: { type: "set_card_codebase", card, folder } }),
-  /** Add a Codebase to the open Factory. Rejects when its folder is already one. */
-  addCodebase: (codebase: Codebase) => invoke<void>("add_codebase", { codebase }),
   /** Record the decision, then resume the run with it. `repo` is the local checkout folder. */
   decideGate: (card: number, repo: string, decision: GateDecision) =>
     invoke("decide_gate", { card, repo, decision }),
@@ -1059,7 +1026,6 @@ const tauriEngine = {
   acceptSetup: (repo: string, number: number) => invoke("dispatch", { command: { type: "accept_setup", repo, number } }),
   discardSetup: () => invoke("dispatch", { command: { type: "discard_setup" } }),
   readConfig: (folder: string) => invoke<ConfigFile>("read_config", { folder }),
-  checkConfig: (text: string) => invoke<string[]>("check_config", { text }),
   /** factory.toml text as form fields, saved or not. */
   configOutlineOf: (text: string) => invoke<ConfigOutline>("config_outline_of", { text }),
   /** The text with one setting changed; comments and other lines stay. */
@@ -1067,8 +1033,6 @@ const tauriEngine = {
   /** What is wrong with the repo's blueprint.toml, or null. */
   checkBlueprint: (folder: string) => invoke<string | null>("check_blueprint", { folder }),
   readBlueprint: (folder: string) => invoke<ConfigFile>("read_blueprint", { folder }),
-  /** The Blueprints as a list of phases, read from the file the board runs. Writes nothing. */
-  blueprintOutline: (folder: string) => invoke<BlueprintOutline>("blueprint_outline", { folder }),
   /** The same list for text being edited, saved or not. With `folder`, a phase naming a skill the Project lacks or cannot use shows it as a problem. */
   blueprintOutlineOf: (text: string, folder?: string | null) => invoke<BlueprintOutline>("blueprint_outline_of", { text, folder: folder ?? null }),
   /** The built-in Templates, each with its phases. */
@@ -1081,19 +1045,9 @@ const tauriEngine = {
   /** Delete a skill's folder. Rejects naming the phases that use it unless `evenIfUsed`. */
   deleteSkill: (repo: string, name: string, evenIfUsed: boolean) =>
     invoke("dispatch", { command: { type: "delete_skill", repo, name, even_if_used: evenIfUsed } }),
-  /** The Orchestrator's instructions for each Blueprint of the Project. */
-  orchestratorInstructions: (folder: string) => invoke<BlueprintInstructions[]>("orchestrator_instructions", { folder }),
-  /** Create (`previous` null) or edit a Blueprint's instructions. Rejects with a message that never repeats a secret. They steer the Orchestrator; they cannot widen what it may do. */
-  saveOrchestratorInstructions: (repo: string, blueprint: string, text: string, previous: string | null) =>
-    invoke("dispatch", { command: { type: "save_orchestrator_instructions", repo, blueprint, text, previous } }),
   /** Open a skill's folder in the machine's editor or file manager. */
   openSkillFolder: (folder: string, name: string) => invoke<void>("open_skill_folder", { folder, name }),
   checkBlueprintText: (text: string) => invoke<string[]>("check_blueprint_text", { text }),
-  /** The blueprint file as it would be with one step added or changed; nothing is written. Rejects with why the board could not run it. */
-  stepChange: (folder: string, edit: StepEdit) => invoke<StepChange>("step_change", { folder, edit }),
-  /** The file as it would be with a step moved a place or taken out; nothing is written. */
-  checksChange: (folder: string, blueprint: string, pick: AgentPick) => invoke<StepChange>("checks_change", { folder, blueprint, pick }),
-  stepReshape: (folder: string, blueprint: string, step: string, how: StepMove) => invoke<StepChange>("step_reshape", { folder, blueprint, step, how }),
   saveBlueprint: (repo: string, text: string, previous: string | null) =>
     invoke("dispatch", { command: { type: "save_blueprint", repo, text, previous } }),
   saveConfig: (repo: string, text: string, previous: string | null) =>
@@ -1225,8 +1179,6 @@ export interface OrchestratorStatus {
   state: "working" | "waiting" | "paused" | "stopped";
   /** Why it is stopped or paused, and what to do. */
   reason: string | null;
-  /** Whether a wake would start a turn now (a failed turn still allows it). */
-  can_wake: boolean;
   /** Its own spend today, apart from the Workers'. */
   spend_today_usd: number;
   spend_total_usd: number;
@@ -1238,8 +1190,8 @@ export interface OrchestratorMessage {
   id: number;
   at: number;
   from: "founder" | "orchestrator";
-  /** Something you wrote, one of those kept for every later turn, your question about what is stuck, or an answer. */
-  kind: "message" | "instruction" | "ask" | "reply";
+  /** Something you wrote, one of those kept for every later turn, or an answer. */
+  kind: "message" | "instruction" | "reply";
   text: string;
   /** The card you were looking at when you wrote it. */
   card?: number | null;
@@ -1265,7 +1217,6 @@ export interface OrchestratorState {
 const ORCHESTRATOR_RUN = 0;
 
 export const orchestrator = {
-  wake: (): Promise<OrchestratorState> => (mock ? mock.orchestrator.wake() : invoke<OrchestratorState>("wake_orchestrator")),
   status: (): Promise<OrchestratorState> => (mock ? mock.orchestrator.status() : invoke<OrchestratorState>("orchestrator_status")),
   agents: (): Promise<AgentChoice[]> => (mock ? mock.orchestrator.agents() : invoke<AgentChoice[]>("orchestrator_agents")),
   findAgents: (): Promise<FoundAgents> => (mock ? mock.orchestrator.findAgents() : invoke<FoundAgents>("find_agents")),
@@ -1294,12 +1245,6 @@ export const orchestrator = {
       if (e.payload.type === "run_progress" && e.payload.card === ORCHESTRATOR_RUN && e.payload.text) cb(e.payload.text);
     });
     return () => void pending.then((off) => off());
-  },
-  /** Ask what is stuck: the board answers at once with each stuck card and its reason. */
-  askStuck: async (): Promise<OrchestratorState> => {
-    if (mock) return mock.orchestrator.askStuck();
-    await invoke("dispatch", { command: { type: "ask_what_is_stuck" } });
-    return invoke<OrchestratorState>("orchestrator_status");
   },
   /** Applies from the Orchestrator's next wake. */
   setAgent: async (agent: string): Promise<OrchestratorState> => {
@@ -1400,15 +1345,11 @@ export interface DraftCodebase {
   owns: string;
 }
 
-/**
- * Where the Factory's files live. Each runs from a folder on this machine; a repo is where
- * Create publishes them (a new repo with a first commit, or a pull request on an existing one).
- */
-export type DraftHome =
-  | { type: "local"; folder: string }
-  | { type: "existing_repo"; repo: string; folder: string }
-  /** `name` is the new repo's name; empty means named after the Factory. */
-  | { type: "new_repo"; folder: string; private: boolean; name: string };
+/** Where the Factory's files live: a folder on this machine, with or without Git. */
+export interface DraftHome {
+  type: "local";
+  folder: string;
+}
 
 /** One file Create writes. `folder` is where it goes: the home, or a Codebase. `before` is what it holds now; null when new. */
 export interface DraftFile {
@@ -1474,10 +1415,6 @@ export interface DraftView {
   problems: string[];
   /** The files were read in review and nothing changed since. */
   reviewed: boolean;
-  /** For a new-repo home: the name the repo will be made with (the Factory's name, as a repo name). */
-  new_repo_name: string | null;
-  /** For a GitHub home: what Create will do there, in a sentence. */
-  home_effect: string | null;
   /** Codebase folders of a linked home that are not on this machine yet. */
   absent_folders: string[];
 }
@@ -1505,13 +1442,9 @@ export interface FactorySummary {
   description: string;
   codebases: { name: string; folder: string; git: boolean; owns: string }[];
   home?: string | null;
-  /** The GitHub repo the files were published to, when the home is one. */
-  home_repo?: { repo: string; pull_request?: string | null; problem?: string | null } | null;
 }
 
 export type FactoryEvent =
-  | { type: "home_published"; repo: string; pull_request: string | null }
-  | { type: "home_publish_failed"; reason: string }
   | { type: "draft_changed"; step: DraftStep } | { type: "draft_discarded" } | { type: "factory_created"; id: string }
   | { type: "owns_drafted"; drafted: string[]; failed: [string, string][] }
   | { type: string };

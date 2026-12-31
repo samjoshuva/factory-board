@@ -8,7 +8,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::factory_file::{self, FactoryFile};
 
-mod material;
 mod draft_words;
 mod new_factory;
 mod owns;
@@ -29,20 +28,6 @@ pub struct Codebase {
     pub owns: String,
 }
 
-/// Where a Factory's files were published on GitHub, when its home is a repo. The Factory works
-/// from the local files whether or not this went through.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct HomeRepo {
-    /// `owner/name`.
-    pub repo: String,
-    /// The pull request that carries the Factory's files, for an existing repo.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pull_request: Option<String>,
-    /// Why publishing did not finish, in plain words.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub problem: Option<String>,
-}
-
 /// One Factory as listed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FactorySummary {
@@ -56,9 +41,6 @@ pub struct FactorySummary {
     /// before Factories keeps its files where they are.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home: Option<String>,
-    /// The GitHub repo the home was published to, when it is one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub home_repo: Option<HomeRepo>,
 }
 
 /// What `Factories` saves apart from each Factory's board: which ones exist and which is open.
@@ -99,7 +81,7 @@ pub enum FactoryCommand {
     SetDraftCodebases { codebases: Vec<DraftCodebase> },
     ChooseDraftTemplate { template: String },
     /// Say how you work in your own words, or what is wrong with the draft: the drafting agent
-    /// reads every Codebase and drafts the Blueprint, the Orchestrator's instructions and a
+    /// reads every Codebase and drafts the Blueprint and a
     /// Codebase file for each Codebase that has none. Runs the agent inside the call; the shell
     /// uses [`Factories::start_draft_setup`] and [`Factories::finish_draft_setup`] instead, so
     /// that nothing is held while it works.
@@ -136,10 +118,6 @@ pub enum FactoryEvent {
     /// Sentences were drafted for these Codebases; these could not be, each with why.
     OwnsDrafted { drafted: Vec<String>, failed: Vec<(String, String)> },
     FactoryCreated { id: String },
-    /// The home's files are on GitHub: the first commit of a new repo, or a pull request.
-    HomePublished { repo: String, pull_request: Option<String> },
-    /// Publishing to GitHub did not finish. The Factory exists and works from the local files.
-    HomePublishFailed { reason: String },
 }
 
 pub struct Factories {
@@ -188,12 +166,6 @@ impl Factories {
             self.engine.dispatch(Command::SetCodebases { codebases })?;
         }
         Ok(())
-    }
-
-    /// The repos that could be the new Factory's home, each marked usable or not with the reason.
-    /// Read-only: nothing is made on GitHub. Fails when signed out, in the existing words.
-    pub fn home_repo_choices(&self, query: Option<&str>) -> Result<Vec<crate::RepoChoice>, EngineError> {
-        crate::repos::repo_choices(self.ports.github.as_ref(), query)
     }
 
     pub fn list(&self) -> &[FactorySummary] {
@@ -375,7 +347,7 @@ fn index_for(old: &BoardState) -> FactoryIndex {
         .collect();
     let name = codebases.first().map(|c| c.name.clone()).unwrap_or_else(|| "Factory".to_string());
     FactoryIndex {
-        factories: vec![FactorySummary { id: FIRST_FACTORY_ID.into(), name, description: String::new(), codebases, home: None, home_repo: None }],
+        factories: vec![FactorySummary { id: FIRST_FACTORY_ID.into(), name, description: String::new(), codebases, home: None }],
         open: FIRST_FACTORY_ID.into(),
         draft: None,
     }

@@ -36,10 +36,7 @@ impl Actor {
                 Tool::TakePath,
                 Tool::AskFounder,
                 Tool::AnswerWorker,
-                Tool::ReadStuck,
                 Tool::ReplyToFounder,
-                Tool::HoldBack,
-                Tool::KeepNotes,
                 Tool::AddCard,
                 Tool::KeepInstruction,
             ],
@@ -61,10 +58,7 @@ pub enum Tool {
     AskFounder,
     AnswerWorker,
     AskOrchestrator,
-    ReadStuck,
     ReplyToFounder,
-    HoldBack,
-    KeepNotes,
     AddCard,
     KeepInstruction,
 }
@@ -75,7 +69,7 @@ impl Tool {
         &Self::ALL
     }
 
-    const ALL: [Tool; 17] = [
+    const ALL: [Tool; 14] = [
         Tool::ReadBoard,
         Tool::ReadCard,
         Tool::RecordDecision,
@@ -87,10 +81,7 @@ impl Tool {
         Tool::AskFounder,
         Tool::AnswerWorker,
         Tool::AskOrchestrator,
-        Tool::ReadStuck,
         Tool::ReplyToFounder,
-        Tool::HoldBack,
-        Tool::KeepNotes,
         Tool::AddCard,
         Tool::KeepInstruction,
     ];
@@ -108,10 +99,7 @@ impl Tool {
             Tool::AskFounder => "ask_founder",
             Tool::AnswerWorker => "answer_worker",
             Tool::AskOrchestrator => "ask_orchestrator",
-            Tool::ReadStuck => "read_stuck",
             Tool::ReplyToFounder => "reply_to_founder",
-            Tool::HoldBack => "hold_back",
-            Tool::KeepNotes => "keep_notes",
             Tool::AddCard => "add_card",
             Tool::KeepInstruction => "keep_instruction",
         }
@@ -137,10 +125,7 @@ impl Tool {
             Tool::AskFounder => format!("Asking you about {card}"),
             Tool::AnswerWorker => format!("Answering the Worker on {card}"),
             Tool::AskOrchestrator => "Asking the Orchestrator".into(),
-            Tool::ReadStuck => "Looking for what is stuck".into(),
             Tool::ReplyToFounder => "Writing to you".into(),
-            Tool::HoldBack => format!("Holding {card} back"),
-            Tool::KeepNotes => "Updating its notes".into(),
             Tool::AddCard => match args["title"].as_str() {
                 Some(title) => format!("Adding a card: {title}"),
                 None => "Adding a card".into(),
@@ -156,7 +141,7 @@ impl Tool {
 
     pub fn description(self) -> &'static str {
         match self {
-            Tool::ReadBoard => "Every open Card with its step, status and blockers, and the order of those waiting.",
+            Tool::ReadBoard => "Every open Card with its step, status and blockers, why it cannot go on by itself if it cannot, and the order of those waiting.",
             Tool::ReadCard => "One Card: its text, acceptance criteria, what its step asks for, plan and recent timeline.",
             Tool::RecordDecision => "Record on a Card what you would do next and why. It changes nothing else.",
             Tool::StartWorker => "Start a Worker on one waiting Card with a brief: what to do and why. Refused, with the reason, for a Card that is blocked, Later, running, without an approved plan or over a cap, or when the concurrency limit is full.",
@@ -166,10 +151,7 @@ impl Tool {
             Tool::ReportProgress => "Tell the board in one line what you have done or are doing on your Card.",
             Tool::AskFounder => "Ask the founder one clear question on a Card when you cannot decide. It shows on the Card and in the list of what needs the founder; their answer wakes you. Other Cards carry on meanwhile. Pass `about` to hand on a Worker's question.",
             Tool::AnswerWorker => "Answer a Worker's open question on a Card, when the board already knows the answer. The Worker gets it the next time it runs.",
-            Tool::ReadStuck => "Every Card that cannot go on by itself (failed, needing the founder, blocked) with the reason.",
-            Tool::ReplyToFounder => "Say something to the founder on the board, such as an answer to what is stuck. It is recorded; they read it when they look.",
-            Tool::HoldBack => "Hold a waiting Card back because it overlaps a Card that is running, so it goes after it. The reason is kept on the Card's timeline. It changes nothing else; start the Card later.",
-            Tool::KeepNotes => "Rewrite your page of notes, which you are given in every turn: what you are watching and why, what you decided, what comes next. Send the whole page, short; it replaces the last one.",
+            Tool::ReplyToFounder => "Say something to the founder on the board. It is recorded; they read it when they look.",
             Tool::AddCard => "Add a Card to the Inbox because the founder asked for it in the chat: a title, what is wanted, and acceptance criteria where they are clear, each one something that can be checked. It is always an Idea, which the founder promotes. Refused in a turn where the founder wrote nothing.",
             Tool::KeepInstruction => "Keep the founder's newest message as a standing instruction, told to you in every later turn. Only when they say something should hold from now on, not for a single request.",
             Tool::AskOrchestrator => "Ask the Orchestrator one question about your Card, such as a choice the plan leaves open. Do not stop for the answer; carry on with what does not depend on it.",
@@ -180,7 +162,7 @@ impl Tool {
     pub fn input_schema(self) -> Value {
         let card = json!({"type": "integer", "description": "The Card's number"});
         match self {
-            Tool::ReadBoard | Tool::ReadStuck | Tool::KeepInstruction => json!({"type": "object", "properties": {}}),
+            Tool::ReadBoard | Tool::KeepInstruction => json!({"type": "object", "properties": {}}),
             Tool::AddCard => json!({
                 "type": "object",
                 "properties": {
@@ -197,7 +179,7 @@ impl Tool {
             }),
             Tool::StartWorker => json!({
                 "type": "object",
-                "properties": {"card": card, "brief": {"type": "string", "description": "What the Worker should do first, and anything learned on other Cards that helps"}, "reason": {"type": "string", "description": "Why this Card goes before an earlier one in the founder's order. Required only when it does"}},
+                "properties": {"card": card, "brief": {"type": "string", "description": "What the Worker should do first, and anything learned on other Cards that helps"}},
                 "required": ["card", "brief"]
             }),
             Tool::DraftPlan => {
@@ -227,20 +209,6 @@ impl Tool {
                 "required": ["text"]
             }),
             Tool::ReadCard => json!({"type": "object", "properties": {"card": card}, "required": ["card"]}),
-            Tool::HoldBack => json!({
-                "type": "object",
-                "properties": {
-                    "card": card,
-                    "behind": {"type": "integer", "description": "The number of the running Card it overlaps"},
-                    "reason": {"type": "string", "description": "What they share, in a sentence"}
-                },
-                "required": ["card", "behind", "reason"]
-            }),
-            Tool::KeepNotes => json!({
-                "type": "object",
-                "properties": {"notes": {"type": "string", "description": "The whole page"}},
-                "required": ["notes"]
-            }),
             Tool::AskFounder => json!({
                 "type": "object",
                 "properties": {
@@ -339,10 +307,7 @@ impl Engine {
             Some(Tool::AskFounder) => self.ask_founder(next, card, &args),
             Some(Tool::AnswerWorker) => self.answer_worker(next, card, &args),
             Some(Tool::AskOrchestrator) => self.ask_orchestrator(next, card, &args),
-            Some(Tool::ReadStuck) => Ok(self.read_stuck(next)),
             Some(Tool::ReplyToFounder) => self.reply_to_founder(next, &args),
-            Some(Tool::HoldBack) => self.hold_back(next, card, &args),
-            Some(Tool::KeepNotes) => self.keep_notes(next, &args),
             Some(Tool::AddCard) => self.add_card(next, &args),
             Some(Tool::KeepInstruction) => self.keep_instruction(next),
         };
@@ -386,6 +351,7 @@ impl Engine {
             "has_open_blocker": crate::plans::has_open_blocker(state, c.id),
             "issue_closed": crate::plans::issue_closed(state, c.id),
             "open_questions": open_questions(state, c.id).len(),
+            "stuck": super::messages::stuck_reason(state, c),
             "recheck_your_question": Self::question_to_recheck(state, c.id),
         })
     }

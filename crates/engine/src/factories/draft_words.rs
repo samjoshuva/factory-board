@@ -1,13 +1,12 @@
 //! The new-factory flow's Blueprint step in words (`docs/adr/0016`): the drafting agent reads
-//! every Codebase and drafts the Factory's files, and what it drafted is turned into the files
-//! Create would write. The agent's run is a job: [`Factories::start_draft_setup`] records it and
+//! every Codebase and drafts the Factory's files. The agent's run is a job: [`Factories::start_draft_setup`] records it and
 //! hands it out, [`FactorySetupJob::execute`] runs it with nothing held, and
-//! [`Factories::finish_draft_setup`] records how it ended. See `setup/factory.rs` for the drafting.
+//! [`Factories::finish_draft_setup`] records how it ended. See `setup/` for the drafting.
 
 use super::new_factory::FactoryDraft;
 use super::{Factories, FactoryEvent};
-use crate::setup::{ContextCodebase, FactoryContext, PreparedSetup, SetupDraft, SetupReport, SetupState, Target};
-use crate::{skills, EngineError, Event};
+use crate::setup::{Place, PreparedSetup, SetupDraft, SetupReport, SetupState};
+use crate::{Codebase, EngineError, Event};
 
 /// One drafting run, ready to execute without the board.
 pub struct FactorySetupJob {
@@ -21,25 +20,35 @@ impl FactorySetupJob {
     }
 }
 
-fn context(draft: &FactoryDraft) -> Result<FactoryContext, EngineError> {
-    if draft.codebases.is_empty() {
-        return Err(EngineError::Invalid("the Factory has no Codebase to read yet. Fix: add the folders it builds in first.".into()));
-    }
-    if draft.home_folder().is_empty() {
-        return Err(EngineError::Invalid("the Factory has no home yet. Fix: choose where its files live first.".into()));
-    }
-    Ok(FactoryContext {
-        home: draft.home_folder().to_string(),
-        codebases: draft.codebases.iter().map(|c| ContextCodebase { name: c.name.clone(), folder: c.folder.clone(), owns: c.owns.clone() }).collect(),
-    })
-}
-
 impl Factories {
+    /// The Factory being made, as a draft of its files sees it.
+    pub(super) fn draft_place(&self, draft: &FactoryDraft) -> Result<Place, EngineError> {
+        if draft.codebases.is_empty() {
+            return Err(EngineError::Invalid("the Factory has no Codebase to read yet. Fix: add the folders it builds in first.".into()));
+        }
+        if draft.home_folder().is_empty() {
+            return Err(EngineError::Invalid("the Factory has no home yet. Fix: choose where its files live first.".into()));
+        }
+        let git = |folder: &str| self.ports.folders.is_git_repo(folder).unwrap_or(false);
+        Ok(Place {
+            home: draft.home_folder().to_string(),
+            codebases: draft.codebases.iter().map(|c| Codebase { name: c.name.clone(), folder: c.folder.clone(), git: git(&c.folder), owns: c.owns.clone() }).collect(),
+            disk: self.ports.repo.clone(),
+            worktrees: self.ports.worktrees.clone(),
+            new: true,
+            may_change: draft.setup.as_ref().is_some_and(|s| !s.words.is_empty()),
+        })
+    }
+
     /// Record that a draft is under way and get the agent's run ready. Refused while one is.
     pub fn start_draft_setup(&mut self, words: &str) -> Result<FactorySetupJob, EngineError> {
         let draft = self.draft_mut()?.clone();
-        let ctx = context(&draft)?;
-        let (prepared, next) = self.engine.prepare_factory_setup(&ctx, draft.setup.clone(), words)?;
+        let place = self.draft_place(&draft)?;
+        let earlier = draft.setup.clone().unwrap_or_else(|| SetupDraft { repo: place.home.clone(), ..Default::default() });
+        if earlier.state == SetupState::Drafting && earlier.asked.is_some() {
+            return Err(EngineError::Invalid("a setup is being drafted. Fix: wait for it, or stop it first.".into()));
+        }
+        let (prepared, next) = self.engine.prepare_draft(place, earlier, words, &[])?;
         self.edit(|d| {
             d.setup = Some(next);
             d.template = None;
@@ -62,61 +71,9 @@ impl Factories {
 
     /// A run that was under way when the app closed did not finish.
     pub(super) fn recover_draft_setup(&mut self) -> Result<(), EngineError> {
-        let Some(setup) = self.index.draft.as_mut().and_then(|d| d.setup.as_mut()).filter(|s| s.state == SetupState::Drafting) else { return Ok(()) };
-        setup.state = SetupState::Failed;
-        setup.failure = Some("The app closed while your setup was being drafted. Fix: try again. What you wrote is kept.".into());
+        if !self.index.draft.as_mut().and_then(|d| d.setup.as_mut()).is_some_and(SetupDraft::recover) {
+            return Ok(());
+        }
         self.store.save_index(&self.index)
-    }
-
-    /// What stops the words' draft being used.
-    pub(super) fn setup_problems(&self, draft: &FactoryDraft) -> Vec<String> {
-        let Some(setup) = &draft.setup else { return vec![] };
-        let Ok(ctx) = context(draft) else { return vec![] };
-        let mut out = vec![];
-        match setup.state {
-            SetupState::Drafting => out.push("The Blueprint is still being drafted. Fix: wait for it to finish.".into()),
-            SetupState::Failed if setup.files.is_empty() => out.push("The Blueprint could not be drafted. Fix: say how you work again.".into()),
-            _ => {}
-        }
-        out.extend(self.engine.factory_problems(&ctx, &setup.files));
-        let has_one = setup.files.contains_key(crate::blueprint::BLUEPRINT_FILE)
-            || self.ports.repo.exists(&ctx.home, crate::factory_file::FACTORY_BLUEPRINT_FILE).unwrap_or(false);
-        if !setup.files.is_empty() && !has_one {
-            out.push("The draft has no Blueprint. Fix: say how you work again.".into());
-        }
-        out
-    }
-
-    /// The files a words draft would write besides the Factory file: the Blueprint and the
-    /// Orchestrator's instructions in the home, a Codebase file for each Codebase it drafted one
-    /// for, and each skill in every Codebase that has not got it. `put(folder, path, text)`.
-    pub(super) fn words_files(
-        &self,
-        draft: &FactoryDraft,
-        setup: &SetupDraft,
-        put: &mut dyn FnMut(&str, String, String) -> Result<(), EngineError>,
-    ) -> Result<(), EngineError> {
-        let home = draft.home_folder().to_string();
-        for (key, text) in &setup.files {
-            match crate::setup::target(key) {
-                Target::Home(path) => put(&home, path, text.clone())?,
-                Target::Codebase(name, path) => {
-                    if let Some(c) = draft.codebases.iter().find(|c| c.name == name) {
-                        put(&c.folder, path, text.clone())?;
-                    }
-                }
-                Target::EveryCodebase(path) => {
-                    let skill_dir = path.rsplit_once('/').map(|(d, _)| d.to_string()).filter(|_| path.starts_with(skills::SKILLS_DIR));
-                    for c in &draft.codebases {
-                        // A skill that is already there is the person's.
-                        if skill_dir.as_ref().is_some_and(|d| self.ports.repo.exists(&c.folder, d).unwrap_or(false)) {
-                            continue;
-                        }
-                        put(&c.folder, path.clone(), text.clone())?;
-                    }
-                }
-            }
-        }
-        Ok(())
     }
 }

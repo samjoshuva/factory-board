@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
-import { ArrowRight, NotebookPen } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { EffortPicker, ModelPicker } from "@/components/AgentPickers";
-import { OrchestratorInstructionsDialog } from "@/components/OrchestratorInstructionsDialog";
 import { openProjectFileAt } from "@/components/ProjectSettingsView";
 import { SettingsGroup, SettingsSection } from "@/components/settings/SettingsSection";
 import { orchestrator, type AgentChoice, type OrchestratorState } from "@/lib/engine";
@@ -14,7 +13,7 @@ import { message } from "@/lib/message";
 
 export const agentState = (a: AgentChoice) => (!a.installed ? "Not installed" : !a.signed_in ? "Not signed in" : "Installed and signed in");
 
-/** The Orchestrator: which agent, model and effort it runs on, what it may spend, and its instructions. Workers are not affected. */
+/** The Orchestrator: which agent, model and effort it runs on, and what it may spend. Workers are not affected. */
 export function OrchestratorSettings() {
   const [state, setState] = useState<OrchestratorState | null>(null);
   const [agents, setAgents] = useState<AgentChoice[]>([]);
@@ -69,7 +68,7 @@ export function OrchestratorSettings() {
   return (
     <SettingsSection
       title="Orchestrator"
-      intro="One agent that stays with the project. It is woken when something needs judgement, such as a choice, a question, a failed run or a message from you, and keeps its own notes between times. The board does the routine work without it. It never approves, merges or completes your tasks. Each turn is a paid model run. These settings apply to the Orchestrator only, from its next wake; Workers use the ones in Project settings, under Agent and model."
+      intro="One agent that stays with the project. It is woken when something needs judgement, such as a choice, a question, a failed run or a message from you. The board does the routine work without it. It never approves, merges or completes your tasks. Each turn is a paid model run. These settings apply to the Orchestrator only, from its next turn; Workers use the ones in Project settings, under Agent and model."
     >
       <SettingsGroup title="Agent and model" id="orch-agent">
         <div className="flex flex-col gap-2">
@@ -142,15 +141,10 @@ export function OrchestratorSettings() {
 
       <SettingsGroup title="How it works in this Project" id="orch-project">
         <p className="max-w-[65ch] text-sm text-muted-foreground">
-          Instructions say how to run each kind of work; they guide the Orchestrator and never widen what it may do. How far it goes on its own, such as opening a draft pull request, is set in the project file.
+          To have it work a certain way, tell it in the chat: what you say with &ldquo;from now on&rdquo; is kept for every later turn. How far it goes on its own, such as opening a draft pull request, is set in the project file.
         </p>
-        <div className="flex flex-wrap gap-2">
-          <OrchestratorInstructionsDialog>
-            <Button variant="outline">
-              <NotebookPen aria-hidden /> Instructions
-            </Button>
-          </OrchestratorInstructionsDialog>
-          <Button variant="ghost" onClick={() => openProjectFileAt("autopilot")}>
+        <div>
+          <Button variant="outline" onClick={() => openProjectFileAt("autopilot")}>
             What it may do on its own <ArrowRight aria-hidden />
           </Button>
         </div>

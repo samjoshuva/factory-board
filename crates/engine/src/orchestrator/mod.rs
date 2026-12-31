@@ -1,8 +1,7 @@
 //! The Orchestrator: one agent that stays with the project and directs the board through the
 //! board's own tools ([`tools`]). The board's rules do the routine work (they start Cards, run
 //! Checks, send failures back and open pull requests); it is woken for what a rule cannot settle:
-//! a choice of paths, a Worker's question, a failed run, or something the founder wrote. Between
-//! turns it keeps one page of notes ([`notes`]). It never approves, merges, promotes an Idea
+//! a choice of paths, a Worker's question, a failed run, or something the founder wrote. It never approves, merges, promotes an Idea
 //! (except one the founder labelled ready, where the project file lets it) or completes a
 //! person's task. See `docs/adr/0023-the-orchestrator-is-one-ongoing-agent.md`.
 //!
@@ -15,15 +14,13 @@
 //! A turn only reads: it works in a throwaway checkout of the base branch under a read-only
 //! guard, which allows the board's tools by exact name and refuses every other connected one.
 
-pub mod instructions;
-pub mod notes;
 pub mod messages;
 pub mod questions;
 pub mod settings;
 pub mod tools;
 pub(crate) mod workers;
 pub use workers::{PreparedWork, WorkReport, Work, WorkerStart};
-pub use messages::{MessageFrom, MessageKind, OrchestratorMessage, StuckCard};
+pub use messages::{MessageFrom, MessageKind, OrchestratorMessage};
 pub use questions::{Addressee, Asker, Question, Wake};
 
 use std::sync::Arc;
@@ -89,17 +86,10 @@ pub struct OrchestratorState {
     /// restart loses none.
     #[serde(default)]
     pub batch: Vec<Wake>,
-    /// Its own page of notes, which it rewrites and is given in every turn.
-    #[serde(default)]
-    pub notes: String,
     /// Fresh Workers it has started on a Card because the session was lost, since Proving last
     /// passed. Bounded by the retry limit.
     #[serde(default)]
     pub restarts: std::collections::BTreeMap<CardId, u32>,
-    /// Cards it held back, and the running Card each waits behind. No Worker starts on a held-back
-    /// Card while the one it waits behind is still running.
-    #[serde(default)]
-    pub held_back: std::collections::BTreeMap<CardId, CardId>,
     /// How often it has sent a Card's Worker back with no Check failing. Bounded by the retry
     /// limit; the founder sending the Card back starts the count over.
     #[serde(default)]
@@ -171,9 +161,6 @@ pub struct OrchestratorStatus {
     pub state: StatusKind,
     /// Why it is stopped or paused, with what to do. `None` otherwise.
     pub reason: Option<String>,
-    /// Whether a wake would start a turn now: not working and under the daily limit. A failed turn
-    /// still allows it, since waking by hand is the fix it names.
-    pub can_wake: bool,
     /// Its own spend today, apart from the Workers'.
     pub spend_today_usd: f64,
     pub spend_total_usd: f64,
@@ -243,7 +230,7 @@ pub struct TurnReport {
     said: Option<String>,
 }
 
-const RETRY: &str = "Fix: check that Claude Code is installed and signed in (run `claude` once in a terminal), then wake it again.";
+const RETRY: &str = "Fix: check that Claude Code is installed and signed in (run `claude` once in a terminal), then write to it again.";
 
 impl PreparedTurn {
     /// Run the agent in a throwaway checkout of the base branch. `call` dispatches the tool
@@ -263,7 +250,7 @@ impl PreparedTurn {
                         limited: None,
                         said: None,
                         failure: Some(format!(
-                            "The Orchestrator did not start: could not check out {branch} to read ({e}). Fix: check the repo, then wake it again."
+                            "The Orchestrator did not start: could not check out {branch} to read ({e}). Fix: check the repo, then write to it again."
                         )),
                     }
                 }
@@ -299,7 +286,7 @@ impl PreparedTurn {
                     _ => "the guard let the test action through".into(),
                 };
                 return Some(format!(
-                    "The Orchestrator did not start: {why}. Fix: check that the gate hook is installed and working, then wake it again."
+                    "The Orchestrator did not start: {why}. Fix: check that the gate hook is installed and working, then write to it again."
                 ));
             }
         }
@@ -336,7 +323,7 @@ impl PreparedTurn {
                 None => "its default model".into(),
             };
             return Some(format!(
-                "{} rejected {model}. Fix: pick another in Settings, under Orchestrator, Model, then wake it again.",
+                "{} rejected {model}. Fix: pick another in Settings, under Orchestrator, Model, then write to it again.",
                 self.agent_name
             ));
         }
@@ -352,7 +339,7 @@ impl PreparedTurn {
                 RunOutcome::Completed | RunOutcome::Stopped | RunOutcome::UsageLimit(_) => None,
                 RunOutcome::Failed { reason } => Some(format!("The Orchestrator failed: {reason}. {RETRY}")),
                 RunOutcome::HitTurnCap | RunOutcome::HitCostCap => Some(
-                    "The Orchestrator reached its turn or cost limit before finishing. Fix: raise [limits] in the Codebase file, then wake it again.".into(),
+                    "The Orchestrator reached its turn or cost limit before finishing. Fix: raise [limits] in the Codebase file, then write to it again.".into(),
                 ),
             },
         }
@@ -386,11 +373,9 @@ impl Engine {
         } else {
             (StatusKind::Waiting, None)
         };
-        let can_wake = !o.working && !self.usage_paused() && o.limit_reached(day).is_none();
         OrchestratorStatus {
             state,
             reason,
-            can_wake,
             spend_today_usd: o.spent_on(day),
             spend_total_usd: o.spend_total_usd,
             daily_limit_usd: o.settings.daily_limit_usd,
@@ -444,10 +429,9 @@ impl Engine {
         let request = RunRequest {
             card: ORCHESTRATOR_RUN,
             prompt: format!(
-                "{}{}{}{talk}{}",
+                "{}{}{talk}{}",
                 prompt(),
-                self.instructions_notes(),
-                format!("{}{}", messages::instruction_notes(&self.state.orchestrator.messages), notes::notes_for_turn(&self.state.orchestrator.notes)),
+                messages::instruction_notes(&self.state.orchestrator.messages),
                 questions::wake_notes(&batch)
             ),
             cwd: repo.to_string(),
@@ -493,12 +477,12 @@ impl Engine {
         let answered = chat && report.said.as_ref().is_some_and(|s| !s.trim().is_empty());
         let failure = report.failure.or_else(|| {
             (state.calls == 0 && !report.stopped && !answered).then(|| {
-                "The Orchestrator ended without reading the board, so its board tools may not have started. Fix: wake it again; if it repeats, restart the app.".to_string()
+                "The Orchestrator ended without reading the board, so its board tools may not have started. Fix: write to it again; if it repeats, restart the app.".to_string()
             })
         });
         state.failure = failure;
         state.working = false;
-        // The founder spoke, or woke it by hand, and it did not answer on the board: its closing
+        // The founder spoke and it did not answer on the board: its closing
         // words are the answer, so a turn that could do nothing never ends in silence.
         state.failures = if state.failure.is_some() { state.failures + 1 } else { 0 };
         let owed = state.failure.is_none() && !report.stopped && !state.replied && (state.batch.is_empty() || state.batch.iter().any(|w| w.founder));
@@ -567,19 +551,18 @@ fn directing_prompt() -> String {
     "You are the Orchestrator of this project's board: one agent that stays with the project and is woken when something needs judgement. You direct work and never do it: you can only read.\n\
 The board does the routine work by itself, without you: it drafts a plan for a new Ticket, starts every Card that may start while a slot is free, runs the Checks on a finished build, sends a failed one back with the reason, and opens the pull request where the project file allows it. Never do any of that for it, and never report that it happened. \
 You are for what a rule cannot settle: a choice of paths, a Worker's question, a run that failed, and what the founder asks of you. \
-Each turn is a new session. Your notes are how you remember: before you end a turn in which something changed, call keep_notes with the whole page again, short: what you are watching and why, what you decided, and what you will do next. Leave out what the board already shows. \
+Each turn is a new session: the board, its timelines and what the founder told you are how you remember. \
 When nothing needs you, end the turn without writing to the founder.\n\
 First call read_board, then read_card on the Cards that matter. \
 Planning: for a Ticket with no plan call draft_plan; the founder approves it, never you. Never plan or promote an Idea yourself. \
-Call start_worker only when the founder asks for a Card by name or a Card needs a brief of its own; a Card read_board marks can_start_as_written needs no plan. To start one ahead of an earlier Card give a reason. A refusal tells you why, so do not work around it. \
-If a Card overlaps one that is running, call hold_back on it (give the running Card in behind and a reason); the board then refuses to start it until that one finishes. \
+Call start_worker only when the founder asks for a Card by name or a Card needs a brief of its own; a Card read_board marks can_start_as_written needs no plan. A refusal tells you why, so do not work around it. \
 When you leave a Card alone for a reason worth keeping, call record_decision on it. \
 Questions: a Worker may ask you one; read_card shows open ones with their numbers. Answer it with answer_worker when the board already knows; \
 otherwise pass it on with ask_founder (give its number as about). When you cannot decide something yourself, ask the founder one clear question on the Card with ask_founder, \
 then carry on with other Cards. A Card with a question waiting for the founder is left alone until they answer, unless read_board marks it recheck_your_question: work on it has ended since you asked. Call read_card on every such Card; \
 when that work settles what you asked (such as a Worker whose tests now reach the database you asked about), go on with it, for example with resume_worker, which withdraws your question. \
 When the founder's instruction names Cards you cannot act on, say which, why, and what they should do about it with reply_to_founder. A Card an old instruction names that is no longer on the board is finished: say nothing about it. \
-When the founder asks what is stuck, call read_stuck and, if you know more than the board does, tell them with reply_to_founder. \
+When the founder asks what is stuck, answer from read_board, which gives each Card that cannot go on its reason in stuck. \
 A failed run: read the Card, then call resume_worker with feedback that names what went wrong and what to change; \
 if the Worker's session was lost or went wrong, resume_worker starts a fresh Worker in the same worktree. The board stops rework at the retry limit and then the founder decides. \
 Choosing where a Card goes: read_card gives its paths, each with its condition. When the work of its step is done (a clean build, an approved plan, or Checks passed), \

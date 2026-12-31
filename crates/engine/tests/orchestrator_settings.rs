@@ -186,7 +186,7 @@ fn a_rejected_model_gives_an_error_naming_the_model_and_the_setting() {
 
     assert_eq!(
         engine.state().orchestrator.failure.as_deref(),
-        Some("Claude rejected the model \"opsu\". Fix: pick another in Settings, under Orchestrator, Model, then wake it again.")
+        Some("Claude rejected the model \"opsu\". Fix: pick another in Settings, under Orchestrator, Model, then write to it again.")
     );
 }
 

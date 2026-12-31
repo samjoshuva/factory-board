@@ -116,5 +116,3 @@ description: Write the release note for a finished change. Use in the Release no
 
 1. ...
 ```
-
-`.claude/orchestrator/<blueprint>.md` is optional: how the Orchestrator should run that Blueprint when the person said something no step can hold, such as what to do first, when to send work back or when to ask them.

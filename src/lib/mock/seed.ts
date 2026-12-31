@@ -39,8 +39,6 @@ export interface Rec {
   saveFolder?: string | null;
   /** Files the phases named as evidence, shown at the approval. */
   proofFiles?: PhaseProofFile[];
-  /** Kept versions of the Card folder (`?demo=folder`), oldest first. */
-  versions?: { id: string; at: number; label: string }[];
   carries: number[];
   parent: number | null;
   /** The Tickets this one waits for. */
@@ -742,12 +740,9 @@ export function pageOf(r: Rec): CardPage {
     retro: r.retro,
     blueprint_update: r.blueprintUpdate ?? null,
     task: null,
-    // `?demo=local`: no GitHub repo, so a Ticket in Review is merged here.
-    local_merge:
-      new URLSearchParams(globalThis.location?.search).get("demo") === "local" &&
-      r.card.kind === "ticket" && r.card.phase === "Review" && !r.pr,
+    local_merge: false,
     save_delivery: r.savesToFolder && r.card.phase === "Review" ? { phase: "Save", folder: r.saveFolder ?? null } : null,
     proof_files: r.proofFiles ?? [],
-    versions: [...(r.versions ?? [])].reverse(),
+    versions: [],
   };
 }

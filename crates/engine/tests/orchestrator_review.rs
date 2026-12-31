@@ -4,7 +4,7 @@
 
 use factory_board_engine::fakes::{Attempt, Fakes, ScriptedRun};
 use factory_board_engine::ports::RunOutcome;
-use factory_board_engine::{Card, CardKind, Command, Engine, Phase, Plan, PlanState, ProofKind, Status, TimelineKind};
+use factory_board_engine::{Card, CardKind, Command, Engine, Phase, Plan, PlanState, ProofKind, Status};
 use serde_json::json;
 
 const BODY: &str = "Export the board.\n\n## Acceptance criteria\n\n1. Export writes a file\n";
@@ -72,8 +72,6 @@ fn a_failed_turn_keeps_what_the_founder_said_for_the_next_one() {
     engine.dispatch(Command::WakeOrchestrator { repo: "/repo".into() }).unwrap();
 
     assert!(engine.state().orchestrator.failure.is_some());
-    // Stopped, but the founder can wake it by hand: that is what the failure tells them to do.
-    assert!(engine.orchestrator_status().can_wake);
     // It does not wake itself again and again against a failing agent.
     assert!(!engine.orchestrator_wanted());
     turn(&fakes, &mut engine, vec![read_board()]);
@@ -98,28 +96,6 @@ fn an_arriving_issue_is_no_reason_to_wake_it() {
     engine.dispatch(Command::Sync).unwrap();
 
     assert!(!engine.orchestrator_wanted(), "a card for the founder to look at, not for an agent");
-}
-
-#[test]
-fn a_card_held_back_behind_a_running_card_is_not_started_until_that_one_finishes() {
-    let fakes = Fakes::new();
-    ready_card(&fakes, 1);
-    ready_card(&fakes, 2);
-    let mut engine = engine_on(&fakes);
-    turn(
-        &fakes,
-        &mut engine,
-        vec![
-            Attempt::board("start_worker", json!({"card": 1, "brief": "Go."})),
-            Attempt::board("hold_back", json!({"card": 2, "behind": 1, "reason": "same files"})),
-            Attempt::board("start_worker", json!({"card": 2, "brief": "Go.", "reason": "none"})),
-        ],
-    );
-
-    let replies = fakes.agent.replies();
-    assert!(replies[2].is_error, "{replies:?}");
-    assert!(replies[2].text.contains("held back"), "{}", replies[2].text);
-    assert!(engine.timeline(2).iter().any(|e| matches!(e.kind, TimelineKind::ToolRefused { .. }) && e.text.contains("held back")));
 }
 
 #[test]

@@ -40,12 +40,6 @@ pub struct Placement {
     /// offers the newer version instead. False for older boards, which read it from the Project.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub skills_read: bool,
-    /// The Orchestrator's instructions for the Blueprint as they were when the card started: part
-    /// of the version it keeps, like its skills. Some("") when there were none; None before the
-    /// Project's files were read (an older board), when the current text is used until the next
-    /// save fills it in.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pinned_instructions: Option<String>,
 }
 
 /// A value a board saved before steps may hold in a shape no longer known: none, not an error.
@@ -70,7 +64,6 @@ impl Placement {
             pinned: None,
             pinned_skills: Default::default(),
             skills_read: false,
-            pinned_instructions: None,
         }
     }
 }
@@ -537,9 +530,7 @@ impl Engine {
         let pinned = placement.pinned.as_ref()?;
         let current = state.blueprints.get(&placement.blueprint)?;
         let current_skills = state.blueprint_skills.get(&placement.blueprint).cloned().unwrap_or_default();
-        let current_instructions = state.blueprint_instructions.get(&placement.blueprint).map(String::as_str).unwrap_or_default();
-        let instructions_changed = placement.pinned_instructions.as_deref().is_some_and(|kept| kept != current_instructions);
-        if (pinned == current && placement.pinned_skills == current_skills && !instructions_changed) || card.phase.is_inbox() || card.phase.is_done() {
+        if (pinned == current && placement.pinned_skills == current_skills) || card.phase.is_inbox() || card.phase.is_done() {
             return None;
         }
         let dest = Self::landing(card, pinned, current);
@@ -552,7 +543,7 @@ impl Engine {
             .filter(|n| placement.pinned_skills.get(*n) != current_skills.get(*n))
             .cloned()
             .collect();
-        Some(crate::types::BlueprintUpdate { blueprint: placement.blueprint.clone(), lands_in: dest.phase, changed_skills, instructions_changed })
+        Some(crate::types::BlueprintUpdate { blueprint: placement.blueprint.clone(), lands_in: dest.phase, changed_skills })
     }
 
     /// Where a card in `old` lands in `new`: the place of the same name, else the one in the same
@@ -722,13 +713,7 @@ impl Engine {
         };
         let current_skills = next.blueprint_skills.get(&name).cloned().unwrap_or_default();
         let kept_skills = next.placements.get(&card).map(|p| p.pinned_skills.clone()).unwrap_or_default();
-        let current_instructions = next.blueprint_instructions.get(&name).cloned();
-        let instructions_changed = next
-            .placements
-            .get(&card)
-            .and_then(|p| p.pinned_instructions.as_deref())
-            .is_some_and(|kept| kept != current_instructions.as_deref().unwrap_or_default());
-        if (pinned == current && kept_skills == current_skills && !instructions_changed) || found.phase.is_inbox() || found.phase.is_done() {
+        if (pinned == current && kept_skills == current_skills) || found.phase.is_inbox() || found.phase.is_done() {
             return Err(EngineError::Invalid(format!("card #{card} already follows the current version of {name}.")));
         }
         let dest = Self::landing(&found, &pinned, &current);
@@ -737,7 +722,6 @@ impl Engine {
             p.pinned = Some(current);
             p.pinned_skills = current_skills;
             p.skills_read = next.blueprint_skills.contains_key(&name);
-            p.pinned_instructions = current_instructions;
         }
         next.put_card(card, &dest);
         next.return_counts.remove(&card);
@@ -777,11 +761,6 @@ impl Engine {
                             (name.clone(), texts)
                         })
                         .collect();
-                    state.blueprint_instructions = file
-                        .blueprints
-                        .keys()
-                        .map(|name| (name.clone(), self.current_instructions(repo, name).unwrap_or_default()))
-                        .collect();
                 }
             }
             None if state.blueprints.is_empty() => {
@@ -814,18 +793,17 @@ impl Engine {
                 .get(&card.id)
                 .filter(|p| p.blueprint == blueprint)
                 .filter(|p| p.pinned.as_ref().is_some_and(|w| blueprint::holds_floor(&blueprint, w)));
-            let (pinned, pinned_skills, skills_read, pinned_instructions) = if card.phase.is_inbox() {
+            let (pinned, pinned_skills, skills_read) = if card.phase.is_inbox() {
                 // Held to the current version already, so a move out is judged by it.
                 if let (Some(_), Some(new)) = (state.placements.get(&card.id), state.blueprints.get(&blueprint)) {
                     taken_on.push((card.id, new.clone()));
                 }
-                (None, Default::default(), false, None)
+                (None, Default::default(), false)
             } else if let Some(p) = kept {
                 (
                     p.pinned.clone(),
                     p.pinned_skills.clone(),
                     p.skills_read,
-                    p.pinned_instructions.clone().or_else(|| state.blueprint_instructions.get(&blueprint).cloned()),
                 )
             } else {
                 // Out of the Inbox: take the current version, skills included.
@@ -836,7 +814,6 @@ impl Engine {
                     state.blueprints.get(&blueprint).cloned(),
                     state.blueprint_skills.get(&blueprint).cloned().unwrap_or_default(),
                     state.blueprint_skills.contains_key(&blueprint),
-                    state.blueprint_instructions.get(&blueprint).cloned(),
                 )
             };
             let step = pinned
@@ -846,7 +823,7 @@ impl Engine {
                 .filter(|_| !card.phase.is_inbox() && !card.phase.is_done());
             placed.insert(
                 card.id,
-                Placement { blueprint, phase: card.phase.to_string(), step, waiting: card.waiting, pinned, pinned_skills, skills_read, pinned_instructions },
+                Placement { blueprint, phase: card.phase.to_string(), step, waiting: card.waiting, pinned, pinned_skills, skills_read },
             );
         }
         state.placements = placed;

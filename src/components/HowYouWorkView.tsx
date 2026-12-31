@@ -88,7 +88,7 @@ export function HowYouWorkView() {
                       Cards go through the built-in steps, because this project has not said how it works. Say what should be different in the box below, or press <Kbd>/</Kbd>.
                     </p>
                   )}
-                  <WaySummary way={way} picked={picked} folder={folder} onChanged={() => void setup.reload()} editable />
+                  <WaySummary way={way} picked={picked} />
                 </>
               )}
             </div>

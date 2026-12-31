@@ -347,10 +347,8 @@ function RunContext({ page }: { page: Page }) {
   const skills = update.changed_skills;
   const title =
     skills.length > 0
-      ? `${skills.join(", ")} ${skills.length === 1 ? "has a newer version" : "have newer versions"}${update.instructions_changed ? ", and so do the Orchestrator's instructions" : ""}`
-      : update.instructions_changed
-        ? `Newer Orchestrator instructions for ${update.blueprint}`
-        : `A newer version of the ${update.blueprint} blueprint`;
+      ? `${skills.join(", ")} ${skills.length === 1 ? "has a newer version" : "have newer versions"}`
+      : `A newer version of the ${update.blueprint} blueprint`;
   const running = page.card.status === "running";
   return (
     <section aria-label="Newer blueprint version" className="shrink-0 overflow-hidden rounded-lg border bg-card shadow-card">
