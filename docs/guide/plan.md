@@ -14,7 +14,7 @@ The plan chooses it. The planning agent reads what each Codebase owns and the pl
 
 Until the first run starts you can also pick another one from the **Codebase** field; after that it is fixed, so make a new card for work in the other Codebase. The worktree, the Checks, the Services and the Proof all come from that Codebase's file, and the agent can write only inside it.
 
-If one Codebase cannot be built (a Check fails on its base branch), only its cards wait. The others go on. [Try the Project](/docs/how-you-work) once for each Codebase.
+If something one Codebase needs does not work, only the plans of its own cards are stopped.
 
 ## Get a plan
 
@@ -28,6 +28,17 @@ Open a card in Plan and press **Draft a plan**. You can also ask the [Orchestrat
 | **Deny with a note** | The agent plans again, and reads your note |
 
 If the request leaves something open, the plan asks you a question first. Your answer goes into the plan and the build.
+
+## The proof is tried first
+
+Before you can approve, Factory tries the plan's proof on your base branch. It uses a temporary copy, starts no agent and costs nothing. The result is used for later plans too, until you change the Codebase file or your base branch moves on.
+
+| What it finds | What happens |
+| --- | --- |
+| Something the proof needs is missing: a recipe, a program, a service that is down | The plan says what and how to fix it, and cannot be approved yet |
+| A check or a test that already fails on your base branch | The plan shows it. You can still approve, since this card may be the one that repairs it |
+
+Fix what it names and press **Try again**. A change to the Codebase file is tried again by itself. Or press **I will judge it** next to a criterion: nothing is captured for it, and you look at it at review.
 
 ## When the work is too big
 

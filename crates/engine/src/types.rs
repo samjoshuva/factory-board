@@ -260,13 +260,9 @@ pub struct BoardState {
     /// The folder connected as a Project, whether or not it is a Git repository.
     #[serde(default)]
     pub project: Option<ProjectFolder>,
-    /// What the last try of the Project found (Readiness). `None` until the first try.
-    #[serde(default)]
-    pub readiness: Option<crate::readiness::Readiness>,
-    /// What earlier tries of the Factory's other Codebases found, one per folder: the latest try
-    /// is in `readiness`. Empty for a Factory with one Codebase.
+    /// What the last try of each Codebase's proof found (`proof_try.rs`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub readiness_others: Vec<crate::readiness::Readiness>,
+    pub proof_tries: Vec<crate::ProofTry>,
     /// The Factory's Codebases, as `Factories` keeps them. Empty before any is set; the board then
     /// works in the one folder it is given.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -279,13 +275,6 @@ pub struct BoardState {
     /// the plan is approved, which sets the Card's Codebase. Only for a Factory with several.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub plan_codebase: std::collections::BTreeMap<CardId, crate::plan_codebase::PlanCodebase>,
-    /// Cards a person said to build although the Project is not ready, with the note they gave.
-    /// It lasts until that Card's build has started.
-    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    pub start_anyway: std::collections::BTreeMap<CardId, String>,
-    /// Tickets made to repair an item of the Project (`Check build`): the item does not hold them.
-    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    pub repairs: std::collections::BTreeMap<CardId, String>,
     /// The folder a person chose for each save-to-folder delivery phase, by phase name. It lives
     /// here, not in `blueprint.toml`, so a file an agent can edit never picks where work goes.
     #[serde(default)]
@@ -1097,6 +1086,9 @@ pub struct CardPage {
     /// Where the plan says the card is built, and why. `None` unless the Factory has several Codebases.
     #[serde(default)]
     pub plan_codebase: Option<crate::plan_codebase::PlanCodebaseView>,
+    /// Whether a waiting plan's proof can run. `None` when there is nothing to try.
+    #[serde(default)]
+    pub plan_try: Option<crate::PlanTry>,
     /// When the card entered its current phase and status.
     #[serde(default)]
     pub since: u64,
@@ -1632,19 +1624,12 @@ pub enum Command {
     /// three-step form. A failure sends the card back to its build step up to `[limits] retries`,
     /// then stops it as Needs you.
     RunProving { card: CardId, repo: String },
-    /// Try the Project on its base branch, with no Card and no agent: the project file, agent,
-    /// sandbox, services, setup, every Check and the proof recipes. The result is kept with the
-    /// board's state; read it with `Engine::readiness`.
-    TryProject { repo: String },
-    /// A person starts a Card the Project is not ready for. The note says why and stays on the
-    /// card's timeline. No agent and no Orchestrator tool can do this.
-    StartAnyway { card: CardId, note: String },
-    /// Ask for a fix to items that are not ready: a Setup draft is made from what they printed,
-    /// as information. Nothing is written before it is accepted.
-    AskForFix { repo: String, items: Vec<String> },
-    /// Make a Ticket whose criterion is that a Check passes on the base branch. A person's, since
-    /// in a Project connected to GitHub it makes an issue.
-    MakeRepairTicket { repo: String, item: String },
+    /// Try the proof of this card's waiting plan again, after something the board cannot see was
+    /// fixed (a service, an installed program). The try runs as a Job.
+    TryProofAgain { card: CardId },
+    /// Leave a criterion of this card's waiting plan to the person: nothing captures it, and they
+    /// look at it at review.
+    JudgeMyself { card: CardId, criterion: u32 },
     /// A person overrides a failed checklist item of a Proving run, with a note (required). The
     /// score is kept and the override recorded; a run whose only failures are overridden passes.
     OverrideChecklist { card: CardId, run: u32, item: u32, note: String },
@@ -1749,8 +1734,8 @@ pub enum Command {
 pub enum Event {
     /// Where a Card is built was set (`SetCardCodebase`).
     CardCodebaseSet { card: CardId, folder: String },
-    /// The Project was tried. `not_ready` names the items that failed.
-    ProjectTried { repo: String, ready: bool, not_ready: Vec<String> },
+    /// What a Codebase's proof needs was tried on its base branch.
+    ProofTried { repo: String },
     OrchestratorSet { enabled: bool },
     OrchestratorSettingsChanged,
     QuestionAnswered { card: CardId, question: u64 },
@@ -1892,8 +1877,6 @@ impl Command {
             | Command::SaveConfig { repo, .. }
             | Command::SaveBlueprint { repo, .. }
             | Command::DraftSetup { repo, .. }
-            | Command::AskForFix { repo, .. }
-            | Command::MakeRepairTicket { repo, .. }
             | Command::StandardSetup { repo, .. }
             | Command::AcceptSetup { repo, .. }
             | Command::SaveSkill { repo, .. }
@@ -1906,7 +1889,6 @@ impl Command {
             | Command::RestoreVersion { repo, .. }
             | Command::PlanCard { repo, .. }
             | Command::RunProving { repo, .. }
-            | Command::TryProject { repo }
             | Command::OpenPullRequest { repo, .. }
             | Command::UpdatePullRequest { repo, .. }
             | Command::MergePullRequest { repo, .. }

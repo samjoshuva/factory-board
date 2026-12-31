@@ -6,7 +6,6 @@ export const STOP_LABEL: Record<StopKind, string> = {
   question: "A question",
   guard: "Guard approval",
   environment: "Environment problem",
-  readiness: "Project not ready",
   send_to_review: "Send to review",
   merge: "Review and merge",
   your_task: "Your task or wait",

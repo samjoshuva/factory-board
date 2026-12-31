@@ -52,12 +52,16 @@
 <p>When a Factory has several Codebases (the API and the UI, say), each card is built in exactly one of them. It shows on the card in the board and in the card&#x27;s header.</p>
 <p>The plan chooses it. The planning agent reads what each Codebase owns and the plan shows the one it picked under <strong>Built in</strong>, with its reason. You see it before you approve, and you can pick another one there; your pick is kept. Approving the plan sets the card&#x27;s Codebase. If the agent cannot tell, it does not guess: it asks you a Question, the plan says it could not tell, and <strong>Approve plan</strong> waits until you pick a Codebase on the plan or answer the Question with a Codebase&#x27;s name. A Factory with one Codebase skips all of this.</p>
 <p>Until the first run starts you can also pick another one from the <strong>Codebase</strong> field; after that it is fixed, so make a new card for work in the other Codebase. The worktree, the Checks, the Services and the Proof all come from that Codebase&#x27;s file, and the agent can write only inside it.</p>
-<p>If one Codebase cannot be built (a Check fails on its base branch), only its cards wait. The others go on. <a href="/docs/how-you-work">Try the Project</a> once for each Codebase.</p>
+<p>If something one Codebase needs does not work, only the plans of its own cards are stopped.</p>
 <h2 id="get-a-plan">Get a plan</h2>
 <p>Open a card in Plan and press <strong>Draft a plan</strong>. You can also ask the <a href="/docs/orchestrator">Orchestrator</a> to.</p>
 <h2 id="decide">Decide</h2>
 <table><thead><tr><th>Press</th><th>What happens</th></tr></thead><tbody><tr><td><strong>Approve plan</strong></td><td>The build starts. If too many cards are running, it waits its turn and starts by itself</td></tr><tr><td><strong>Deny with a note</strong></td><td>The agent plans again, and reads your note</td></tr></tbody></table>
 <p>If the request leaves something open, the plan asks you a question first. Your answer goes into the plan and the build.</p>
+<h2 id="the-proof-is-tried-first">The proof is tried first</h2>
+<p>Before you can approve, Factory tries the plan&#x27;s proof on your base branch. It uses a temporary copy, starts no agent and costs nothing. The result is used for later plans too, until you change the Codebase file or your base branch moves on.</p>
+<table><thead><tr><th>What it finds</th><th>What happens</th></tr></thead><tbody><tr><td>Something the proof needs is missing: a recipe, a program, a service that is down</td><td>The plan says what and how to fix it, and cannot be approved yet</td></tr><tr><td>A check or a test that already fails on your base branch</td><td>The plan shows it. You can still approve, since this card may be the one that repairs it</td></tr></tbody></table>
+<p>Fix what it names and press <strong>Try again</strong>. A change to the Codebase file is tried again by itself. Or press <strong>I will judge it</strong> next to a criterion: nothing is captured for it, and you look at it at review.</p>
 <h2 id="when-the-work-is-too-big">When the work is too big</h2>
 <p>The plan may suggest splitting the card into smaller tickets. Press <strong>Create these tickets</strong> to accept. The original card becomes the parent and shows their progress. This needs a connected GitHub repo.</p>
 <p>When the work needs more than one Codebase, the plan splits it into one ticket for each Codebase, in the order they must be built (the API change before the screen that uses it). Each ticket shows its Codebase. Each later ticket waits for the one before it, then goes through the Blueprint in its own Codebase and opens its own pull request in that repo. If the plan does not say a Codebase for every ticket, it is refused and planned again.</p>
@@ -74,7 +78,7 @@
 <a class="next" href="/docs/build"><span>Next</span>Build</a>
 </nav>
 </main>
-<nav class="toc" aria-label="On this page"><p class="cat">On this page</p><a href="#which-codebase">Which Codebase</a><a href="#get-a-plan">Get a plan</a><a href="#decide">Decide</a><a href="#when-the-work-is-too-big">When the work is too big</a><a href="#skip-the-plan">Skip the plan</a></nav>
+<nav class="toc" aria-label="On this page"><p class="cat">On this page</p><a href="#which-codebase">Which Codebase</a><a href="#get-a-plan">Get a plan</a><a href="#decide">Decide</a><a href="#the-proof-is-tried-first">The proof is tried first</a><a href="#when-the-work-is-too-big">When the work is too big</a><a href="#skip-the-plan">Skip the plan</a></nav>
 </div>
 <footer>
 <div class="wrap">

@@ -39,6 +39,8 @@ import type {
   TimelineEntry,
   TimelineKind,
   RunSummary,
+  PlanTry,
+  TriedFault,
 } from "../engine";
 import { configEdit, configOutline } from "@/lib/mock/config";
 import { createSetup } from "./setup";
@@ -46,7 +48,6 @@ import { createFactories } from "./factories";
 import { writePref } from "@/lib/prefs";
 import { readRepoFolder } from "@/lib/repoFolder";
 import { createOrchestrator } from "./orchestrator";
-import { createReadiness } from "./readiness";
 import { createRepos, demoFolderSlug } from "./repos";
 import { issueOrigin, pageOf, seedBoard, sinceOf, type Rec } from "./seed";
 
@@ -636,43 +637,32 @@ export function createMock() {
     },
   });
 
-  // `?demo=notready`: a Check fails on the base branch and the screenshot browser is missing, so two Ready Cards wait.
-  const readinessDemo = createReadiness({
-    broken: new URLSearchParams(location.search).get("demo") === "notready",
-    holdable: () => [...readyOrder],
-    // `?demo=codebases`: the API fails on its base branch; the UI is fine, so only the API's Cards wait.
-    codebases: demoCodebases ? { folderOf: (card) => codebaseOf(card)?.folder ?? null, broken: [codebaseList[0].folder] } : undefined,
-    browserInstalled: () => browserInfo.installed,
-    draft: (words) => setup.engine.draftSetup("/demo/board", words),
-    makeTicket: (item, output) => {
-      const check = item.replace(/^Check /, "");
-      const r = create(
-        { title: `Make the ${check} Check pass on the base branch`, kind: "ticket", phase: "ready", status: "idle" },
-        {
-          criteria: [{ number: 1, text: `The ${check} Check passes on the base branch.`, state: "pending", evidence: null }],
-          plan: { summary: `Make the ${check} Check pass on the base branch.`, proof_kinds: ["none"], pr_group: [], state: "approved", notes: [], approved_at: nowSec() },
-          body: `The ${check} Check fails on the base branch.\n\n${output}`,
-        },
-      );
-      place(r, "ready", "idle");
-      log(r, { type: "promoted" }, `Made from the Project's list: ${item} fails on the base branch`);
-      return r.card.id;
-    },
-    start: async (card, note) => {
-      log(get(card), { type: "decision" }, `Started anyway by the founder, though the Project is not ready: ${note}`);
-      await engine.startRun(card, "", null, false);
-    },
-  });
+  // A waiting plan's proof is tried first: 1.5 seconds here. `?demo=notready`: the project has no
+  // screenshot recipe and a Check fails on main, so a plan with a UI criterion cannot be approved.
+  const notReady = new URLSearchParams(location.search).get("demo") === "notready";
+  const triedAt = new Map<number, number>();
+  const planTry = (r: Rec): PlanTry | null => {
+    if (r.plan?.state !== "proposed" || (r.plan.split?.length ?? 0) > 0) return null;
+    const at = triedAt.get(r.card.id);
+    if (at === undefined) triedAt.set(r.card.id, Date.now());
+    if (at === undefined || Date.now() - at < 1500) return { trying: true, base: "main", stops: [], shown: [] };
+    const recipe: TriedFault = {
+      fault: { cause: "setup", source: "screenshot recipe", key: "proof:screenshot-recipe:setup", reason: "The Codebase file has no [[proof.screenshot]] recipe. Fix: add one in Settings." },
+      needs: "ui",
+      output: "",
+    };
+    const check: TriedFault = {
+      fault: { cause: "setup", source: "Check lint", key: "check:lint:base", reason: "`pnpm lint` fails on main already, before anything is changed." },
+      needs: null,
+      output: "src/export.ts\n  12:3  error  'rows' is never used\n\n1 problem",
+    };
+    return { trying: false, base: "main", stops: notReady && r.plan.proof_kinds.includes("ui") ? [recipe] : [], shown: notReady ? [check] : [] };
+  };
 
   const engine: Engine = {
     ...setup.engine,
     startRun: async (card, _repo, _prompt, resume) => {
       const r = get(card);
-      const waits = resume ? null : readinessDemo.holds(card);
-      if (waits) {
-        log(r, { type: "decision" }, `Waits for the Project: ${waits.join(", ")}. It starts by itself once they are ready.`);
-        throw new Error(`card #${card} waits for the Project: ${waits.join(", ")}. It starts by itself once they are ready, or a person can start it anyway with a note.`);
-      }
       // The phase's skills: a missing or invalid one stops the run before it starts, saying which.
       const here = outlineOf(blueprintFile ?? defaultBlueprintFull()).blueprints.find((w) => w.is_default)?.steps.find((s) => s.step.name === r.card.phase);
       const given = resume ? (r.run?.skills ?? []) : (here?.step.skills ?? []);
@@ -790,6 +780,9 @@ export function createMock() {
       if (!r.plan) throw new Error("This card has no plan to approve");
       const where = planCodebase.get(card);
       if (where && where.folder === null) throw new Error(`Card #${card}'s plan does not say which Codebase it is built in. Fix: pick one on the plan, or answer the Question.`);
+      const tried = planTry(r);
+      if (tried?.trying) throw new Error(`card #${card}'s proof is being tried on main first. Fix: wait for it to finish, then approve.`);
+      if (tried?.stops.length) throw new Error(`card #${card}'s proof cannot run yet: ${tried.stops[0].fault.reason} Then try it again, or judge that criterion yourself.`);
       if (where?.folder) cardCodebase.set(card, where.folder);
       r.plan.state = "approved";
       r.plan.approved_at = nowSec();
@@ -817,6 +810,20 @@ export function createMock() {
       r.card.phase = update.lands_in;
       r.blueprintUpdate = null;
       log(r, { type: "moved", from, to: update.lands_in, by: "founder" }, `You moved this card to the newer version of ${update.blueprint}: ${from} to ${update.lands_in}`);
+      return delay(undefined);
+    },
+    tryProofAgain: async (card) => {
+      triedAt.delete(card);
+      return delay(undefined);
+    },
+    judgeMyself: async (card, criterion) => {
+      const plan = get(card).plan;
+      const link = plan?.criteria?.find((c) => c.number === criterion);
+      if (!plan || !link) throw new Error(`The plan of card #${card} says nothing about criterion ${criterion}`);
+      Object.assign(link, { proof: "none", recipe: null, page: null });
+      const kinds = [...new Set((plan.criteria ?? []).map((c) => c.proof).filter((k) => k !== "none"))];
+      plan.proof_kinds = kinds.length > 0 ? kinds : ["none"];
+      log(get(card), { type: "decision" }, `You will judge criterion ${criterion} yourself, with no proof captured`);
       return delay(undefined);
     },
     denyPlan: async (card, note) => {
@@ -1036,6 +1043,7 @@ export function createMock() {
       page.codebase = codebaseOf(card);
       const where = planCodebase.get(card);
       page.plan_codebase = where ? { codebase: codebaseList.find((c) => c.folder === where.folder) ?? null, reason: where.reason, question: where.question } : null;
+      page.plan_try = planTry(r);
       page.carries = r.carries.map((id) => get(id).card);
       page.questions = questions.filter((q) => q.card === card);
       page.questions_for_founder = page.questions.filter((q) => q.to === "founder" && q.answer === null && !q.withdrawn);
@@ -1819,7 +1827,6 @@ export function createMock() {
     factories,
     browser,
     updates,
-    readiness: readinessDemo,
     sync,
     source,
     githubAuth,

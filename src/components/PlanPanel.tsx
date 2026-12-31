@@ -6,6 +6,7 @@ import { Check, ClipboardList, Hand, RotateCcw } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { NoteDecision } from "@/components/Decisions";
+import { PlanTry } from "@/components/PlanTry";
 import { useActions } from "@/lib/actions";
 import { useBoard } from "@/lib/board";
 import { cn } from "@/lib/utils";
@@ -142,11 +143,18 @@ export function PlanPanel({ page }: { page: Page }) {
           {links.length > 0 && (
             <div>
               <h4 className={cn(heading, "mb-1 text-muted-foreground")}>What proves each criterion</h4>
-              <ul className="text-sm">
+              <ul className="flex flex-col gap-1 text-sm">
                 {links.map((l) => (
-                  <li key={l.number}>
-                    {l.number}. {l.proof === "none" ? "No automatic proof: you judge it" : PROOF_LABEL[l.proof]}
-                    {l.recipe || l.page ? ` (${[l.recipe, l.page].filter(Boolean).join(" ")})` : ""}
+                  <li key={l.number} className="flex flex-wrap items-center gap-x-2">
+                    <span>
+                      {l.number}. {l.proof === "none" ? "You look at it at review" : PROOF_LABEL[l.proof]}
+                      {l.recipe || l.page ? ` (${[l.recipe, l.page].filter(Boolean).join(" ")})` : ""}
+                    </span>
+                    {waiting && l.proof !== "none" && (
+                      <Button size="sm" variant="ghost" className="h-7 px-2" onClick={() => void actions.judgeMyself(card.id, l.number)}>
+                        I will judge it
+                      </Button>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -258,7 +266,7 @@ export function PlanDecision({ page }: { page: Page }) {
         <div className="flex flex-wrap items-center gap-2">
           <Button
             size="sm"
-            disabled={busy || (split.length === 0 && page.plan_codebase?.codebase === null)}
+            disabled={busy || (split.length === 0 && page.plan_codebase?.codebase === null) || page.plan_try?.trying || (page.plan_try?.stops.length ?? 0) > 0}
             onClick={async () => {
               setBusy(true);
               await actions.approvePlan(card.id);
@@ -274,6 +282,7 @@ export function PlanDecision({ page }: { page: Page }) {
           )}
         </div>
       </div>
+      <PlanTry page={page} />
       {denying && (
         <NoteDecision
           id={`plan-deny-${card.id}`}

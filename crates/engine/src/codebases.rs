@@ -1,5 +1,5 @@
 //! A Factory's Codebases as the board uses them: each Card is built in the one it carries, and
-//! its worktree, guard, Checks, Services, Proof and Readiness all come from that one folder
+//! its worktree, guard, Checks, Services and Proof all come from that one folder
 //! (`docs/adr/0016`). A board with a single Codebase, or none, behaves as it always did.
 
 use crate::{BoardState, CardId, Codebase, Command, Engine, EngineError, Event};
@@ -13,27 +13,6 @@ impl BoardState {
         }
         let own = self.card_codebase.get(&card).filter(|f| self.codebases.iter().any(|c| &c.folder == *f));
         Some(own.map(String::as_str).unwrap_or(self.codebases[0].folder.as_str()))
-    }
-
-    /// The Readiness result kept for this folder, whichever Codebase tried last.
-    pub(crate) fn readiness_of(&self, repo: &str) -> Option<&crate::readiness::Readiness> {
-        self.readiness.iter().chain(&self.readiness_others).find(|r| r.repo == repo)
-    }
-
-    pub(crate) fn readiness_of_mut(&mut self, repo: &str) -> Option<&mut crate::readiness::Readiness> {
-        self.readiness.iter_mut().chain(self.readiness_others.iter_mut()).find(|r| r.repo == repo)
-    }
-
-    /// Keep a try's result; the result of another Codebase is kept beside it.
-    pub(crate) fn keep_readiness(&mut self, result: crate::readiness::Readiness) {
-        if let Some(old) = self.readiness.take() {
-            if old.repo != result.repo {
-                self.readiness_others.retain(|r| r.repo != old.repo);
-                self.readiness_others.push(old);
-            }
-        }
-        self.readiness_others.retain(|r| r.repo != result.repo);
-        self.readiness = Some(result);
     }
 }
 

@@ -21,8 +21,6 @@ pub enum StopKind {
     /// The guard blocked an action and asks.
     Guard,
     Environment,
-    /// The Project is not ready for this Card.
-    Readiness,
     /// The work is not cleared to go on: it is sent to review by a person or not at all.
     SendToReview,
     /// Work in an approval phase: to approve and merge.
@@ -31,6 +29,8 @@ pub enum StopKind {
     YourTask,
     /// A run or check failed, or a limit was reached.
     Failure,
+    /// `readiness` is what an old board kept for a Card held for its Project.
+    #[serde(alias = "readiness")]
     Other,
 }
 
@@ -111,7 +111,6 @@ fn stop_of(state: &BoardState, card: &Card) -> Option<StopKind> {
                 _ => StopKind::Other,
             },
         }),
-        Status::Idle if state.usage.held.get(&card.id).is_some_and(|h| !h.waits.is_empty()) => Some(StopKind::Readiness),
         // The board merges it by itself unless something there needs the founder.
         Status::Idle if state.auto_merge_of(card.id).is_some_and(|a| !a.needs_person) => None,
         Status::Idle => match stage {

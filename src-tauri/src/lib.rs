@@ -70,7 +70,7 @@ pub fn run() {
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             let mut ports = Fakes::new().ports(0);
-            ports.before_build = factory_board_engine::config::BeforeBuild::Hold;
+            ports.try_plans = true;
             // Secrets live only in the Keychain.
             ports.secrets = Arc::new(keychain::KeychainSecretStore);
             ports.sources = Arc::new(dpaperwork::Dpaperwork::default());
@@ -204,12 +204,6 @@ pub fn run() {
             commands::github::github_auth_status,
             commands::browser::browser_status,
             commands::browser::install_browser,
-            commands::readiness::project_readiness,
-            commands::readiness::try_project,
-            commands::readiness::stop_try,
-            commands::readiness::start_anyway,
-            commands::readiness::ask_for_fix,
-            commands::readiness::make_repair_ticket,
             commands::setup::setup_view,
             commands::setup::way_of_working,
             commands::setup::draft_setup,

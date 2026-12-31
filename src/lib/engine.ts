@@ -784,8 +784,27 @@ export interface PlanCodebase {
   question: number | null;
 }
 
+/** One thing that did not work when a plan's proof was tried on the base branch. */
+export interface TriedFault {
+  fault: Fault;
+  /** The kind of Proof this stops; null when nothing can be proved without it. */
+  needs: ProofKind | null;
+  /** The end of what it printed. */
+  output: string;
+}
+
+/** Whether a waiting plan's proof can run. A plan with `stops` cannot be approved; `shown` failed on the base branch too and does not stop it. */
+export interface PlanTry {
+  trying: boolean;
+  base: string;
+  stops: TriedFault[];
+  shown: TriedFault[];
+}
+
 export interface CardPage {
   card: Card;
+  /** Null when there is no waiting plan whose proof the board tries. */
+  plan_try?: PlanTry | null;
   /** Where the plan says the card is built; null unless the Factory has several Codebases. */
   plan_codebase?: PlanCodebase | null;
   /** The Codebase the card is built in; null unless the Factory has several. */
@@ -926,6 +945,10 @@ const tauriEngine = {
   /** Run the planning agent in the repo checkout (background). Progress arrives on `run-event`. */
   planCard: (card: number, repo: string) => invoke("plan_card", { card, repo }),
   approvePlan: (card: number) => invoke("dispatch", { command: { type: "approve_plan", card } }),
+  /** Try the waiting plan's proof again, after something outside the project was fixed. */
+  tryProofAgain: (card: number) => invoke("dispatch", { command: { type: "try_proof_again", card } }),
+  /** Leave a criterion of the waiting plan to the person, with no proof captured. */
+  judgeMyself: (card: number, criterion: number) => invoke("dispatch", { command: { type: "judge_myself", card, criterion } }),
   denyPlan: (card: number, note: string) =>
     invoke("dispatch", { command: { type: "deny_plan", card, note } }),
   /** Mark the person's task a card waits on as done; the card moves on. */
@@ -1151,7 +1174,6 @@ export type StopKind =
   | "question"
   | "guard"
   | "environment"
-  | "readiness"
   | "send_to_review"
   | "merge"
   | "your_task"
@@ -1627,65 +1649,6 @@ export function onUpdateStatus(cb: (s: UpdateView) => void): () => void {
   const pending = listen<UpdateView>("update-status", (e) => cb(e.payload));
   return () => void pending.then((off) => off());
 }
-
-/** Whether one thing the Project needs works. */
-export type ReadyState = "ready" | "not_ready" | "not_set_up" | "not_tried";
-
-/** One thing the Project needs, tried or not, with what ran, what it printed and the fix. */
-export interface ReadinessItem {
-  name: string;
-  state: ReadyState;
-  ran: string | null;
-  output: string | null;
-  fix: string | null;
-  waits_for: string | null;
-  note: string | null;
-}
-
-/** The last try of the Project. `trusted` is false once the project file changed, or a day passed and the base branch moved. */
-export interface ReadinessView {
-  items: ReadinessItem[];
-  base_commit: string | null;
-  made_at: number;
-  ready: boolean;
-  trusted: boolean;
-}
-
-/** A try that is running: when it began, and the item it is at. */
-export interface TryingView {
-  started_at: number;
-  item: string | null;
-  item_since: number | null;
-}
-
-/** A Card held for the Project, and what it waits for. */
-export interface WaitingCard {
-  card: number;
-  waits: string[];
-}
-
-/** Everything the page and the board show about trying the Project. `now` is the board's clock in seconds. */
-export interface ProjectReadiness {
-  view: ReadinessView | null;
-  trying: TryingView | null;
-  waiting: WaitingCard[];
-  now: number;
-}
-
-/** Trying the Project: whether it can build and prove a Card today. */
-export const readiness = {
-  read: (repo: string): Promise<ProjectReadiness> => (mock ? mock.readiness.read(repo) : invoke<ProjectReadiness>("project_readiness", { repo })),
-  /** Start a try in the background. Does nothing while one runs. */
-  tryNow: (repo: string): Promise<void> => (mock ? mock.readiness.tryNow(repo) : invoke<void>("try_project", { repo })),
-  /** Stop after the item it is at. */
-  stop: (): Promise<boolean> => (mock ? mock.readiness.stop() : invoke<boolean>("stop_try")),
-  /** Ask for a fix: a Setup draft is made from what failed, to read before anything is written. Empty means every item that is not ready. */
-  askForFix: (repo: string, items: string[]): Promise<void> => (mock ? mock.readiness.askForFix(repo, items) : invoke<void>("ask_for_fix", { repo, items })),
-  /** Make a Ticket whose criterion is that the Check passes. */
-  makeTicket: (repo: string, item: string): Promise<void> => (mock ? mock.readiness.makeTicket(repo, item) : invoke<void>("make_repair_ticket", { repo, item })),
-  /** Start a held Card though the Project is not ready. A note is needed and stays on the timeline. */
-  startAnyway: (card: number, note: string): Promise<void> => (mock ? mock.readiness.startAnyway(card, note) : invoke<void>("start_anyway", { card, note })),
-};
 
 /** Subscribe to `browser-status` pushes (the download ended). Returns an unsubscribe. */
 export function onBrowserStatus(cb: (s: BrowserInfo) => void): () => void {

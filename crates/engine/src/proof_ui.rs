@@ -9,7 +9,7 @@
 //! an invented before. At most [`MAX_PAIRS`] before-and-after pairs are taken per Ticket.
 
 use crate::config::ScreenshotRecipe;
-use crate::ports::{BrowserShot, LoginRequest, ScreenshotRequest};
+use crate::ports::{Browser, BrowserShot, CommandEnv, LoginRequest, ScreenshotRequest, Worktrees};
 use crate::proof_behaviour::shell_quote;
 use crate::proving::{ProofContext, ProofOutcome, ProofRunner};
 use crate::{CriterionPlan, EngineError, FailureClass, ProofItem, ProofKind, ResultStatus};
@@ -121,12 +121,46 @@ impl Taken {
     }
 }
 
+/// Where a recipe is run, and how its commands are filled in: a card's worktree, or the checkout a
+/// waiting plan's proof is tried in.
+pub(crate) struct Place<'a> {
+    pub worktrees: &'a dyn Worktrees,
+    pub browser: &'a dyn Browser,
+    pub worktree: &'a str,
+    pub env: &'a CommandEnv,
+    pub expand: &'a dyn Fn(&str) -> String,
+}
+
+/// Why a recipe cannot take a picture whatever the work is, with the fix.
+fn unusable(recipe: &ScreenshotRecipe, browser: &dyn Browser) -> Option<String> {
+    if recipe.capture.is_some() {
+        return None;
+    }
+    if recipe.ready_url.is_none() {
+        return Some(format!("The recipe \"{}\" has neither a `capture` command nor `serve` with `ready_url`, so no screenshot can be taken. Fix: add `serve` and `ready_url` (the board's browser takes the shot), or a `capture` command that writes a PNG to $FACTORY_SHOT_OUT.", recipe.name));
+    }
+    (!browser.status().installed).then(|| "The board's browser is not installed. Fix: Install the browser in Settings.".to_string())
+}
+
+/// Take the recipe's own page once, in its first theme, with nothing kept.
+pub(crate) fn try_recipe(at: &Place, recipe: &ScreenshotRecipe) -> Result<(), String> {
+    if let Some(why) = unusable(recipe, at.browser) {
+        return Err(why);
+    }
+    let theme = recipe.themes.first().cloned().unwrap_or_else(|| "light".into());
+    let page = Page { name: recipe.name.clone(), slug: String::new(), url: (at.expand)(&recipe.url), themes: vec![theme] };
+    match take(at, recipe, None, &[page]).remove(0).error {
+        Some(e) => Err(format!("{e}. Fix: repair the recipe in the Codebase file, or the script it runs.")),
+        None => Ok(()),
+    }
+}
+
 /// Take a recipe's pages on the base branch or in the worktree, one answer per page. A custom
 /// `capture` command is run once per page and theme; otherwise the app is served once and the
 /// board's browser opens every page. A page that fails does not stop the others.
-fn take(ctx: &ProofContext, recipe: &ScreenshotRecipe, base: Option<&str>, pages: &[Page]) -> Vec<Taken> {
+fn take(at: &Place, recipe: &ScreenshotRecipe, base: Option<&str>, pages: &[Page]) -> Vec<Taken> {
     let mut all: Vec<Taken> = pages.iter().map(|_| Taken::default()).collect();
-    let expand = |text: &str| crate::runs::expand(text, ctx.card, ctx.database);
+    let expand = at.expand;
     if let Some(command) = &recipe.capture {
         for (page, taken) in pages.iter().zip(&mut all) {
             for theme in &page.themes {
@@ -140,7 +174,7 @@ fn take(ctx: &ProofContext, recipe: &ScreenshotRecipe, base: Option<&str>, pages
                     theme: theme.clone(),
                     role: recipe.role.clone(),
                 };
-                let shot = ctx.worktrees.capture_screenshot(ctx.worktree, base, &request, ctx.env);
+                let shot = at.worktrees.capture_screenshot(at.worktree, base, &request, at.env);
                 if !taken.keep(theme, shot, "the capture command did not write a PNG") {
                     break;
                 }
@@ -156,17 +190,17 @@ fn take(ctx: &ProofContext, recipe: &ScreenshotRecipe, base: Option<&str>, pages
             s.request.as_ref().map(|url| LoginRequest { method: s.method.clone().unwrap_or_else(|| "POST".into()), url: expand(url), body: s.body.clone() })
         })
         .collect();
-    let served = ctx.worktrees.with_served_app(
-        ctx.worktree,
+    let served = at.worktrees.with_served_app(
+        at.worktree,
         base,
         &expand(recipe.serve.as_deref().unwrap_or("true")),
         &expand(recipe.ready_url.as_deref().unwrap_or_default()),
         recipe.ready_timeout_secs.unwrap_or(DEFAULT_READY_SECS),
-        ctx.env,
+        at.env,
         &mut |dir| {
             for statement in &sql {
                 let command = expand(&format!("psql {{db}} -v ON_ERROR_STOP=1 -c {}", shell_quote(statement)));
-                let out = ctx.worktrees.run_check(dir, &command, ctx.env)?;
+                let out = at.worktrees.run_check(dir, &command, at.env)?;
                 if !out.success {
                     return Err(EngineError::Invalid(format!("a login step failed: {}", out.output.lines().last().unwrap_or("").trim())));
                 }
@@ -174,7 +208,7 @@ fn take(ctx: &ProofContext, recipe: &ScreenshotRecipe, base: Option<&str>, pages
             for (page, taken) in pages.iter().zip(&mut all) {
                 for theme in &page.themes {
                     let shot = BrowserShot { url: page.url.clone(), viewport: recipe.viewport.clone(), theme: theme.clone(), login: login.clone() };
-                    if !taken.keep(theme, ctx.browser.capture(&shot), "the browser did not return a PNG") {
+                    if !taken.keep(theme, at.browser.capture(&shot), "the browser did not return a PNG") {
                         break;
                     }
                 }
@@ -206,6 +240,8 @@ impl ProofRunner for UiProof {
             });
         }
         let base = ctx.config.repo.base_branch.as_str();
+        let expand = |text: &str| crate::runs::expand(text, ctx.card, ctx.database);
+        let place = Place { worktrees: ctx.worktrees, browser: ctx.browser, worktree: ctx.worktree, env: ctx.env, expand: &expand };
         let mut items: Vec<ProofItem> = vec![];
         let mut evidence = vec![];
         let mut pairs = 0;
@@ -241,26 +277,13 @@ impl ProofRunner for UiProof {
                 continue;
             }
             let name = &recipe.name;
-            let browser_path = recipe.capture.is_none() && recipe.ready_url.is_some();
-            if recipe.capture.is_none() && !browser_path {
-                items.push(environment_item(
-                    name,
-                    format!("The recipe \"{name}\" has neither a `capture` command nor `serve` with `ready_url`, so no screenshot can be taken. Fix: add `serve` and `ready_url` (the board's browser takes the shot), or a `capture` command that writes a PNG to $FACTORY_SHOT_OUT."),
-                    vec![],
-                ));
-                continue;
-            }
-            if browser_path && !ctx.browser.status().installed {
-                items.push(environment_item(
-                    name,
-                    "The board's browser is not installed. Fix: Install the browser in Settings, then run the Checks again.".into(),
-                    vec![],
-                ));
+            if let Some(why) = unusable(recipe, ctx.browser) {
+                items.push(environment_item(name, why, vec![]));
                 continue;
             }
             // Before: on the base branch, before anything of the card is in play.
-            let before = take(ctx, recipe, Some(base), &pages);
-            let after = take(ctx, recipe, None, &pages);
+            let before = take(&place, recipe, Some(base), &pages);
+            let after = take(&place, recipe, None, &pages);
             for ((page, before), after) in pages.iter().zip(before).zip(after) {
                 let mut files = vec![];
                 for (place, taken) in [("before", &before), ("after", &after)] {

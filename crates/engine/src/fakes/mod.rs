@@ -586,13 +586,13 @@ impl FakeWorktrees {
     pub fn never_ready(&self) {
         self.inner.lock().unwrap().never_ready = true;
     }
-    /// Make every screenshot capture fail with this output.
     /// Make every capture fail with the change in place, and work on the base branch.
     pub fn break_capture(&self, why: &str) {
         let mut s = self.inner.lock().unwrap();
         s.capture_error = Some(why.into());
         s.capture_works_on_base = true;
     }
+    /// Make every screenshot capture fail with this output.
     pub fn fail_capture(&self, why: &str) {
         self.inner.lock().unwrap().capture_error = Some(why.into());
     }
@@ -1850,7 +1850,7 @@ impl Fakes {
             folders: self.folders.clone(),
             secrets: self.secrets.clone(),
             sources: Arc::new(FakeSourceConnector(self.tasks.clone())),
-            before_build: crate::config::BeforeBuild::Off,
+            try_plans: false,
         }
     }
 }

@@ -173,6 +173,20 @@ fn plan_problem(state: &BoardState, draft: &PlanDraft) -> Option<String> {
 
 /// The draft as stored: criteria that exist on the card, the Proof kinds they need, and a PR
 /// group made only of cards that can still ship.
+/// The kinds of Proof these criteria need between them.
+pub(crate) fn kinds_of(criteria: &[CriterionPlan]) -> Vec<ProofKind> {
+    let mut kinds = vec![];
+    for k in criteria.iter().map(|c| c.proof).filter(|k| *k != ProofKind::None) {
+        if !kinds.contains(&k) {
+            kinds.push(k);
+        }
+    }
+    if kinds.is_empty() {
+        kinds.push(ProofKind::None);
+    }
+    kinds
+}
+
 fn checked_plan(state: &BoardState, card: CardId, draft: &PlanDraft) -> Plan {
     let body = state.github.issues.get(&card).map(|m| m.body.as_str()).unwrap_or("");
     let total = crate::engine::parse_criteria(body).len() as u32;
@@ -340,14 +354,6 @@ impl Engine {
                 } else {
                     format!("Plan drafted: this is too big for one run, so split it into {} Tickets.", plan.split.len())
                 };
-                let mut text = text;
-                if let Ok(config) = self.project_config(&prepared.repo) {
-                    let (_, lacks) = crate::readiness_hold::proof_the_project_gives(&config);
-                    let waits: Vec<&str> = lacks.iter().filter(|(k, _)| plan.proof_kinds.contains(k)).map(|(_, n)| *n).collect();
-                    if !waits.is_empty() && self.before_build_of(&config) == crate::config::BeforeBuild::Hold {
-                        text.push_str(&format!(" This Card will wait to be built: the project file has no {}.", waits.join(" and no ")));
-                    }
-                }
                 let notes = next.plans.get(&card).map(|p| p.notes.clone()).unwrap_or_default();
                 next.plans.insert(card, Plan { notes, ..plan });
                 self.keep_plan_codebase(&mut next, card, draft);
@@ -434,12 +440,14 @@ use behaviour_or_data for what needs a click, a failure or a moment in time.\n",
                 recipes.join(", ")
             ));
         }
-        let (gives, lacks) = crate::readiness_hold::proof_the_project_gives(config);
-        prompt.push_str(&format!(
-            "\nThis project can give these kinds of proof today: {}. Others need something added to the project file first{}. You may still ask for one it cannot give if the work needs it: the Card then waits until the project can.\n",
-            if gives.is_empty() { "none".to_string() } else { gives.join(", ") },
-            if lacks.is_empty() { String::new() } else { format!(" ({})", lacks.iter().map(|(_, n)| *n).collect::<Vec<_>>().join(", ")) }
-        ));
+        let lacks = crate::proof_try::lacking(config);
+        if !lacks.is_empty() {
+            let kinds: Vec<String> = lacks.iter().map(|(kind, needs)| format!("{} (it has no {needs})", if *kind == ProofKind::Ui { "ui" } else { "behaviour_or_data" })).collect();
+            prompt.push_str(&format!(
+                "\nThis project cannot give this proof today: {}. Use it only where nothing else would show the criterion: the plan then cannot be approved until the founder adds what is missing.\n",
+                kinds.join(", ")
+            ));
+        }
         let others: Vec<String> = self
             .state
             .cards
@@ -506,6 +514,7 @@ its acceptance criteria. Otherwise leave split empty.\n\nEnd with one fenced blo
             EngineError::Invalid(format!("card #{card} has no proposed plan to approve. Fix: plan it first."))
         })?;
         if plan.split.is_empty() {
+            self.proof_can_run(next, card)?;
             self.apply_plan_codebase(next, card)?;
         }
         let plan = next.plans.get_mut(&card).expect("checked above");
@@ -573,6 +582,12 @@ its acceptance criteria. Otherwise leave split empty.\n\nEnd with one fenced blo
         }
         if kinds.is_empty() {
             kinds.push(ProofKind::None);
+        }
+        // The same rule as a plan's: proof the project cannot give stops here, not after the build.
+        if let Some(config) = self.home_folder(next).filter(|_| self.ports.try_plans).and_then(|repo| self.project_config(&self.card_folder(card, &repo)).ok()) {
+            if let Some((_, needs)) = crate::proof_try::lacking(&config).into_iter().find(|(kind, _)| kinds.contains(kind)) {
+                return Err(invalid(format!("card #{card}'s proof cannot run: the Codebase file has no {needs}. Fix: add one in Settings, or build it without that proof.")));
+            }
         }
         let at = self.ports.clock.now_unix();
         next.plans.insert(
@@ -744,7 +759,6 @@ its acceptance criteria. Otherwise leave split empty.\n\nEnd with one fenced blo
             };
             match asked {
                 Ok(job) => jobs.push(job),
-                // Kept back for the Project, it goes on by itself; `stall` leaves a held card alone.
                 Err(e) => self.stall(card, &format!("it could not start: {e}")),
             }
         }

@@ -68,30 +68,10 @@ pub struct ProjectConfig {
     pub autopilot: AutopilotSection,
     #[serde(default)]
     pub review: ReviewSection,
+    /// No longer used: a plan's proof is tried before it is approved. Read so that a file that has it
+    /// still opens.
     #[serde(default)]
-    pub readiness: ReadinessSection,
-}
-
-/// Whether the board waits for the Project to be ready before a Card's first build.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "lowercase")]
-pub enum BeforeBuild {
-    /// Try the Project, and hold a Card whose needs are not ready. The default.
-    #[default]
-    Hold,
-    /// Show the list and hold nothing.
-    Tell,
-    /// Try nothing unless a person asks.
-    Off,
-}
-
-/// `[readiness]`: what the board does about a Project that is not ready.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ReadinessSection {
-    /// Absent: what the board's own default is (`hold` in the app).
-    #[serde(default)]
-    pub before_build: Option<BeforeBuild>,
+    pub readiness: Option<serde_json::Value>,
 }
 
 /// What the reviewer of a checks phase with `review` is given besides the diff.

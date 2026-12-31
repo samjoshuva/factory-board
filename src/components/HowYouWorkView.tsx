@@ -5,7 +5,6 @@ import { IconButton } from "@/components/ui/icon-button";
 import { SegmentedControl } from "@/components/ui/segmented";
 import { ChangeBox, DraftFailure, Drafting, Scroll, SetupDraft, type ChangeHandle } from "@/components/SetupSteps";
 import { pickBlueprint, Problems, WaySummary, BlueprintPicker } from "@/components/WaySummary";
-import { ReadinessPanel } from "@/components/ReadinessPanel";
 import { BlueprintText } from "@/components/BlueprintText";
 import { repoForRun, repoName, useRepoFolder } from "@/lib/repoFolder";
 import { useSetup } from "@/lib/useSetup";
@@ -72,7 +71,6 @@ export function HowYouWorkView() {
                   }}
                 />
               )}
-              {tab === "summary" && <ReadinessPanel />}
               {tab === "text" ? (
                 <BlueprintText folder={folder} onSaved={() => void setup.reload()} />
               ) : (

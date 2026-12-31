@@ -72,6 +72,10 @@ export function useActions() {
         attempt(card, () => engine.completeTask(card), { title: `Task done for ${cardRef(card)}`, description: "The card moved on." }, `Could not mark the task done for ${cardRef(card)}`, "Nothing changed; try again."),
       useCurrentBlueprint: (card: number) =>
         attempt(card, () => engine.useCurrentBlueprint(card), { title: `Moved ${cardRef(card)} to the newer version`, description: "It follows the current blueprint from here." }, `Could not move ${cardRef(card)} to the newer version`, "Nothing changed; try again."),
+      tryProofAgain: (card: number) =>
+        attempt(card, () => engine.tryProofAgain(card), { title: `Trying the proof of ${cardRef(card)} again` }, `Could not try the proof of ${cardRef(card)}`, "Nothing changed; try again."),
+      judgeMyself: (card: number, criterion: number) =>
+        attempt(card, () => engine.judgeMyself(card, criterion), { title: `You judge criterion ${criterion} of ${cardRef(card)}`, description: "Nothing captures it. You look at it at review." }, `Could not change the plan of ${cardRef(card)}`, "Nothing changed; try again."),
       denyPlan: (card: number, note: string) =>
         attempt(card, () => engine.denyPlan(card, note), { title: `Plan denied for ${cardRef(card)}`, description: "It stays in its plan step; the next plan uses your note." }, `Could not deny the plan for ${cardRef(card)}`, "Your note is still in the box; try again."),
       decideGate: async (card: number, decision: GateDecision) => {

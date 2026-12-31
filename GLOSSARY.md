@@ -168,9 +168,9 @@ _Avoid_: Subagent, child agent
 One piece of long work the board does without a person: a build, a check of a Step, a Checks run, a plan, a retro, a Setup draft or an Orchestrator turn. The board decides which Job follows a finished one, and a Job that cannot start or be recorded stops its Card at Needs you with the reason on the Card.
 _Avoid_: Task (a person's, or dpaperwork's), run (a build's record)
 
-**Readiness**:
-Whether a Codebase can build and prove a Card today, found by trying it on the base branch with no Card and no agent. The app says "Try the Codebase", never "readiness check": a Check keeps its own meaning.
-_Avoid_: Doctor, health check, preflight
+**Try**:
+Running what a waiting plan's Proof needs once on the base branch, with no Card and no agent, so that what cannot run is found before the plan is approved. The app says "trying this proof".
+_Avoid_: Readiness, health check, preflight, Check (which keeps its own meaning)
 
 **Brief**:
 What the Orchestrator writes for a Worker when it starts it: the goal, the approved plan, the criteria and what was learned from other Cards.

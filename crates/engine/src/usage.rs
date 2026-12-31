@@ -59,10 +59,6 @@ pub struct HeldWork {
     /// Where the card was. Moving it is a person's decision, and drops the held work.
     pub phase: Phase,
     pub kind: HeldKind,
-    /// The Project's items this Card waits for, when the wait is for the Project and not for the
-    /// usage limit. It goes on once they are ready.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub waits: Vec<String>,
     /// Waiting for its turn after a person's go-ahead, not stopped by the limit.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub queued: bool,
@@ -160,7 +156,7 @@ impl Engine {
     pub(crate) fn hold_work(&self, next: &mut BoardState, card: CardId, repo: &str, kind: HeldKind) {
         let Some(c) = next.cards.iter_mut().find(|c| c.id == card) else { return };
         c.status = Status::Idle;
-        let held = HeldWork { at: self.ports.clock.now_unix(), repo: repo.to_string(), phase: c.phase.clone(), kind, waits: vec![], queued: false };
+        let held = HeldWork { at: self.ports.clock.now_unix(), repo: repo.to_string(), phase: c.phase.clone(), kind, queued: false };
         next.usage.held.insert(card, held);
     }
 
@@ -273,10 +269,6 @@ impl Engine {
             if running >= config.limits.concurrency as usize && !(work.queued && work.kind == HeldKind::Plan) {
                 continue;
             }
-            // A Card that waits for the Project goes on only once the Project is ready.
-            if self.still_waits_for_project(card, &work) {
-                continue;
-            }
             let repo = work.repo.clone();
             let job = match work.kind {
                 HeldKind::Build { prompt, resume, brief, by_orchestrator } => {
@@ -289,8 +281,6 @@ impl Engine {
             };
             match job {
                 Ok(job) => resumed.push(ResumedWork { card, repo, job }),
-                // It was kept back again for the Project, and goes on once that is ready.
-                Err(_) if self.state.usage.held.get(&card).is_some_and(|h| !h.waits.is_empty()) => {}
                 Err(e) => {
                     let mut next = self.state.clone();
                     if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {

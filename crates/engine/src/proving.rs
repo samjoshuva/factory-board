@@ -217,10 +217,7 @@ impl PreparedProving {
         let unfinished = unfinished.map(|f| f.reason);
         // Checks and Proof run the project, so what it runs on has to be up first.
         let service_down = if unfinished.is_none() {
-            crate::services::bring_up(self.worktrees.as_ref(), &self.config, &self.repo).err().inspect(|why| {
-                let name = why.split("ervice \"").nth(1).and_then(|r| r.split('"').next()).unwrap_or("a service");
-                faults.push(fault(Cause::Setup, &format!("Service {name}"), format!("service:{}", slug(name)), why.clone()));
-            })
+            crate::services::bring_up(self.worktrees.as_ref(), &self.config, &self.repo).err().inspect(|why| faults.push(crate::faults::of_service(why)))
         } else {
             None
         };
@@ -978,14 +975,6 @@ impl Engine {
         next.withdraw_check_question(card);
         if let Some(question) = &report.asks {
             self.check_asks(&mut next, card, question);
-        }
-        if !run.passed {
-            // What Proving found out about the Project holds the next Card that needs the same item.
-            let why = run.explanation.clone().unwrap_or_default();
-            if let Some(f) = run.faults.iter().find(|f| f.cause == Cause::Setup) {
-                let class = if f.key.ends_with(":base") { FailureClass::Wrong } else { FailureClass::Environment };
-                self.learn_from_proving(&mut next, &prepared.repo, &f.source, &why, class);
-            }
         }
         if let Some(note) = proof_note {
             self.record(&mut next, card, TimelineKind::ProofRecorded, note);

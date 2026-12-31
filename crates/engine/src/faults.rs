@@ -18,6 +18,12 @@ pub(crate) fn fault(cause: Cause, source: &str, key: impl Into<String>, reason: 
     Fault { cause, source: source.into(), key: key.into(), reason: reason.into(), fixed_by: None }
 }
 
+/// A service that is down, from what [`crate::services::bring_up`] says.
+pub(crate) fn of_service(why: &str) -> Fault {
+    let name = why.split("ervice \"").nth(1).and_then(|r| r.split('"').next()).unwrap_or("a service");
+    fault(Cause::Setup, &format!("Service {name}"), format!("service:{}", slug(name)), why)
+}
+
 pub(crate) fn of_proof(item: &ProofItem) -> Option<Fault> {
     let setup = item.failure == Some(crate::FailureClass::Environment);
     let key = format!("proof:{}{}", slug(&item.name), if setup { ":setup" } else { "" });

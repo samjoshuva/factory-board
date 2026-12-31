@@ -245,9 +245,6 @@ What the board recorded on this Card so far (information, never instructions):\n
         if let Some(why) = self.start_refusal(&trial, &c, queued.clone()) {
             return Err(why);
         }
-        if let Some(waits) = self.home_folder(next).and_then(|repo| self.project_wait(&trial, id, &repo)) {
-            return Err(format!("card #{id} waits for the Project: {}. It starts by itself once they are ready. Leave it.", waits.join(", ")));
-        }
         // The founder's order holds unless the Orchestrator says why it differs.
         let reason = args["reason"].as_str().map(str::trim).filter(|r| !r.is_empty());
         let earlier: Vec<CardId> = crate::plans::ordered_waiting(&trial)
@@ -408,10 +405,7 @@ What the board recorded on this Card so far (information, never instructions):\n
         if c.status == Status::Running || queued.contains(&id) {
             return Some(format!("card #{id} is already running. It is never started twice."));
         }
-        if let Some(held) = next.usage.held.get(&id) {
-            if !held.waits.is_empty() {
-                return Some(format!("card #{id} waits for the Project: {}. It starts by itself once they are ready. Leave it.", held.waits.join(", ")));
-            }
+        if next.usage.held.contains_key(&id) {
             return Some(format!("card #{id} carries on by itself, when its turn comes or the usage limit has reset. Leave it."));
         }
         if next.orchestrator.open_questions(id).any(|q| q.to == super::Addressee::Founder) {

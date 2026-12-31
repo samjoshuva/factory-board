@@ -1,4 +1,3 @@
-import { HeldForProject } from "@/components/ReadinessPanel";
 import { cardRef, engine } from "@/lib/engine";
 import { useUi } from "@/lib/ui";
 import { Markdown } from "@/components/Markdown";
@@ -609,7 +608,6 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
         }} />
         {isRecovered(page) && <RecoveryBanner page={page} />}
         <RunBanner page={page} />
-        <HeldForProject card={page.card.id} />
         {stoppedAtCap(page, stage) && <CapBanner page={page} />}
         {awaitingRework(page, stage) && <ReworkBanner page={page} />}
         {page.pending_approval && <ApprovalPanel cardId={card.id} pending={page.pending_approval} />}

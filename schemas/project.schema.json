@@ -88,26 +88,6 @@
       },
       "type": "object"
     },
-    "BeforeBuild": {
-      "description": "Whether the board waits for the Project to be ready before a Card's first build.",
-      "oneOf": [
-        {
-          "const": "hold",
-          "description": "Try the Project, and hold a Card whose needs are not ready. The default.",
-          "type": "string"
-        },
-        {
-          "const": "tell",
-          "description": "Show the list and hold nothing.",
-          "type": "string"
-        },
-        {
-          "const": "off",
-          "description": "Try nothing unless a person asks.",
-          "type": "string"
-        }
-      ]
-    },
     "BehaviourRecipe": {
       "additionalProperties": false,
       "description": "Recipe for behaviour or data proof.",
@@ -359,28 +339,6 @@
             "$ref": "#/$defs/ScreenshotRecipe"
           },
           "type": "array"
-        }
-      },
-      "type": "object"
-    },
-    "ReadinessSection": {
-      "additionalProperties": false,
-      "description": "`[readiness]`: what the board does about a Project that is not ready.",
-      "patternProperties": {
-        "^x-": {}
-      },
-      "properties": {
-        "before_build": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/BeforeBuild"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Absent: what the board's own default is (`hold` in the app)."
         }
       },
       "type": "object"
@@ -736,10 +694,8 @@
       }
     },
     "readiness": {
-      "$ref": "#/$defs/ReadinessSection",
-      "default": {
-        "before_build": null
-      }
+      "default": null,
+      "description": "No longer used: a plan's proof is tried before it is approved. Read so that a file that has it\nstill opens."
     },
     "repo": {
       "$ref": "#/$defs/RepoSection"
