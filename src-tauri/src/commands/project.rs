@@ -79,21 +79,6 @@ pub fn blueprint_outline_of(engine: State<AppEngine>, text: String, folder: Opti
 }
 
 #[tauri::command(async)]
-pub fn step_reshape(engine: State<AppEngine>, folder: String, blueprint: String, step: String, how: factory_board_engine::StepMove) -> Result<factory_board_engine::StepChange, String> {
-    engine.lock().step_reshape(folder.trim(), &blueprint, &step, how).map_err(|e| e.to_string())
-}
-
-#[tauri::command(async)]
-pub fn checks_change(engine: State<AppEngine>, folder: String, blueprint: String, pick: factory_board_engine::blueprint::AgentPick) -> Result<factory_board_engine::StepChange, String> {
-    engine.lock().checks_change(folder.trim(), &blueprint, &pick).map_err(|e| e.to_string())
-}
-
-#[tauri::command(async)]
-pub fn step_change(engine: State<AppEngine>, folder: String, edit: factory_board_engine::StepEdit) -> Result<factory_board_engine::StepChange, String> {
-    engine.lock().step_change(folder.trim(), &edit).map_err(|e| e.to_string())
-}
-
-#[tauri::command(async)]
 pub fn blueprint_templates(engine: State<AppEngine>) -> Vec<factory_board_engine::TemplateSummary> {
     engine.lock().blueprint_templates()
 }

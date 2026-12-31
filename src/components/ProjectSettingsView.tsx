@@ -1,5 +1,5 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, FileDiff, Plus, Search, Trash2, TriangleAlert, Undo2 } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ArrowDown, ArrowUp, FileDiff, Plus, Trash2, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 import {
   AlertDialog,
@@ -27,7 +27,6 @@ import { ErrorState } from "@/components/card-bits";
 import { engine, orchestrator, type AgentChoice, type ConfigChange, type ConfigCheck, type ConfigOutline, type ConfigValue, type Effort, type MergeMethod } from "@/lib/engine";
 import { DiffLines } from "@/components/DiffLines";
 import { lineDiff } from "@/lib/lineDiff";
-import { cn } from "@/lib/utils";
 import { repoForRun, repoName, useRepoFolder } from "@/lib/repoFolder";
 import { openSettings } from "@/lib/route";
 
@@ -36,21 +35,18 @@ const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 /** Unsaved text per repo, so leaving the page and coming back loses nothing. */
 const drafts = new Map<string, { text: string; saved: string | null }>();
 
-const SECTIONS = [
-  { id: "checks", title: "Checks" },
-  { id: "limits", title: "Limits" },
-  { id: "sandbox", title: "Where work runs" },
-  { id: "agent", title: "Agent and model" },
-  { id: "repo", title: "Repository" },
-  { id: "worktree", title: "Worktree commands" },
-  { id: "review", title: "Reviewer" },
-  { id: "gates", title: "Gates" },
-  { id: "autopilot", title: "Orchestrator" },
-  { id: "instructions", title: "Rules files" },
-  { id: "proof", title: "Proof" },
-] as const;
-type SectionId = (typeof SECTIONS)[number]["id"];
-/** What a person usually changes. The rest waits behind "More settings". */
+/** What has fields; every other setting is changed in the text. */
+const SECTIONS = {
+  checks: "Checks",
+  limits: "Limits",
+  sandbox: "Where work runs",
+  agent: "Agent and model",
+  repo: "Repository",
+  review: "Reviewer",
+  autopilot: "Orchestrator",
+  rest: "Everything else",
+};
+type SectionId = keyof typeof SECTIONS;
 
 /** A section another page asked for, shown once the file has loaded. */
 let wanted: SectionId | null = null;
@@ -81,56 +77,13 @@ function useDraft(value: string) {
   };
 }
 
-interface SettingsContext {
-  apply: Apply;
-  /** The file as saved, to show what changed; null when there is no file yet. */
-  saved: ConfigOutline | null;
-  current: ConfigOutline;
-  query: string;
-}
-const SettingsCtx = createContext<SettingsContext | null>(null);
-
-const at = (values: object | null | undefined, path: string): unknown =>
-  path.split(".").reduce<unknown>((v, k) => (v && typeof v === "object" ? (v as Record<string, unknown>)[k] : undefined), values);
-
-/** Whether a setting differs from the saved file, and how to put it back. */
-function useChange(path: string) {
-  const ctx = useContext(SettingsCtx)!;
-  const before = ctx.saved?.values ? at(ctx.saved.values, path) : undefined;
-  const changed = !!ctx.saved?.values && JSON.stringify(before) !== JSON.stringify(at(ctx.current.values, path));
-  const revert = () => {
-    const [section, ...rest] = path.split(".");
-    ctx.apply(section, rest.join("."), ctx.saved!.set.includes(path) || path === "checks" ? (before as ConfigValue) : null);
-  };
-  return { changed, revert };
-}
-
-function ChangeMark({ path, label }: { path: string; label: string }) {
-  const { changed, revert } = useChange(path);
-  if (!changed) return null;
-  return (
-    <span className="flex items-center gap-1">
-      <span className="text-xs text-status-info-fg">Changed</span>
-      <Button variant="ghost" size="sm" className="h-6 px-1.5 text-xs" onClick={revert}>
-        <Undo2 aria-hidden /> Revert<span className="sr-only"> {label}</span>
-      </Button>
-    </span>
-  );
-}
-
 /** One setting: its name, the key it writes, what it does, then the control. */
 function Setting({ id, label, name, help, error, children }: { id: string; label: string; name: string; help: string; error?: string; children: React.ReactNode }) {
-  const { query } = useContext(SettingsCtx)!;
-  const q = query.trim().toLowerCase();
-  if (q && !`${label} ${name} ${help}`.toLowerCase().includes(q)) return null;
   return (
-    <div data-setting className="flex flex-col gap-1.5">
+    <div className="flex flex-col gap-1.5">
       <div className="flex flex-wrap items-center justify-between gap-x-3">
         <Label htmlFor={id}>{label}</Label>
-        <span className="flex items-center gap-3">
-          <ChangeMark path={name} label={label} />
-          <code className="font-mono text-xs text-muted-foreground">{name}</code>
-        </span>
+        <code className="font-mono text-xs text-muted-foreground">{name}</code>
       </div>
       <p id={`${id}-help`} className="max-w-[65ch] text-sm text-muted-foreground">{help}</p>
       {children}
@@ -378,13 +331,11 @@ function ChecksEditor({ checks, onChange }: { checks: ConfigCheck[]; onChange: (
   );
 }
 
-function Section({ id, title, intro, problems, children }: { id: SectionId; title: string; intro: string; problems: string[]; children?: React.ReactNode }) {
-  const { query } = useContext(SettingsCtx)!;
-  const searching = query.trim() !== "";
+function Section({ id, intro, problems, children }: { id: SectionId; intro: string; problems: string[]; children?: React.ReactNode }) {
   return (
-    <section id={`settings-${id}`} aria-labelledby={`settings-${id}-title`} tabIndex={-1} className={cn("flex scroll-mt-4 flex-col gap-5 border-t pt-8 focus:outline-none", searching && "[&:not(:has([data-setting]))]:hidden")}>
+    <section id={`settings-${id}`} aria-labelledby={`settings-${id}-title`} tabIndex={-1} className="flex scroll-mt-4 flex-col gap-5 border-t pt-8 focus:outline-none">
       <div className="flex flex-col gap-1">
-        <h3 id={`settings-${id}-title`} className="text-base font-semibold">{title}</h3>
+        <h3 id={`settings-${id}-title`} className="text-base font-semibold">{SECTIONS[id]}</h3>
         <p className="max-w-[65ch] text-sm text-muted-foreground">{intro}</p>
       </div>
       {problems.length > 0 && <Problems problems={problems} />}
@@ -410,13 +361,12 @@ function Fields({ outline, apply, openText }: { outline: ConfigOutline & { value
   const v = outline.values;
   const isSet = (key: string) => outline.set.includes(key);
   const number = (key: string, n: number | null) => (isSet(key) && n !== null ? String(n) : "");
-  const of = (id: SectionId) => outline.problems.filter((p) => p.section === id).map((p) => p.message);
+  // A problem in a section without fields is said beside the button that opens the text.
+  const at = (section: string | null): SectionId => (section && section in SECTIONS ? (section as SectionId) : "rest");
   const optional = (section: string, key: string) => (text: string) => apply(section, key, text.trim() === "" ? null : text);
   const list = (section: string, key: string) => (items: string[]) => apply(section, key, items);
   const branches = [...new Set([v.repo.base_branch, ...Object.keys(v.repo.merge_method)])].filter(Boolean);
-  const intro = (id: SectionId, title: string, text: string) => ({ id, title, intro: text, problems: of(id) });
-  const title = (id: SectionId) => SECTIONS.find((s) => s.id === id)!.title;
-  const section = (id: SectionId, text: string) => intro(id, title(id), text);
+  const section = (id: SectionId, text: string) => ({ id, intro: text, problems: outline.problems.filter((p) => at(p.section) === id).map((p) => p.message) });
 
   return (
     <>
@@ -462,20 +412,8 @@ function Fields({ outline, apply, openText }: { outline: ConfigOutline & { value
         ))}
       </Section>
 
-      <Section {...section("worktree", "Each card is built in its own copy of the repo. Prepare it here, and clean up after it.")}>
-        <ListSetting id="worktree.setup" label="Setup" help="Commands run in a new copy before work starts. Write {db} for the card's private database name." value={v.worktree.setup} placeholder="For example: pnpm install" onCommit={list("worktree", "setup")} />
-        <ListSetting id="worktree.teardown" label="Teardown" help="Commands run when the copy is removed." value={v.worktree.teardown} placeholder="For example: dropdb --if-exists {db}" onCommit={list("worktree", "teardown")} />
-      </Section>
-
       <Section {...section("review", "What the reviewer gets besides the diff.")}>
         <TextSetting id="review.e2e" label="End-to-end suite" help="The command that runs your end-to-end suite. The board runs it before the reviewer starts; leave empty to skip it." value={v.review.e2e ?? ""} placeholder="pnpm e2e" onCommit={optional("review", "e2e")} />
-      </Section>
-
-      <Section {...section("gates", "The board stops and asks you before these go ahead. Changes to the Codebase file and blueprint.toml always ask.")}>
-        <ListSetting id="gates.migration_paths" label="Migration files" help="Globs of files that change the database shape." value={v.gates.migration_paths} placeholder="For example: db/migrations/**" onCommit={list("gates", "migration_paths")} />
-        <ListSetting id="gates.migration_commands" label="Migration commands" help="Commands that run a migration." value={v.gates.migration_commands} placeholder="For example: pnpm db:migrate" onCommit={list("gates", "migration_commands")} />
-        <ListSetting id="gates.auth_paths" label="Sign-in and permission files" help="Globs of files that decide who can do what." value={v.gates.auth_paths} placeholder="For example: src/auth/**" onCommit={list("gates", "auth_paths")} />
-        <ListSetting id="gates.outward_allow" label="Hosts allowed without asking" help="The agent asks before reaching any other host." value={v.gates.outward_allow} placeholder="For example: registry.npmjs.org" onCommit={list("gates", "outward_allow")} />
       </Section>
 
       <Section {...section("autopilot", "How far this project goes without you. Merging stays yours unless you turn on the last setting.")}>
@@ -485,14 +423,7 @@ function Fields({ outline, apply, openText }: { outline: ConfigOutline & { value
         <SwitchSetting id="autopilot.merge_when_proved" label="Merge when proved" help="Factory merges by itself when every check, proof and acceptance criterion passed and a reviewer cleared it. Gated paths, the board's rules, CI files, failed checks, comments and requested changes still wait for you. No agent can merge." checked={v.autopilot.merge_when_proved} onChange={(on) => apply("autopilot", "merge_when_proved", on)} />
       </Section>
 
-      <Section {...section("instructions", "Files the agent reads before it works, such as your conventions.")}>
-        <ListSetting id="instructions.files" label="Files" help="Paths inside the repo." value={v.instructions.files} placeholder="For example: CLAUDE.md" onCommit={list("instructions", "files")} />
-      </Section>
-
-      <Section {...section("proof", "How the board runs this project to prove work. [[services]] are started when they are down, and proof recipes ([proof]) say how to take screenshots and run one test. Both are written as text.")}>
-        <p className="font-mono text-xs tabular-nums text-muted-foreground">
-          {v.services.length} {v.services.length === 1 ? "service" : "services"} / {v.proof.screenshot.length} screenshot {v.proof.screenshot.length === 1 ? "recipe" : "recipes"} / behaviour {v.proof.behaviour ? "set" : "not set"}
-        </p>
+      <Section {...section("rest", "Written as text: the commands that prepare each copy ([worktree]), what the board asks you about ([gates]), the files agents read first ([instructions]), and how the board runs the project to prove work ([[services]] and [proof]).")}>
         {v.proof.performance != null && <p className="text-sm text-muted-foreground">[proof.performance] is no longer used. You can take it out.</p>}
         <Button variant="outline" size="sm" className="w-fit" onClick={openText}>
           Edit as text
@@ -517,11 +448,6 @@ export function ProjectSettingsView() {
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [reviewing, setReviewing] = useState(false);
-  const [query, setQuery] = useState("");
-  /** The saved file as fields, so a changed setting can be marked. */
-  const [savedOutline, setSavedOutline] = useState<ConfigOutline | null>(null);
-  const [shown, setShown] = useState(0);
-  const body = useRef<HTMLDivElement>(null);
   /** Bumped on a reload, so every box shows the file again. */
   const [version, setVersion] = useState(0);
   const latest = useRef("");
@@ -584,15 +510,6 @@ export function ProjectSettingsView() {
     };
   }, [text, loaded]);
 
-  useEffect(() => {
-    if (typeof saved !== "string") return setSavedOutline(null);
-    let stale = false;
-    engine.configOutlineOf(saved).then((o) => !stale && setSavedOutline(o), () => {});
-    return () => {
-      stale = true;
-    };
-  }, [saved]);
-
   const apply: Apply = (section, key, value) => {
     const change: ConfigChange = { section, key, value };
     queue.current = queue.current.then(async () => {
@@ -641,7 +558,6 @@ export function ProjectSettingsView() {
     wanted = null;
   }, [ready]);
   const diff = loaded ? lineDiff(saved ?? "", text) : null;
-  const sectionChanged = (id: SectionId) => !!savedOutline?.values && !!readable && JSON.stringify(at(savedOutline.values, id)) !== JSON.stringify(at(readable.values, id));
   const state = !loaded
     ? ""
     : problems.length > 0
@@ -651,11 +567,6 @@ export function ProjectSettingsView() {
         : dirty && diff
           ? `${diff.added + diff.removed} ${diff.added + diff.removed === 1 ? "line" : "lines"} changed`
           : "Saved";
-
-  // With a search typed, say so when nothing matches.
-  useEffect(() => {
-    setShown(body.current?.querySelectorAll("[data-setting]").length ?? 0);
-  }, [query, outline, view]);
 
   return (
     <div
@@ -705,108 +616,62 @@ export function ProjectSettingsView() {
           <Button onClick={() => openSettings("project")}>Connect a project</Button>
         </div>
       ) : (
-        <div className="flex min-h-0 flex-1">
-          {view === "form" && readable && (
-            <nav aria-label="Sections" className="hidden w-48 shrink-0 flex-col gap-0.5 overflow-y-auto border-r p-3 xl:flex">
-              {SECTIONS.map((s) => {
-                const n = problems.filter((p) => p.section === s.id).length;
-                return (
-                  <Button key={s.id} variant="ghost" size="sm" className="justify-between px-2 text-muted-foreground" onClick={() => jump(s.id)}>
-                    <span className="flex items-center gap-2">
-                      {s.title}
-                      {sectionChanged(s.id) && (
-                        <>
-                          <span aria-hidden className="size-1.5 rounded-full bg-status-info" />
-                          <span className="sr-only">changed</span>
-                        </>
-                      )}
-                    </span>
-                    {n > 0 && (
-                      <span className="flex items-center gap-1 font-mono text-xs tabular-nums text-status-danger-fg">
-                        <TriangleAlert aria-hidden /> {n}
-                        <span className="sr-only">{n === 1 ? "problem" : "problems"}</span>
-                      </span>
-                    )}
-                  </Button>
-                );
-              })}
-            </nav>
-          )}
-          <div ref={body} className="min-w-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6">
-            <div className="mx-auto flex max-w-2xl flex-col gap-8 pb-16">
-              {error && <ErrorState message={error} onRetry={loaded ? undefined : () => void load(true)} />}
-              {!loaded || !outline ? (
-                !error && (
-                  <div role="status" aria-label="Loading the Codebase file" className="flex flex-col gap-4">
-                    <Skeleton className="h-16 w-full" />
-                    <Skeleton className="h-40 w-full" />
-                  </div>
-                )
-              ) : (
-                <>
-                  <div className="flex flex-col gap-2 text-sm">
-                    <p className="max-w-[65ch]">
-                      What must pass, when to stop, and which model does the work. Changes apply from the next run.
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6">
+          <div className="mx-auto flex max-w-2xl flex-col gap-8 pb-16">
+            {error && <ErrorState message={error} onRetry={loaded ? undefined : () => void load(true)} />}
+            {!loaded || !outline ? (
+              !error && (
+                <div role="status" aria-label="Loading the Codebase file" className="flex flex-col gap-4">
+                  <Skeleton className="h-16 w-full" />
+                  <Skeleton className="h-40 w-full" />
+                </div>
+              )
+            ) : (
+              <>
+                <div className="flex flex-col gap-2 text-sm">
+                  <p className="max-w-[65ch]">
+                    What must pass, when to stop, and which model does the work. Changes apply from the next run.
+                  </p>
+                  <p className="max-w-[65ch] text-muted-foreground">
+                    Never put a secret value or a production database address here.
+                  </p>
+                  {ignoredNote && (
+                    <p role="status" className="rounded-md border border-status-warning-border bg-status-warning-muted px-3 py-2 text-status-warning-fg">
+                      {ignoredNote}
                     </p>
-                    <p className="max-w-[65ch] text-muted-foreground">
-                      Never put a secret value or a production database address here.
-                    </p>
-                    {ignoredNote && (
-                      <p role="status" className="rounded-md border border-status-warning-border bg-status-warning-muted px-3 py-2 text-status-warning-fg">
-                        {ignoredNote}
-                      </p>
-                    )}
-                    {saved === null && (
-                      <p className="rounded-md border border-status-info-border bg-status-info-muted px-3 py-2 text-status-info-fg">
-                        This Codebase has no Codebase file yet. What you see is a draft; nothing is written until you save.
-                      </p>
-                    )}
-                  </div>
-                  {view === "text" ? (
-                    <div className="flex flex-col gap-2">
-                      {problems.length > 0 && <Problems problems={problems.map((p) => p.message)} />}
-                      <Textarea
-                        aria-label="Codebase file"
-                        className="h-[60vh] resize-y font-mono leading-relaxed md:text-xs"
-                        spellCheck={false}
-                        autoCapitalize="off"
-                        autoCorrect="off"
-                        value={text}
-                        onChange={(e) => show(e.target.value)}
-                      />
-                    </div>
-                  ) : readable ? (
-                    <SettingsCtx.Provider value={{ apply, saved: savedOutline, current: readable, query }}>
-                      <div className="relative">
-                        <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
-                        <Input
-                          aria-label="Find a setting"
-                          type="search"
-                          className="pl-9"
-                          placeholder="Find a setting, such as retries or model"
-                          value={query}
-                          onChange={(e) => setQuery(e.target.value)}
-                        />
-                      </div>
-                      {query.trim() !== "" && shown === 0 && (
-                        <p role="status" className="text-sm text-muted-foreground">
-                          No setting matches &ldquo;{query.trim()}&rdquo;. Proof recipes and what a sandbox may reach are written as text.
-                        </p>
-                      )}
-                      <Fields key={version} outline={readable} apply={apply} openText={() => setView("text")} />
-                    </SettingsCtx.Provider>
-                  ) : (
-                    <div className="flex flex-col gap-3">
-                      <Problems problems={problems.map((p) => p.message)} />
-                      <p className="text-sm">The file cannot be shown as a form until this is fixed in the text.</p>
-                      <Button className="w-fit" onClick={() => setView("text")}>
-                        Edit as text
-                      </Button>
-                    </div>
                   )}
-                </>
-              )}
-            </div>
+                  {saved === null && (
+                    <p className="rounded-md border border-status-info-border bg-status-info-muted px-3 py-2 text-status-info-fg">
+                      This Codebase has no Codebase file yet. What you see is a draft; nothing is written until you save.
+                    </p>
+                  )}
+                </div>
+                {view === "text" ? (
+                  <div className="flex flex-col gap-2">
+                    {problems.length > 0 && <Problems problems={problems.map((p) => p.message)} />}
+                    <Textarea
+                      aria-label="Codebase file"
+                      className="h-[60vh] resize-y font-mono leading-relaxed md:text-xs"
+                      spellCheck={false}
+                      autoCapitalize="off"
+                      autoCorrect="off"
+                      value={text}
+                      onChange={(e) => show(e.target.value)}
+                    />
+                  </div>
+                ) : readable ? (
+                  <Fields key={version} outline={readable} apply={apply} openText={() => setView("text")} />
+                ) : (
+                  <div className="flex flex-col gap-3">
+                    <Problems problems={problems.map((p) => p.message)} />
+                    <p className="text-sm">The file cannot be shown as a form until this is fixed in the text.</p>
+                    <Button className="w-fit" onClick={() => setView("text")}>
+                      Edit as text
+                    </Button>
+                  </div>
+                )}
+              </>
+            )}
           </div>
         </div>
       )}

@@ -1,8 +1,7 @@
 //! A step names its own agent and model, and so may a Blueprint's checks.
 
-use factory_board_engine::blueprint::AgentPick;
 use factory_board_engine::fakes::Fakes;
-use factory_board_engine::{blueprint, BoardState, Card, Command, Engine, Phase, Status};
+use factory_board_engine::{BoardState, Card, Command, Engine, Phase, Status};
 
 const REPO: &str = "/repo";
 const FILE: &str = r#"version = 2
@@ -45,15 +44,4 @@ fn a_provider_the_board_cannot_run_is_refused() {
     let (_, engine) = board(&FILE.replace("\"claude\"", "\"other\""));
     let why = engine.project_blueprints(REPO).unwrap_err().to_string();
     assert!(why.contains("cannot run an agent called \"other\""), "{why}");
-}
-
-#[test]
-fn the_checks_pick_is_written_read_and_removed() {
-    let (_, engine) = board(FILE);
-    let pick = AgentPick { provider: Some("claude".into()), model: Some("haiku".into()) };
-    let with = engine.checks_change(REPO, "software", &pick).unwrap().after;
-    assert_eq!(blueprint::parse(&with).unwrap().blueprints["software"].checker, Some(pick));
-    let (_, engine) = board(&with);
-    let without = engine.checks_change(REPO, "software", &AgentPick::default()).unwrap().after;
-    assert_eq!(blueprint::parse(&without).unwrap().blueprints["software"].checker, None);
 }

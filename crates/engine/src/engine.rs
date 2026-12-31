@@ -265,40 +265,6 @@ impl Engine {
         })
     }
 
-    /// The blueprint file as it would be with one step added or changed, to read before it is
-    /// saved with `SaveBlueprint`. Refused, with the reason, when the board could not run it.
-    pub fn step_change(&self, repo: &str, edit: &crate::StepEdit) -> Result<crate::StepChange, EngineError> {
-        let before = self.read_blueprint_text(repo)?;
-        let after = crate::step_edit::apply(before.as_deref().unwrap_or(blueprint::DEFAULT_BLUEPRINT), edit).map_err(EngineError::Invalid)?;
-        let problems = self.blueprint_text_problems(&after);
-        if !problems.is_empty() {
-            return Err(EngineError::Invalid(problems.join("\n")));
-        }
-        Ok(crate::StepChange { before, after })
-    }
-
-    /// The blueprint file as it would be with a step moved or taken out, to read before it is saved.
-    pub fn step_reshape(&self, repo: &str, blueprint: &str, step: &str, how: crate::StepMove) -> Result<crate::StepChange, EngineError> {
-        let before = self.read_blueprint_text(repo)?;
-        let after = crate::step_edit::reshape(before.as_deref().unwrap_or(blueprint::DEFAULT_BLUEPRINT), blueprint, step, how).map_err(EngineError::Invalid)?;
-        let problems = self.blueprint_text_problems(&after);
-        if !problems.is_empty() {
-            return Err(EngineError::Invalid(problems.join("\n")));
-        }
-        Ok(crate::StepChange { before, after })
-    }
-
-    /// The blueprint file as it would be with another agent or model for one Blueprint's checks.
-    pub fn checks_change(&self, repo: &str, blueprint: &str, pick: &crate::blueprint::AgentPick) -> Result<crate::StepChange, EngineError> {
-        let before = self.read_blueprint_text(repo)?;
-        let after = crate::step_edit::checks(before.as_deref().unwrap_or(blueprint::DEFAULT_BLUEPRINT), blueprint, pick).map_err(EngineError::Invalid)?;
-        let problems = self.blueprint_text_problems(&after);
-        if !problems.is_empty() {
-            return Err(EngineError::Invalid(problems.join("\n")));
-        }
-        Ok(crate::StepChange { before, after })
-    }
-
     /// The providers a file names that this board cannot run.
     fn unknown_providers(&self, file: &BlueprintFile) -> Vec<String> {
         let known: Vec<String> = self.ports.agent.agents().into_iter().map(|a| a.id).collect();

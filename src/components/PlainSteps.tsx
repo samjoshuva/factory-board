@@ -1,7 +1,6 @@
 import { Badge } from "@/components/ui/badge";
-import { pickSentence } from "@/components/AgentFields";
 import type { AgentPick, Deliver, Step } from "@/lib/engine";
-import { CHECKS_SENTENCE, REVIEW_SENTENCE, checksAfter, conditionsOf, deliverSentence, stepSentence, stopFor } from "@/lib/steps";
+import { CHECKS_SENTENCE, REVIEW_SENTENCE, checksAfter, conditionsOf, deliverSentence, pickSentence, stepSentence, stopFor } from "@/lib/steps";
 
 const row = "rounded-md border bg-card px-3 py-2";
 

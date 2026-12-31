@@ -39,3 +39,9 @@ export function deliverSentence(deliver: Deliver | null): string {
 /** Which step the board's checks follow: the last one an agent does, when a pull request comes out. */
 export const checksAfter = (steps: Step[], deliver: Deliver | null): number =>
   deliver === "pull request" ? steps.map((s) => s.who !== "you").lastIndexOf(true) : -1;
+
+/** A pick in words, or null when everything is the default. */
+export function pickSentence(pick: { provider?: string | null; model?: string | null } | null | undefined): string | null {
+  const parts = [pick?.provider, pick?.model].filter(Boolean);
+  return parts.length ? `Runs on ${parts.join(", ")}.` : null;
+}

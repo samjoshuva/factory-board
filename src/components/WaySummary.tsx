@@ -1,18 +1,12 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { ArrowDown, ArrowUp, Copy, Hand, MoreHorizontal, Pencil, Plus, Trash2, TriangleAlert } from "lucide-react";
+import type { ReactNode } from "react";
+import { Hand, TriangleAlert } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { Card, Tray, TrayHeader } from "@/components/ui/card";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { IconButton } from "@/components/ui/icon-button";
 import { SegmentedControl } from "@/components/ui/segmented";
-import { ChecksEditor, StepEditor } from "@/components/StepEditor";
-import { pickSentence } from "@/components/AgentFields";
-import { StepReshape } from "@/components/StepReshape";
-import { type StepMove, type BlueprintSummary, type Step, type StepSummary, type WayOfWorking } from "@/lib/engine";
+import type { BlueprintSummary, StepSummary, WayOfWorking } from "@/lib/engine";
 import { cn } from "@/lib/utils";
 import type { WayChanges } from "@/lib/wayChanges";
-import { CHECKS_SENTENCE, REVIEW_SENTENCE, conditionsOf, deliverSentence, stepSentence, stopFor } from "@/lib/steps";
+import { CHECKS_SENTENCE, REVIEW_SENTENCE, conditionsOf, deliverSentence, pickSentence, stepSentence, stopFor } from "@/lib/steps";
 
 /** The Blueprint being looked at: the one picked, else the default. */
 export function pickBlueprint(way: WayOfWorking, picked: string | null): BlueprintSummary | undefined {
@@ -54,52 +48,17 @@ export function Problems({ title, problems, children }: { title: string; problem
 /**
  * How a project works, to read in a minute: what happens to a piece of work, where it stops for
  * you, what "done" means and what it may do by itself. Everything here is read from the files, never
- * from what an agent says about them. With `folder` and `editable`, the steps
- * are changed in the list.
+ * from what an agent says about them.
  */
-export function WaySummary({
-  way,
-  picked,
-  folder,
-  onChanged,
-  changes,
-  editable,
-}: {
+export function WaySummary({ way, picked, changes }: {
   way: WayOfWorking;
   picked: string | null;
-  folder?: string;
-  onChanged?: () => void;
   /** What a draft does differently from what the project does now. */
   changes?: WayChanges | null;
-  editable?: boolean;
 }) {
   const shown = pickBlueprint(way, picked);
-  /** The step being edited, or where one is being added. */
-  const [editing, setEditing] = useState<Editing | null>(null);
-  /** A step being moved or taken out, shown as a change first. */
-  const [reshape, setReshape] = useState<{ step: string; how: StepMove } | null>(null);
-  const [checking, setChecking] = useState(false);
-  useEffect(() => {
-    setEditing(null);
-    setChecking(false);
-  }, [shown?.name]);
-
   if (!shown) return null;
-  const edit = editable && folder ? folder : null;
   const judged = shown.deliver === "pull request" || shown.steps.some((s) => s.step.check?.length);
-  const editor = (e: Editing, plan: boolean) => (
-    <StepEditor
-      key={`${e.original ?? "new"}-${e.after ?? "start"}`}
-      folder={edit!}
-      blueprint={shown.name}
-      original={e.original}
-      after={e.after}
-      initial={e.initial}
-      plan={plan}
-      onClose={() => setEditing(null)}
-      onSaved={() => onChanged?.()}
-    />
-  );
   return (
     <div className="flex flex-col gap-4">
       <Tray>
@@ -116,43 +75,11 @@ export function WaySummary({
                 <li key={name} data-step={name} className="divide-y">
                   <div className="flex gap-3 px-4 py-3">
                     <span className="w-5 shrink-0 pt-0.5 font-mono text-xs tabular-nums text-muted-foreground">{i + 1}</span>
-                    {edit && editing?.original === name ? (
-                      editor(editing, s.plan)
-                    ) : (
-                      <StepRow
-                        summary={s}
-                        change={changes?.steps[`${shown.name} / ${name}`]}
-                        changed={changes?.what[`${shown.name} / ${name}`]}
-                        onEdit={edit ? () => setEditing({ original: name, after: null, initial: s.step }) : undefined}
-                        menu={
-                          edit
-                            ? {
-                                first: i === 0,
-                                last: i === shown.steps.length - 1,
-                                move: (how) => setReshape({ step: name, how }),
-                                add: () => setEditing({ original: null, after: name, initial: { name: "" } }),
-                                copy: () => setEditing({ original: null, after: name, initial: { ...s.step, name: `${name} copy` } }),
-                              }
-                            : undefined
-                        }
-                      />
-                    )}
+                    <StepRow summary={s} change={changes?.steps[`${shown.name} / ${name}`]} changed={changes?.what[`${shown.name} / ${name}`]} />
                   </div>
-                  {edit && editing?.original === null && editing.after === name && <div className="flex gap-3 bg-muted px-4 py-3"><span className="w-5 shrink-0" />{editor(editing, false)}</div>}
                   {s.checks_follow && (
                     <Added name="Checks" text={CHECKS_SENTENCE} change={changes?.steps[`${shown.name} / Checks`]}>
-                      {checking && edit ? (
-                        <ChecksEditor folder={edit} blueprint={shown.name} initial={shown.checker ?? null} onClose={() => setChecking(false)} onSaved={() => onChanged?.()} />
-                      ) : (
-                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                          {pickSentence(shown.checker) && <p className="text-sm text-muted-foreground">{pickSentence(shown.checker)}</p>}
-                          {edit && (
-                            <Button size="sm" variant="ghost" className="-ml-2 h-7 px-2 text-muted-foreground" onClick={() => setChecking(true)}>
-                              <Pencil aria-hidden /> Provider and model
-                            </Button>
-                          )}
-                        </div>
-                      )}
+                      {pickSentence(shown.checker) && <p className="text-sm text-muted-foreground">{pickSentence(shown.checker)}</p>}
                     </Added>
                   )}
                 </li>
@@ -160,21 +87,11 @@ export function WaySummary({
             })}
             <li className="divide-y">
               <Added name="Review" text={REVIEW_SENTENCE} />
-              <Added name="Done" text={deliverSentence(shown.deliver)} change={changes?.steps[`${shown.name} / Delivery`]}>
-              </Added>
+              <Added name="Done" text={deliverSentence(shown.deliver)} change={changes?.steps[`${shown.name} / Delivery`]} />
             </li>
           </ol>
-          {edit && (
-            <div className="border-t px-4 py-2">
-              <Button size="sm" variant="ghost" className="-ml-2 text-muted-foreground" onClick={() => setEditing({ original: null, after: shown.steps[shown.steps.length - 1]?.step.name ?? null, initial: { name: "" } })}>
-                <Plus aria-hidden /> Add a step
-              </Button>
-              <p className="pb-1 text-xs text-muted-foreground">To change how work is delivered, edit the File view.</p>
-            </div>
-          )}
         </Card>
       </Tray>
-      {edit && reshape && <StepReshape folder={edit} blueprint={shown.name} step={reshape.step} how={reshape.how} onClose={() => setReshape(null)} onSaved={() => onChanged?.()} />}
 
       {way.outline.blueprints.length > 1 && (
         <p className="-mb-2 text-sm text-muted-foreground">What follows applies to every blueprint in the project, not only {shown.name}.</p>
@@ -235,8 +152,6 @@ function Facts({ title, className, children }: { title: string; className?: stri
 
 const Command = ({ text }: { text: string }) => <code className="block w-fit max-w-full break-all rounded-md bg-muted px-2 py-1 font-mono text-xs">{text}</code>;
 
-type Editing = { original: string | null; after: string | null; initial: Step };
-
 /** A place the board adds by itself: shown where it happens, never edited. */
 function Added({ name, text, change, children }: { name: string; text: string; change?: "New" | "Changed"; children?: ReactNode }) {
   return (
@@ -254,19 +169,11 @@ function Added({ name, text, change, children }: { name: string; text: string; c
   );
 }
 
-function StepRow({
-  summary,
-  change,
-  changed,
-  onEdit,
-  menu,
-}: {
+function StepRow({ summary, change, changed }: {
   summary: StepSummary;
   change?: "New" | "Changed";
   /** What differs from before, in words, for a changed step of a draft. */
   changed?: string[];
-  onEdit?: () => void;
-  menu?: { first: boolean; last: boolean; move: (how: StepMove) => void; add: () => void; copy: () => void };
 }) {
   const s = summary.step;
   const stop = stopFor(s, summary.plan);
@@ -277,45 +184,11 @@ function StepRow({
         <h3 className="text-sm font-medium">{s.name}</h3>
         {change && <Badge variant="secondary">{change}</Badge>}
         {s.who === "you" && <Badge variant="outline">You do this</Badge>}
-        <div className="ml-auto flex items-center gap-1">
-          {stop && (
-            <span className="inline-flex items-center gap-1.5 rounded-md border bg-muted px-2 py-0.5 text-sm font-medium">
-              <Hand className="size-3.5" aria-hidden /> {stop}
-            </span>
-          )}
-          {onEdit && (
-            <IconButton label="Edit" accessibleName={`Edit ${s.name}`} dense className="text-muted-foreground" onClick={onEdit}>
-              <Pencil />
-            </IconButton>
-          )}
-          {menu && (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <IconButton label="More" accessibleName={`More for ${s.name}`} dense className="text-muted-foreground">
-                  <MoreHorizontal />
-                </IconButton>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem disabled={menu.first} onSelect={() => menu.move("up")}>
-                  <ArrowUp /> Move up
-                </DropdownMenuItem>
-                <DropdownMenuItem disabled={menu.last} onSelect={() => menu.move("down")}>
-                  <ArrowDown /> Move down
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={menu.add}>
-                  <Plus /> Add a step after
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={menu.copy}>
-                  <Copy /> Duplicate
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onSelect={() => menu.move("remove")}>
-                  <Trash2 /> Remove
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
-        </div>
+        {stop && (
+          <span className="ml-auto inline-flex items-center gap-1.5 rounded-md border bg-muted px-2 py-0.5 text-sm font-medium">
+            <Hand className="size-3.5" aria-hidden /> {stop}
+          </span>
+        )}
       </div>
       <p className="max-w-[68ch] whitespace-pre-line text-sm">{stepSentence(s, summary.plan)}</p>
       {conditionsOf(s).map((c) => (
@@ -342,14 +215,7 @@ function StepRow({
         </div>
       )}
       {summary.problems.map((x) => (
-        <p key={x} className="flex flex-wrap items-center gap-x-3 gap-y-1 whitespace-pre-line text-sm text-status-danger-fg">
-          <span>{x.charAt(0).toUpperCase() + x.slice(1)}</span>
-          {onEdit && (
-            <Button size="sm" variant="outline" className="h-7" onClick={onEdit}>
-              Fix in this step
-            </Button>
-          )}
-        </p>
+        <p key={x} className="whitespace-pre-line text-sm text-status-danger-fg">{x.charAt(0).toUpperCase() + x.slice(1)}</p>
       ))}
     </div>
   );

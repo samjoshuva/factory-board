@@ -109,7 +109,6 @@ pub use sync::{ImportFilter, ImportMode, PreparedSync, RepoLabel, SyncFetch, Syn
 pub use setup::{parse_setup, SetupAnswer, SetupDraft, SetupFile, SetupReport, SetupState, SetupView, WayOfWorking, SETUP_RUN};
 pub use secrets::Secret;
 pub use skills::{PinnedSkill, Skill, SkillTexts};
-pub use step_edit::{StepChange, StepEdit, StepMove};
 pub use proof_try::{PlanTry, PreparedTry, ProofTry, TriedFault};
 pub use types::{
     CardOrigin, FolderVersion,

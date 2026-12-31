@@ -1,5 +1,4 @@
 import softwareToml from "../../../crates/engine/src/software.toml?raw";
-import { applyChecker, applyStep, reshapeStep } from "@/lib/mock/stepEdit";
 import { outlineFlows, readFlows, writeFlows } from "@/lib/mock/blueprintFile";
 import planTicket from "../../../crates/engine/src/template_skills/software/plan-ticket/SKILL.md?raw";
 import triageBug from "../../../crates/engine/src/template_skills/software/triage-bug/SKILL.md?raw";
@@ -1250,21 +1249,6 @@ export function createMock() {
       return delay([{ type: "skill_deleted", repo: _repo, name }], 60);
     },
     openSkillFolder: async () => delay(undefined, 40),
-    stepChange: async (_folder, edit) => {
-      const before = blueprintFile;
-      const after = applyStep(before ?? defaultBlueprintFull(), edit);
-      return delay({ before, after }, 60);
-    },
-    checksChange: async (_folder, blueprint, pick) => {
-      const before = blueprintFile;
-      return delay({ before, after: applyChecker(before ?? defaultBlueprintFull(), blueprint, pick) }, 60);
-    },
-    stepReshape: async (_folder, blueprint, step, how) => {
-      const before = blueprintFile;
-      const text = before ?? defaultBlueprintFull();
-      const after = reshapeStep(text, blueprint, step, how);
-      return delay({ before, after }, 60);
-    },
     checkBlueprintText: async (text) => delay(outlineFlows(text).problems, 30),
     saveBlueprint: async (_repo, text) => {
       // A card that has started keeps the version it started with: it holds its old phase name and

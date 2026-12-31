@@ -275,24 +275,6 @@ export interface BlueprintTemplate {
   skills: string[];
 }
 
-/** One step added or changed. Mirrors the engine's `StepEdit`. */
-export interface StepEdit {
-  blueprint: string;
-  /** The step being changed, by its name now; null adds one. */
-  original: string | null;
-  /** For a new step, the one it follows; null puts it first. */
-  after: string | null;
-  step: Step;
-}
-
-export type StepMove = "up" | "down" | "remove";
-
-/** The blueprint file before and after a step change; `before` is null when the project has none yet. */
-export interface StepChange {
-  before: string | null;
-  after: string;
-}
-
 /** One skill of the Project: a folder in `.claude/skills` with a SKILL.md. */
 export interface Skill {
   /** The folder name. */
@@ -1071,11 +1053,6 @@ const tauriEngine = {
   /** Open a skill's folder in the machine's editor or file manager. */
   openSkillFolder: (folder: string, name: string) => invoke<void>("open_skill_folder", { folder, name }),
   checkBlueprintText: (text: string) => invoke<string[]>("check_blueprint_text", { text }),
-  /** The blueprint file as it would be with one step added or changed; nothing is written. Rejects with why the board could not run it. */
-  stepChange: (folder: string, edit: StepEdit) => invoke<StepChange>("step_change", { folder, edit }),
-  /** The file as it would be with a step moved a place or taken out; nothing is written. */
-  checksChange: (folder: string, blueprint: string, pick: AgentPick) => invoke<StepChange>("checks_change", { folder, blueprint, pick }),
-  stepReshape: (folder: string, blueprint: string, step: string, how: StepMove) => invoke<StepChange>("step_reshape", { folder, blueprint, step, how }),
   saveBlueprint: (repo: string, text: string, previous: string | null) =>
     invoke("dispatch", { command: { type: "save_blueprint", repo, text, previous } }),
   saveConfig: (repo: string, text: string, previous: string | null) =>
