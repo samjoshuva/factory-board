@@ -270,7 +270,7 @@ fn redo(fakes: &Fakes, engine: &mut Engine, resume: bool) {
 }
 
 fn fail_checks(fakes: &Fakes, engine: &mut Engine) {
-    fakes.worktrees.script_check("cargo test", false, "assertion failed: export is empty");
+    fakes.worktrees.script_check("cargo test", false, "assertion failed: export is empty {run}");
     engine.dispatch(Command::RunProving { card: 1, repo: REPO.into() }).unwrap();
 }
 

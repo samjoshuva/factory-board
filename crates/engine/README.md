@@ -787,8 +787,7 @@ Needs you without a retry.
 - Which criteria a Proof settles comes from the approved plan, per Ticket. The `criteria` key of a proof recipe in
   `factory.toml` is still accepted and no longer used.
 - Failing on the base branch: when a Check fails, `[worktree] setup` and that Check run again on a clean checkout of the
-  base branch (`Worktrees::run_on_clean_base`). If setup works there and the Check still fails, the card stops as Needs
-  you with no retry spent (log: `checks/NN-name.base.log`). It compares pass or fail, not the output. If setup fails
+  base branch (`Worktrees::run_on_clean_base`). If setup works there and the Check still fails, it is the setup's fault and no retry is spent (log: `checks/NN-name.base.log`). It compares pass or fail, not the output. If setup fails
   there (a `createdb {db}` step will, as the card's database exists), the card is retried as usual.
 - Retries: a failed run sends the card back to the last step that built while
   `retries_used < [limits] retries` (default 2), and the failure text goes into the next build run's prompt once.
@@ -808,15 +807,13 @@ Needs you without a retry.
   `ProofItem`s plus criteria it proved with evidence links) and add it to `proving::builtin_runners()` or call
   `Engine::register_proof_runner`. `ProofContext` gives the worktree, config, env, private database, changed files,
   the `Worktrees` port and the run's `RunFolder`. A kind in the plan with no runner is recorded `Skipped`.
-- Failure classes: `FailureClass` is `Wrong` or `Environment`, on each failed `ProofItem.failure` and on the run
-  (`ProvingRun.failure`). A wrong result (a test fails with the change, a check or capture fails, a test passes without the
-  change) counts toward `[limits] retries` as above. An environment failure never does: a missing recipe (UI,
-  or behaviour proof asked for with none), a Check or test command that cannot start (a runner returns
-  `EngineError::Environment`; the real adapter does for a failed spawn, a sandbox that cannot start, exit 127 (command not found) and exit 126 (not executable)), or
-  nothing to run. It leaves the card in Proving as Needs you, `ProvingRecord.stopped` starts "Environment problem, no
-  retry spent:" and carries the fix, and the timeline gets a `TimelineKind::EnvironmentProblem` entry (the run's own
-  `ProvingFailed` entry stays). Because `stopped` is set, the Orchestrator's `resume_worker` is refused
-  and `read_stuck` shows the reason, so nothing loops; the founder fixes the machine and runs Proving again.
+- Causes (`faults.rs`): every failure of a run is a `Fault` on `ProvingRun.faults`: `cause`, `source` (which Check, criterion, line or
+  proof), `key` (set from facts, so the same failure on another card has the same one), `reason` and later `fixed_by` (the run in which it
+  was gone). `Work` goes back to the builder and uses a retry. `Setup` (no recipe, a program that cannot start, a time limit, a service
+  that is down, a Check or a capture that fails on the base branch too, a reviewer with no usable answer) leaves the card in Checks as
+  Needs you with the fix and no retry. `NotProved` never fails a run. A run with both is the work's. The same work failure twice in a row
+  (`faults::again`) stops the card whatever retries are left. `ProvingRun.failure` is `Environment` when only the setup failed. Overriding
+  a run removes the faults a person said are none. `resume_worker` is refused on a stopped card, so nothing loops.
 - Behaviour or data proof (`[proof.behaviour]`: `test`, `test_paths`, optional `query`, `criteria`): `test` may hold
   `{files}`, which becomes the changed files matching `test_paths`, shell-quoted (single quotes) and space separated, on
   the base overlay run and in the worktree run alike; without it the command runs as written (the overlay still

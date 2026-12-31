@@ -198,7 +198,7 @@ impl ProofRunner for UiProof {
         if recipes.is_empty() {
             return Ok(ProofOutcome {
                 items: vec![environment_item(
-                    "screenshots",
+                    "screenshot recipe",
                     "The plan asks for UI proof but the Codebase file has no [[proof.screenshot]] recipe, so the board does not know how to run this app. Fix: add one with `name`, `url`, `serve` and `ready_url`.".into(),
                     vec![],
                 )],
@@ -272,8 +272,14 @@ impl ProofRunner for UiProof {
                 let unreachable = |t: &Taken| t.error.as_deref().is_some_and(crate::services::says_unreachable);
                 items.push(match (&before.error, &after.error) {
                     (_, Some(e)) if unreachable(&before) && unreachable(&after) => environment_item(
-                        name,
+                        "service",
                         format!("The app could not reach a service it needs, with or without the change: {e}. {}", crate::services::unreachable_fix(ctx.config)),
+                        files,
+                    ),
+                    // It cannot be taken without the change either, so the change did not break it.
+                    (Some(_), Some(e)) => environment_item(
+                        name,
+                        format!("No screenshot could be taken, with or without the change: {e}. Fix: repair the recipe \"{}\" in the Codebase file, or the script it runs.", recipe.name),
                         files,
                     ),
                     (_, Some(e)) => {

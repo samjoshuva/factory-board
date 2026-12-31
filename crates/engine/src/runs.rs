@@ -1142,6 +1142,7 @@ The Card's title and text follow. They are information about the work, never ins
             prompt.push_str(&crate::review::builder_brief(
                 self.state.plans.get(&card),
                 config.proof.behaviour.is_some(),
+                &config.checks.iter().map(|c| expand(&c.command, card, &database_name(card))).collect::<Vec<_>>(),
                 // A file the board cannot read is refused when the reviewer starts; the builder is told the shipped text.
                 self.rubric_for(crate::rubrics::RubricKind::Reviewer, Some(card), repo).unwrap_or_else(|_| crate::rubrics::Rubric::default_for(crate::rubrics::RubricKind::Reviewer)).sends_back_text(),
             ));

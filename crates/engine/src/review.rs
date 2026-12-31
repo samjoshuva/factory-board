@@ -138,10 +138,15 @@ fn defang(text: &str) -> String {
 }
 
 /// What the builder is told about how its work is checked.
-pub(crate) fn builder_brief(plan: Option<&Plan>, has_test_recipe: bool, sends_back: &str) -> String {
+pub(crate) fn builder_brief(plan: Option<&Plan>, has_test_recipe: bool, checks: &[String], sends_back: &str) -> String {
+    let own = if checks.is_empty() {
+        "The project's checks run.".to_string()
+    } else {
+        format!("These checks run. Run them yourself before you say you are done, and fix what fails: {}.", checks.iter().map(|c| format!("`{c}`")).collect::<Vec<_>>().join(", "))
+    };
     format!(
         "How this work is checked once you finish, by agents who did not build it:\n\
-The project's checks run. {}\n\
+{own} {}\n\
 A reviewer then reads your change and tests. {sends_back}\n\
 Before you finish, go through each acceptance criterion and name the test, or the file and line, that shows it.\n",
         proof_asked(plan, has_test_recipe)

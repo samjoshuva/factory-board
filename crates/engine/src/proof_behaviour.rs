@@ -55,7 +55,7 @@ impl ProofRunner for BehaviourProof {
         let Some(recipe) = &ctx.config.proof.behaviour else {
             return Ok(failed_as(
                 FailureClass::Environment,
-                "failing-first test",
+                "test recipe",
                 "The plan asks for behaviour or data proof but the Codebase file has no [proof.behaviour] section. Fix: add one with `test` (use {files} for the changed test files) and `test_paths`.".into(),
                 vec![],
             ));
@@ -107,7 +107,7 @@ impl ProofRunner for BehaviourProof {
         if !after.success && crate::services::says_unreachable(&before.output) && crate::services::says_unreachable(&after.output) {
             return Ok(failed_as(
                 FailureClass::Environment,
-                "failing-first test",
+                "service",
                 format!(
                     "The test could not reach a service it needs, with or without the change. Last output: {}. {}",
                     last_line(&after.output),

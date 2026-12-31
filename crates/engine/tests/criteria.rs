@@ -291,8 +291,9 @@ fn a_run_saved_before_judging_existed_loads_with_no_verdicts() {
 fn rejections_use_the_retry_limit_then_the_card_stops_for_you() {
     let fakes = Fakes::new();
     let mut engine = built(&fakes, "\n[review]\nmax_reviews = 5\n");
-    for _ in 0..3 {
-        script(&fakes, judging(&[(1, Verdict::Wrong, "Wrong file"), (2, Verdict::Shown, "ok")]));
+    for wrong in [1, 2, 1] {
+        let answer = |n| if n == wrong { Verdict::Wrong } else { Verdict::Shown };
+        script(&fakes, judging(&[(1, answer(1), "read"), (2, answer(2), "read")]));
         prove(&mut engine);
         if card_at(&engine).1 != Status::NeedsYou {
             engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Checks"), by: Mover::Agent }).unwrap();
@@ -303,6 +304,23 @@ fn rejections_use_the_retry_limit_then_the_card_stops_for_you() {
     assert_eq!(record.runs.len(), 3);
     assert_eq!(card_at(&engine), (Phase::new("Checks"), Status::NeedsYou));
     assert!(record.stopped.unwrap().contains("retry limit is 2"));
+}
+
+#[test]
+fn the_same_criterion_wrong_twice_in_a_row_stops_with_retries_left() {
+    let fakes = Fakes::new();
+    let mut engine = built(&fakes, "\n[review]\nmax_reviews = 5\n");
+    for why in ["Wrong file", "Still the wrong file"] {
+        script(&fakes, judging(&[(1, Verdict::Wrong, why), (2, Verdict::Shown, "ok")]));
+        prove(&mut engine);
+        if card_at(&engine).1 != Status::NeedsYou {
+            engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Checks"), by: Mover::Agent }).unwrap();
+        }
+    }
+
+    let record = page(&engine).proving.unwrap();
+    assert_eq!((record.runs.len(), record.retries_used), (2, 1), "one of two retries");
+    assert!(record.stopped.unwrap().contains("twice in a row"));
 }
 
 #[test]

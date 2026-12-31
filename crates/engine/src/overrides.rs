@@ -73,6 +73,8 @@ pub(crate) fn settle_override(next: &mut BoardState, card: CardId, run: u32) -> 
     found.passed = true;
     found.explanation = None;
     found.failure = None;
+    // What a person overrode was not a fault of the work.
+    found.faults.retain(|f| f.cause == crate::Cause::NotProved);
     let ran_in = found.phase.clone();
     let shown: Vec<(u32, String)> =
         found.verdicts.iter().filter(|v| v.verdict == Verdict::Shown).filter_map(|v| Some((v.number, v.evidence.clone()?))).collect();

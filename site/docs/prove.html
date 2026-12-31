@@ -67,9 +67,12 @@
 </ul>
 <p>Screenshots use a browser that Factory downloads once. Install it from the Orchestrator&#x27;s settings (the Orchestrator panel, then the gear). You tell Factory how to start your app in <a href="/docs/project-settings#proof">Project settings</a>.</p>
 <h2 id="when-something-fails">When something fails</h2>
-<p>The card goes back to the build with the reason, and tries again. It does this twice by default, then stops and asks you.</p>
-<p>If the fault is your computer and not the work, such as a missing program or a database that is not running, the card says <strong>Environment problem</strong> and no retry is used up. Fix it, then press <strong>Run the Checks again</strong>.</p>
-<p>If a check already fails without the change, Factory says so and does not blame the card.</p>
+<p>What happens next depends on whose fault it is.</p>
+<ul>
+<li><strong>The work.</strong> A check fails, a test fails with the change, or the reviewer says something is wrong. The card goes back to the build with the reason and tries again, twice by default. If the same thing fails twice in a row, it stops and asks you, because another try is unlikely to help.</li>
+<li><strong>The setup.</strong> A program or recipe is missing, a database is not running, or a check already fails without the change. The card stops and shows the fix, and no try is used up. Fix it, then press <strong>Run the Checks again</strong>.</li>
+<li><strong>Nothing is wrong, but something is not shown.</strong> The card goes on to your review marked &quot;not proved&quot;.</li>
+</ul>
 <h2 id="problems-and-notes">Problems and notes</h2>
 <p>The reviewer sends the card back only for something that has to be fixed: the change does something wrong, something you asked for is missing, or the only test of a behaviour would still pass with it broken. Anything smaller, such as a test it would like added, is marked <strong>Note</strong>. Notes stay on the card for you to read and do not stop it.</p>
 <p>The builder is told these rules before it starts. When a card comes back for another review, the reviewer is given what it asked for last time and what you overrode. It checks those, and still stops a new fault in what the product does, but a new complaint about tests is only a note. A card you started without a written plan is not asked for a test for every item: wording or layout can be shown by naming the file and line.</p>

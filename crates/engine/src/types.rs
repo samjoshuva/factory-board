@@ -342,6 +342,32 @@ pub enum FailureClass {
     Environment,
 }
 
+/// Whose a failure is, which decides what the board does next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Cause {
+    /// The work is wrong. It goes back to its builder and uses a retry.
+    Work,
+    /// The project or the computer is not set up for it. It stops with the fix and uses no retry.
+    Setup,
+    /// Nothing is wrong, but nothing shows it either. It goes to Review marked not proved.
+    NotProved,
+}
+
+/// One failure of a Proving run. The Retro reads these.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Fault {
+    pub cause: Cause,
+    /// Which Check, criterion, `check` line or proof.
+    pub source: String,
+    /// The same failure on another card has the same key.
+    pub key: String,
+    pub reason: String,
+    /// The later run of the card in which it was gone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fixed_by: Option<u32>,
+}
+
 /// One piece of Proof a proof runner produced. `files` are evidence links.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProofItem {
@@ -559,6 +585,9 @@ pub struct ProvingRun {
     /// Set when `passed` is false: whether the work or the environment failed.
     #[serde(default)]
     pub failure: Option<FailureClass>,
+    /// Everything that kept it from passing or from being fully proved.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub faults: Vec<Fault>,
     /// An agent has worked on the card since this run, so it says nothing about that work.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub superseded: bool,

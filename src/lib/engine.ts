@@ -563,6 +563,16 @@ export interface Review {
   override_in?: string | null;
 }
 
+/** `work`: back to the builder. `setup`: stops with the fix. `not_proved`: on to Review, marked so. */
+export interface Fault {
+  cause: "work" | "setup" | "not_proved";
+  source: string;
+  key: string;
+  reason: string;
+  /** The later run in which it was gone. */
+  fixed_by?: number;
+}
+
 export interface ProvingRun {
   number: number;
   at: number;
@@ -579,6 +589,8 @@ export interface ProvingRun {
   explanation: string | null;
   /** Set when the run failed. */
   failure?: FailureClass | null;
+  /** Everything that kept it from passing or from being fully proved. */
+  faults?: Fault[];
   /** An agent has worked on the card since this run, so it says nothing about that work. */
   superseded?: boolean;
   /** Ways the change weakens what checks it: deleted or switched-off tests, edited CI files. */

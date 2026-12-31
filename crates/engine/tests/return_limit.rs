@@ -147,7 +147,7 @@ fn the_founder_moving_the_card_starts_the_count_over() {
 #[test]
 fn a_failed_check_is_a_return_and_stops_the_card_at_the_limit() {
     let (fakes, mut engine) = board(DEFAULT_BLUEPRINT, 1);
-    fakes.worktrees.script_check("cargo test", false, "boom");
+    fakes.worktrees.script_check("cargo test", false, "boom {run}");
     start(&fakes, &mut engine);
     engine.dispatch(Command::RunProving { card: 7, repo: "/repo".into() }).unwrap();
     assert_eq!(phase(&engine), "Build");

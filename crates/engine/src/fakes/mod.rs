@@ -405,6 +405,7 @@ struct FakeWorktreeState {
     checks: Vec<ScriptedCheck>,
     commits: Option<(String, String)>,
     capture_error: Option<String>,
+    capture_works_on_base: bool,
     never_ready: bool,
     capture_environment_error: Option<String>,
     service_down: Option<String>,
@@ -498,6 +499,7 @@ impl FakeWorktrees {
     }
     /// Script what a Check (or proof) command containing `contains` does inside the worktree.
     /// Unscripted commands pass and print `ok`.
+    /// `{run}` in the output is a different word each time, for a failure that is not the same one again.
     pub fn script_check(&self, contains: &str, success: bool, output: &str) {
         self.inner.lock().unwrap().checks.push(ScriptedCheck {
             contains: contains.into(),
@@ -585,6 +587,12 @@ impl FakeWorktrees {
         self.inner.lock().unwrap().never_ready = true;
     }
     /// Make every screenshot capture fail with this output.
+    /// Make every capture fail with the change in place, and work on the base branch.
+    pub fn break_capture(&self, why: &str) {
+        let mut s = self.inner.lock().unwrap();
+        s.capture_error = Some(why.into());
+        s.capture_works_on_base = true;
+    }
     pub fn fail_capture(&self, why: &str) {
         self.inner.lock().unwrap().capture_error = Some(why.into());
     }
@@ -671,7 +679,10 @@ impl Worktrees for FakeWorktrees {
             return Err(EngineError::Environment("no such program".into()));
         }
         Ok(match hit {
-            Some(c) => CommandOutput { success: c.success, output: c.output.clone() },
+            Some(c) => {
+                let word: String = s.commands.len().to_string().bytes().map(|d| (d - b'0' + b'a') as char).collect();
+                CommandOutput { success: c.success, output: c.output.replace("{run}", &word) }
+            }
             None => CommandOutput { success: true, output: "ok".into() },
         })
     }
@@ -778,7 +789,8 @@ impl Worktrees for FakeWorktrees {
         if let Some(why) = s.capture_environment_error.clone() {
             return Err(EngineError::Environment(why));
         }
-        let why = if base.is_some() { s.base_capture_error.clone() } else { None }.or_else(|| s.capture_error.clone());
+        let change_broke = s.capture_error.clone().filter(|_| base.is_none() || !s.capture_works_on_base);
+        let why = if base.is_some() { s.base_capture_error.clone() } else { None }.or(change_broke);
         if let Some(why) = why {
             return Err(EngineError::Invalid(why));
         }

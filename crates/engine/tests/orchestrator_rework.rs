@@ -129,7 +129,7 @@ fn refusals(engine: &Engine, card: u64, tool: &str) -> Vec<String> {
 #[test]
 fn rework_stops_at_the_retry_limit_and_the_card_waits_for_the_founder_with_a_plain_reason() {
     let fakes = Fakes::new();
-    fakes.worktrees.script_check("cargo build", false, "error: broken");
+    fakes.worktrees.script_check("cargo build", false, "error: broken {run}");
     let mut engine = engine_with(&fakes, 1, 1, &[1]);
     worker(&fakes, "s1");
     worker(&fakes, "s1");
@@ -272,7 +272,7 @@ fn the_founders_move_wins_over_a_worker_it_had_queued() {
 #[test]
 fn the_founders_move_wins_over_proving_or_a_resume_it_had_queued() {
     let fakes = Fakes::new();
-    fakes.worktrees.script_check("cargo build", false, "error: broken");
+    fakes.worktrees.script_check("cargo build", false, "error: broken {run}");
     let mut engine = engine_with(&fakes, 2, 1, &[1]);
     orch(&fakes, vec![start(1)]);
     worker(&fakes, "s1");
@@ -406,7 +406,7 @@ fn a_fresh_worker_after_a_lost_session_gets_the_text_the_card_started_with() {
 #[test]
 fn a_reworked_worker_keeps_the_text_the_card_started_with() {
     let (fakes, mut engine) = pinned_board();
-    fakes.worktrees.script_check("cargo build", false, "error: broken");
+    fakes.worktrees.script_check("cargo build", false, "error: broken {run}");
     for _ in 0..3 {
         worker(&fakes, "s1");
     }

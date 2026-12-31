@@ -27,11 +27,11 @@ Screenshots use a browser that Factory downloads once. Install it from the Orche
 
 ## When something fails
 
-The card goes back to the build with the reason, and tries again. It does this twice by default, then stops and asks you.
+What happens next depends on whose fault it is.
 
-If the fault is your computer and not the work, such as a missing program or a database that is not running, the card says **Environment problem** and no retry is used up. Fix it, then press **Run the Checks again**.
-
-If a check already fails without the change, Factory says so and does not blame the card.
+- **The work.** A check fails, a test fails with the change, or the reviewer says something is wrong. The card goes back to the build with the reason and tries again, twice by default. If the same thing fails twice in a row, it stops and asks you, because another try is unlikely to help.
+- **The setup.** A program or recipe is missing, a database is not running, or a check already fails without the change. The card stops and shows the fix, and no try is used up. Fix it, then press **Run the Checks again**.
+- **Nothing is wrong, but something is not shown.** The card goes on to your review marked "not proved".
 
 ## Problems and notes
 

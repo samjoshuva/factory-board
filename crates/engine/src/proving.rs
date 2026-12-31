@@ -17,6 +17,7 @@
 
 use std::sync::Arc;
 
+use crate::faults::{fault, slug};
 use crate::review::ReviewJob;
 use crate::config::ProjectConfig;
 use crate::ports::{CommandEnv, ProofFolder, RunFolder, RunRequest, Worktrees};
@@ -24,7 +25,7 @@ use crate::runs::{card_env, command_env, database_name, expand};
 use crate::placement::Stage;
 use crate::{
     BoardState, CardId, CheckResult, CriterionPlan, CriterionProgress, CriterionState, Engine, EngineError, Event, Mover,
-    FailureClass, Phase, ProofItem, ProofKind, ProvingRecord, ProvingRun, ResultStatus, Status, TimelineKind,
+    Cause, FailureClass, Fault, Phase, ProofItem, ProofKind, ProvingRecord, ProvingRun, ResultStatus, Status, TimelineKind,
 };
 
 /// Everything a proof runner may use. Runners never touch engine state.
@@ -109,15 +110,6 @@ pub struct ProvingReport {
     run: ProvingRun,
     /// Criteria proved by Proof, with evidence links. Empty when the run failed.
     proved: Vec<(u32, String)>,
-    /// The Check that failed also fails on the base branch, so a rebuild would not help.
-    fails_on_base: Option<String>,
-    /// A Check whose command could not start (missing program, no shell). Retrying cannot fix it.
-    could_not_start: Option<String>,
-    /// A Check or suite that ran past its time limit and was stopped. No retry: it may hang again.
-    timed_out: Option<String>,
-    nothing_to_run: bool,
-    /// The reviewer used up its looks without ever clearing the work, so a person decides.
-    held_for_review: bool,
     /// What a `check` line needs that only a person can supply, as a question to them.
     asks: Option<String>,
     /// What Proof could not show, what the guard refused the reviewer, what could not be stored.
@@ -184,12 +176,6 @@ fn error_lines(text: &str, max: usize) -> Vec<String> {
     out
 }
 
-fn slug(name: &str) -> String {
-    let s: String = name.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
-    let parts: Vec<&str> = s.split('-').filter(|p| !p.is_empty()).collect();
-    if parts.is_empty() { "check".into() } else { parts.join("-") }
-}
-
 fn kind_label(kind: ProofKind) -> &'static str {
     match kind {
         ProofKind::Ui => "UI",
@@ -216,6 +202,7 @@ impl PreparedProving {
             passed: true,
             explanation: None,
             failure: None,
+            faults: vec![],
             superseded: false,
             held_for_review: false,
             commit: self.worktrees.head(&self.worktree).ok(),
@@ -223,15 +210,17 @@ impl PreparedProving {
         };
         let mut why: Option<String> = None;
         let mut proved = vec![];
-        let mut fails_on_base = None;
-        let mut could_not_start = None;
-        let mut timed_out = None;
-        let mut environment_proof = false;
+        let mut faults: Vec<Fault> = vec![];
         let mut notes = vec![];
         let unfinished = self.unfinished_work();
+        faults.extend(unfinished.clone());
+        let unfinished = unfinished.map(|f| f.reason);
         // Checks and Proof run the project, so what it runs on has to be up first.
         let service_down = if unfinished.is_none() {
-            crate::services::bring_up(self.worktrees.as_ref(), &self.config, &self.repo).err()
+            crate::services::bring_up(self.worktrees.as_ref(), &self.config, &self.repo).err().inspect(|why| {
+                let name = why.split("ervice \"").nth(1).and_then(|r| r.split('"').next()).unwrap_or("a service");
+                faults.push(fault(Cause::Setup, &format!("Service {name}"), format!("service:{}", slug(name)), why.clone()));
+            })
         } else {
             None
         };
@@ -242,7 +231,6 @@ impl PreparedProving {
         } else {
             "Not run: an earlier Check failed."
         };
-        let no_service = service_down.is_some();
         why = why.or(unfinished).or(service_down);
 
         let checks: Vec<(&str, &str)> = self.config.checks.iter().map(|c| (c.name.as_str(), c.command.as_str())).collect();
@@ -276,19 +264,14 @@ impl PreparedProving {
             let (log, stored) = match self.folder.write(&name, text.as_bytes()) {
                 Ok(link) => (link, true),
                 Err(e) => (String::new(), {
-                    why = Some(format!("The log of Check \"{}\" could not be stored: {e}.", check_name));
+                    let text = format!("The log of Check \"{}\" could not be stored: {e}.", check_name);
+                    faults.push(fault(Cause::Setup, "Proof folder", "board:log", text.clone()));
+                    why = Some(text);
                     false
                 }),
             };
             let status = if success && stored { ResultStatus::Passed } else { ResultStatus::Failed };
             if !success && why.is_none() {
-                if ran_out {
-                    timed_out = Some(check_name.to_string());
-                } else if start_error {
-                    could_not_start = Some(check_name.to_string());
-                } else if self.also_fails_on_base(i, &check_name, &command, &env) {
-                    fails_on_base = Some(check_name.to_string());
-                }
                 let errors = error_lines(&output, 6);
                 let found = if errors.is_empty() { String::new() } else { format!(" Errors in the output: {}.", errors.join(" | ")) };
                 why = Some(format!(
@@ -296,6 +279,16 @@ impl PreparedProving {
                     check_name,
                     last_lines(&output, 5)
                 ));
+                let (cause, end) = if ran_out {
+                    (Cause::Setup, ":time")
+                } else if start_error {
+                    (Cause::Setup, ":start")
+                } else if self.also_fails_on_base(i, check_name, &command, &env) {
+                    (Cause::Setup, ":base")
+                } else {
+                    (Cause::Work, "")
+                };
+                faults.push(fault(cause, &format!("Check {check_name}"), format!("check:{}{end}", slug(check_name)), why.clone().unwrap_or_default()));
             }
             run.checks.push(CheckResult { name: check_name.to_string(), command, status, log, log_tail: tail(&text, LOG_TAIL_CHARS) });
         }
@@ -303,10 +296,7 @@ impl PreparedProving {
         if why.is_none() {
             let (items, claimed, failure, unseen) = self.prove_all(&env);
             notes = unseen;
-            if failure.is_some() && items.iter().any(|i| i.failure == Some(FailureClass::Environment)) {
-                // Only the machine's own failure ends the run as one; a wrong result alongside it still counts.
-                environment_proof = !items.iter().any(|i| i.failure == Some(FailureClass::Wrong));
-            }
+            faults.extend(items.iter().filter_map(crate::faults::of_proof));
             run.proofs = items;
             proved = claimed;
             why = failure;
@@ -315,10 +305,11 @@ impl PreparedProving {
         let verified = run.checks.iter().map(|c| c.status).chain(run.proofs.iter().map(|p| p.status)).any(|s| s == ResultStatus::Passed);
         let nothing_to_run = why.is_none() && !verified && self.lines.is_empty();
         if nothing_to_run {
-            why = Some("Nothing verified this card: there is no Check, Proof or check line to run.".into());
+            let text = "Nothing verified this card: there is no Check, Proof or check line to run.";
+            faults.push(fault(Cause::Setup, "Checks", "checks:none", text));
+            why = Some(text.into());
         }
         // Last, and only on work that everything before it let through.
-        let mut review_could_not_run = false;
         let mut held_for_review = false;
         let mut spent = None;
         let mut limited = None;
@@ -330,12 +321,12 @@ impl PreparedProving {
                 notes.extend(note);
                 let mut review = crate::review::not_run(crate::ReviewStatus::Off, USED_UP);
                 if suite.result.status == ResultStatus::Failed {
-                    if suite.could_not_start {
-                        could_not_start = Some("End-to-end suite".to_string());
-                    }
-                    if suite.timed_out {
-                        timed_out = Some("End-to-end suite".to_string());
-                    }
+                    let (cause, key) = match (suite.could_not_start, suite.timed_out) {
+                        (true, _) => (Cause::Setup, "suite:start"),
+                        (_, true) => (Cause::Setup, "suite:time"),
+                        _ => (Cause::Work, "suite"),
+                    };
+                    faults.push(fault(cause, "End-to-end suite", key, last_lines(&suite.output, 5)));
                     why = Some(format!(
                         "The end-to-end suite failed: `{}`. Last output: {}",
                         suite.result.command,
@@ -362,26 +353,31 @@ impl PreparedProving {
                 spent = done.spent;
                 notes.extend(done.guard_notes);
                 notes.extend(done.store_note);
-                review_could_not_run = done.review.status == crate::ReviewStatus::NoVerdict;
-                let faults = [crate::review::wrong_text(&done.verdicts), crate::checklist::failure_text(&done.lines), crate::review::failure_text(&done.review)];
-                let faults: Vec<String> = faults.into_iter().flatten().collect();
-                why = (!faults.is_empty()).then(|| faults.join("\n"));
+                let wrong = [crate::review::wrong_text(&done.verdicts), crate::checklist::failure_text(&done.lines), crate::review::failure_text(&done.review)];
+                let wrong: Vec<String> = wrong.into_iter().flatten().collect();
+                why = (!wrong.is_empty()).then(|| wrong.join("\n"));
                 asks = done.ask;
                 run.verdicts = done.verdicts;
                 run.checklist = done.lines;
                 done.review
             }
         });
+        if self.reviewer.is_some() {
+            faults.extend(crate::faults::of_review(&run));
+        }
         // Only what the reviewer says is shown is proved.
         proved.retain(|(n, _)| run.verdicts.iter().any(|v| v.number == *n && v.verdict == crate::Verdict::Shown));
         run.held_for_review = held_for_review;
         if let Some(reason) = why {
             run.passed = false;
             run.explanation = Some(reason);
-            run.failure = Some(if no_service || could_not_start.is_some() || timed_out.is_some() || environment_proof || nothing_to_run || review_could_not_run { FailureClass::Environment } else { FailureClass::Wrong });
+            // A wrong result beside a setup problem is still the work's to fix.
+            let work = held_for_review || faults.iter().any(|f| f.cause == Cause::Work);
+            run.failure = Some(if work { FailureClass::Wrong } else { FailureClass::Environment });
             proved.clear();
         }
-        ProvingReport { run, proved, fails_on_base, could_not_start, timed_out, nothing_to_run, held_for_review, asks, notes, spent, limited }
+        run.faults = faults;
+        ProvingReport { run, proved, asks, notes, spent, limited }
     }
 
     /// The project's end-to-end suite, run fresh for the reviewer. Its exit status alone decides
@@ -421,25 +417,27 @@ impl PreparedProving {
         }
     }
 
-    fn unfinished_work(&self) -> Option<String> {
+    fn unfinished_work(&self) -> Option<Fault> {
         let state = match self.worktrees.branch_state(&self.worktree, &self.config.repo.base_branch) {
             Ok(s) => s,
-            Err(e) => return Some(format!("The board could not read the card's branch: {e}.")),
+            Err(e) => return Some(fault(Cause::Setup, "Branch", "board:branch", format!("The board could not read the card's branch: {e}."))),
         };
         if !state.uncommitted.is_empty() {
             let shown: Vec<&str> = state.uncommitted.iter().take(10).map(String::as_str).collect();
             let more = state.uncommitted.len() - shown.len();
             let more = if more > 0 { format!(" and {more} more") } else { String::new() };
-            return Some(format!(
+            let text = format!(
                 "The work is not all committed, so the pull request would not carry it: {}{more}. Commit it, or remove what does not belong.",
                 shown.join(", ")
-            ));
+            );
+            return Some(fault(Cause::Work, "Commit", "commit:uncommitted", text));
         }
         (state.commits_ahead == 0).then(|| {
-            format!(
+            let text = format!(
                 "{NO_COMMITS} {}, so there is nothing to deliver. Make the change and commit it. If the change is already on {0}, close the card.",
                 self.config.repo.base_branch
-            )
+            );
+            fault(Cause::Work, "Commit", "commit:none", text)
         })
     }
 
@@ -908,6 +906,7 @@ impl Engine {
         });
         {
             let record = next.proving.entry(card).or_default();
+            let repeated = crate::faults::again(record.runs.last(), &run);
             record.runs.push(run.clone());
             if run.passed {
                 record.retries_used = 0;
@@ -925,76 +924,38 @@ impl Engine {
             } else {
                 let why = run.explanation.clone().unwrap_or_default();
                 lines.push((TimelineKind::ProvingFailed, format!("Checks run {} failed: {why}", run.number)));
-                if changed {
-                    record.feedback = None;
-                } else if report.nothing_to_run {
-                    card_status = Status::NeedsYou;
-                    let stopped = format!(
-                        "Stopped without a retry: {why} Fix: add a [[checks]] entry to the Codebase file, then run the Checks again."
-                    );
-                    record.stopped = Some(stopped.clone());
-                    record.feedback = None;
-                    lines.push((TimelineKind::ProvingFailed, stopped));
-                } else if let Some(check) = &report.timed_out {
-                    card_status = Status::NeedsYou;
-                    let stopped = format!(
-                        "Timed out, no retry spent: {check} did not finish, so the work was neither passed nor failed. {why} Then run the Checks again."
-                    );
-                    record.stopped = Some(stopped.clone());
-                    record.feedback = None;
-                    lines.push((TimelineKind::EnvironmentProblem, stopped));
-                } else if let Some(check) = &report.could_not_start {
-                    card_status = Status::NeedsYou;
-                    let stopped = format!(
-                        "Environment problem, no retry spent: Check \"{check}\" could not start, so rebuilding this card cannot fix it. Fix: make sure the program it runs is installed and on the PATH, then run the Checks again. Last failure: {why}"
-                    );
-                    record.stopped = Some(stopped.clone());
-                    record.feedback = None;
-                    lines.push((TimelineKind::EnvironmentProblem, stopped));
-                } else if run.failure == Some(FailureClass::Environment) {
-                    card_status = Status::NeedsYou;
-                    let stopped = format!(
-                        "Environment problem, no retry spent: rebuilding this card cannot fix it, so it waits for you. {why} Then run the Checks again."
-                    );
-                    record.stopped = Some(stopped.clone());
-                    record.feedback = None;
-                    lines.push((TimelineKind::EnvironmentProblem, stopped));
-                } else if let Some(check) = &report.fails_on_base {
-                    let base = &prepared.config.repo.base_branch;
-                    card_status = Status::NeedsYou;
-                    let stopped = format!(
-                        "Stopped without a retry: Check \"{check}\" fails on {base} too, so rebuilding this card is unlikely to fix it. Fix: repair it on {base}, merge {base} into this card's branch, then run the Checks again. If this card is meant to fix that Check, move it back to {back_name}."
-                    );
-                    record.stopped = Some(stopped.clone());
-                    record.feedback = None;
-                    lines.push((TimelineKind::ProvingFailed, stopped));
-                } else if why.starts_with(NO_COMMITS) {
-                    // The Worker finished and left nothing: another build cannot add what is not
-                    // there, and the change may already be on the base branch. A person decides.
-                    card_status = Status::NeedsYou;
-                    let stopped = format!("Stopped without a retry: {why}");
-                    record.stopped = Some(stopped.clone());
-                    record.feedback = None;
-                    lines.push((TimelineKind::ProvingFailed, stopped));
+                let failed = |text: String| Some((TimelineKind::ProvingFailed, text));
+                let setup = run.faults.iter().find(|f| f.cause == Cause::Setup).filter(|_| run.failure == Some(FailureClass::Environment));
+                // Why it waits for a person. Without one it goes back to its builder.
+                let stop = if changed {
+                    None
+                } else if let Some(fault) = setup {
+                    Some(crate::faults::setup_words(fault, &prepared.config.repo.base_branch))
+                } else if run.held_for_review || why.starts_with(NO_COMMITS) {
+                    // Another build cannot add what is not there; the change may be on the base branch already.
+                    failed(format!("Stopped without a retry: {why}"))
                 } else if report.asks.is_some() {
-                    card_status = Status::NeedsYou;
-                    let stopped = format!("Stopped without a retry: only you can supply what is missing. {why}");
-                    record.stopped = Some(stopped.clone());
-                    record.feedback = None;
-                    lines.push((TimelineKind::ProvingFailed, stopped));
+                    failed(format!("Stopped without a retry: only you can supply what is missing. {why}"))
+                } else if repeated {
+                    failed(format!(
+                        "Stopped: the same thing failed twice in a row, so another try is unlikely to fix it. Last failure: {why} Fix: read it, then move the card back to {back_name} with a comment that says what to do, or run the Checks again."
+                    ))
                 } else if let Some(limit) = at_limit.filter(|_| record.retries_used < retries) {
-                    card_status = Status::NeedsYou;
-                    let stopped = format!("{limit} Last failure: {why}");
-                    record.stopped = Some(stopped.clone());
-                    record.feedback = None;
-                    lines.push((TimelineKind::ProvingFailed, stopped));
-                } else if report.held_for_review {
-                    card_status = Status::NeedsYou;
-                    let stopped = format!("Stopped without a retry: {why}");
-                    record.stopped = Some(stopped.clone());
-                    record.feedback = None;
-                    lines.push((TimelineKind::ProvingFailed, stopped));
+                    failed(format!("{limit} Last failure: {why}"))
                 } else if record.retries_used < retries && back_to.is_some() {
+                    None
+                } else {
+                    failed(format!(
+                        "Stopped: the Checks failed {} time(s) and the retry limit is {retries}. Last failure: {why} Fix: read the log on this card, then move it back to {back_name}, raise the retry limit in the Codebase file, or run the Checks again.",
+                        record.runs.len()
+                    ))
+                };
+                record.feedback = None;
+                if let Some((kind, text)) = stop {
+                    card_status = Status::NeedsYou;
+                    record.stopped = Some(text.clone());
+                    lines.push((kind, text));
+                } else if !changed {
                     record.retries_used += 1;
                     record.feedback = Some(format!(
                         "Checks run {} failed, so the card came back to {back_name}. Fix this, then it is proved again: {why}",
@@ -1005,17 +966,11 @@ impl Engine {
                         TimelineKind::SentBack,
                         format!("Sent back to {back_name} (retry {} of {retries})", record.retries_used),
                     ));
-                } else {
-                    card_status = Status::NeedsYou;
-                    let stopped = format!(
-                        "Stopped: the Checks failed {} time(s) and the retry limit is {retries}. Last failure: {why} Fix: read the log on this card, then move it back to {back_name}, raise the retry limit in the Codebase file, or run the Checks again.",
-                        record.runs.len()
-                    );
-                    record.stopped = Some(stopped.clone());
-                    record.feedback = None;
-                    lines.push((TimelineKind::ProvingFailed, stopped));
                 }
             }
+        }
+        if run.passed {
+            crate::faults::mark_fixed(&mut next, card, run.number);
         }
         for (kind, text) in lines {
             self.record(&mut next, card, kind, text);
@@ -1027,16 +982,9 @@ impl Engine {
         if !run.passed {
             // What Proving found out about the Project holds the next Card that needs the same item.
             let why = run.explanation.clone().unwrap_or_default();
-            let service = why.split("service \"").nth(1).and_then(|r| r.split('"').next()).map(|n| format!("Service {n}"));
-            let learned = if let Some(check) = &report.could_not_start {
-                Some((format!("Check {check}"), FailureClass::Environment))
-            } else if run.failure == Some(FailureClass::Environment) {
-                service.or_else(|| why.contains("Setup step").then(|| "Setup".to_string())).map(|i| (i, FailureClass::Environment))
-            } else {
-                report.fails_on_base.as_ref().map(|check| (format!("Check {check}"), FailureClass::Wrong))
-            };
-            if let Some((item, class)) = learned {
-                self.learn_from_proving(&mut next, &prepared.repo, &item, &why, class);
+            if let Some(f) = run.faults.iter().find(|f| f.cause == Cause::Setup) {
+                let class = if f.key.ends_with(":base") { FailureClass::Wrong } else { FailureClass::Environment };
+                self.learn_from_proving(&mut next, &prepared.repo, &f.source, &why, class);
             }
         }
         if let Some(note) = proof_note {
