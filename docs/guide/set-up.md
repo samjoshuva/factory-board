@@ -60,7 +60,7 @@ The review shows the Blueprint's commands, as always. **Create the Factory** ope
 You can have as many Factories as you have scopes of work, for example an issue tracker and an SEO pipeline. Each keeps its own cards, Blueprints, Source and Orchestrator. Nothing is shared.
 
 - The name of the open Factory sits at the top left of the window. Press it to see the others and open one. The board you were looking at is replaced by the other Factory's.
-- Choose **New factory** in that list, or in the command palette, to open the steps above at any time. Your draft is kept if you leave part way.
+- Choose **New factory** in that list to open the steps above at any time. Your draft is kept if you leave part way.
 - Factory remembers which one was open and opens it again next time.
 - Only the open Factory pulls from its Source and runs work. When you switch, the new one pulls at once. You cannot switch while work is running in the open Factory. Wait for it to finish or stop it first.
 - To take a Factory off the app, open the Factory name at the top, choose **Remove this Factory** and confirm. Its board goes: the cards, their runs and their proof. Your folders, repos, branches and pull requests stay, and so does the work it read from GitHub or dpaperwork. It is not offered for the only Factory, and not while work is running. If a dpaperwork sign-in was made for it, revoke it in dpaperwork under Settings, MCP.

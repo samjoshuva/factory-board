@@ -29,7 +29,7 @@ const GROUPS: { label: string; rows: { keys: string[]; text: string }[] }[] = [
   {
     label: "Anywhere",
     rows: [
-      { keys: [modKey, "K"], text: "Search and commands" },
+      { keys: [modKey, "K"], text: "Add work or find a card" },
       { keys: ["c"], text: "Add work" },
       { keys: ["/"], text: "Say what to change, on Blueprint" },
       { keys: ["a"], text: "Show or hide Run activity" },
@@ -45,7 +45,7 @@ const WORDS = [
   ["Needs you", "The card cannot go on until you decide or do something."],
 ];
 
-/** The shortcut sheet, opened with ? or from the palette. */
+/** The shortcut sheet, opened with ? or from the sidebar. */
 export function ShortcutSheet() {
   const { sheetOpen, setSheetOpen } = useUi();
   return (

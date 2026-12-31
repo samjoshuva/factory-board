@@ -10,7 +10,7 @@ Single keys work when you are not typing in a box. Press `?` in the app to see t
 
 | Keys | What they do |
 | --- | --- |
-| `Cmd` `K` | Search and commands |
+| `Cmd` `K` | Add work or find a card |
 | `c` | Add work |
 | `a` | Show or hide run activity |
 | `?` | Help |

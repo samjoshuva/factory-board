@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { ActivityView } from "@/components/ActivityView";
 import { CardDialog } from "@/components/CardDialog";
-import { CommandPalette } from "@/components/CommandPalette";
+import { AddOrFind } from "@/components/AddOrFind";
 import { HowYouWorkView } from "@/components/HowYouWorkView";
 import { SettingsView } from "@/components/settings/SettingsView";
 import { Kanban } from "@/components/Kanban";
@@ -78,7 +78,7 @@ function Shell() {
         </div>
       </div>
       <CardDialog />
-      <CommandPalette />
+      <AddOrFind />
       <ShortcutSheet />
       <Toaster theme={theme.resolved} />
     </div>
