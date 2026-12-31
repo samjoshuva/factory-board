@@ -30,7 +30,7 @@ Factory is open source under Apache 2.0. [The code is on GitHub](https://github.
 
 ## What beta means
 
-Factory works, and some things will break or change between versions. It runs on Macs with Apple silicon, Windows 11 and Ubuntu 24.04 or later. The Windows and Ubuntu versions are new and less tried, so please [report what breaks](https://github.com/samjoshuva/factory-board/issues/new). It uses Claude Code today, and other AI providers are coming soon.
+Factory works, and some things will break or change between versions. It runs on Macs with Apple silicon, Windows 11 and Ubuntu 24.04 or later. The Windows and Ubuntu versions are new and less tried, so please [report what breaks](https://github.com/samjoshuva/factory-board/issues/new). It works with Claude Code only.
 
 ## Where to start
 

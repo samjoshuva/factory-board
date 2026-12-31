@@ -54,7 +54,7 @@ Factory is complete without dpaperwork. The site mentions dpaperwork once, near 
 
 - Customers, numbers of users, hours saved or any result we have not measured.
 - "Autonomous", "10x", "AI-powered", "AI employee", or that it replaces developers.
-- That another AI provider works today. Say "other AI providers are coming soon" (decided 2026-12-14), and give no date and no provider names.
+- That another AI provider works or is coming. Say it works with Claude Code (decided 2026-12-31).
 - Support for Jira or Linear.
 - That Factory is only for Claude Code. Claude Code is what it runs today, so keep it out of the headline and the page title.
 - That your code never leaves your computer. Claude Code sends what it reads to Anthropic, and pull requests go to GitHub.
