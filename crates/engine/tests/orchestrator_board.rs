@@ -2,7 +2,7 @@
 
 use factory_board_engine::fakes::{Attempt, Fakes, ScriptedRun};
 use factory_board_engine::{
-    Card, CardKind, Command, Engine, Phase, Plan, PlanState, ProofKind, Status, TimelineKind,
+    Card, CardKind, Command, Engine, Phase, Plan, PlanState, ProofKind, Status,
 };
 use serde_json::json;
 
@@ -77,78 +77,4 @@ fn independent_cards_run_together_up_to_the_limit() {
     assert!(!answers[0].1 && !answers[1].1, "{answers:?}");
     assert!(answers[2].1 && answers[2].0.contains("concurrency"));
     assert_eq!((runs_of(&fakes, 1), runs_of(&fakes, 2), runs_of(&fakes, 3)), (1, 1, 0));
-}
-
-#[test]
-fn starting_out_of_the_founders_order_needs_a_reason_and_keeps_it() {
-    let fakes = Fakes::new();
-    ready_card(&fakes, 1);
-    ready_card(&fakes, 2);
-    let mut engine = engine_on(&fakes, "");
-
-    let answers = turn(&fakes, &mut engine, vec![start(2)]);
-    assert!(answers[0].1 && answers[0].0.contains("#1"), "{answers:?}");
-    assert_eq!(runs_of(&fakes, 2), 0);
-
-    let answers = turn(
-        &fakes,
-        &mut engine,
-        vec![tool("start_worker", json!({"card": 2, "brief": "Go.", "reason": "Card 1 needs the module this builds."}))],
-    );
-    assert!(!answers[0].1, "{answers:?}");
-    assert_eq!(runs_of(&fakes, 2), 1);
-    let kept = engine.timeline(2).iter().any(|e| e.kind == TimelineKind::Decision && e.text.contains("Card 1 needs the module"));
-    assert!(kept, "{:?}", engine.timeline(2));
-}
-
-#[test]
-fn the_first_in_the_founders_order_starts_without_a_reason() {
-    let fakes = Fakes::new();
-    ready_card(&fakes, 1);
-    ready_card(&fakes, 2);
-    let mut engine = engine_on(&fakes, "concurrency = 2");
-    let answers = turn(&fakes, &mut engine, vec![start(1), start(2)]);
-    assert!(answers.iter().all(|a| !a.1), "{answers:?}");
-}
-
-#[test]
-fn a_card_can_be_held_back_behind_a_running_one_with_the_reason_on_its_timeline() {
-    let fakes = Fakes::new();
-    ready_card(&fakes, 1);
-    ready_card(&fakes, 2);
-    let mut engine = engine_on(&fakes, "");
-
-    let answers = turn(
-        &fakes,
-        &mut engine,
-        vec![
-            start(1),
-            tool("hold_back", json!({"card": 2, "behind": 1, "reason": "Both edit the export module."})),
-            tool("hold_back", json!({"card": 2, "behind": 2, "reason": "Itself."})),
-            tool("hold_back", json!({"card": 2, "behind": 1, "reason": ""})),
-        ],
-    );
-
-    assert!(!answers[0].1 && !answers[1].1, "{answers:?}");
-    assert!(answers[2].1 && answers[3].1);
-    let held = engine.timeline(2).iter().any(|e| e.kind == TimelineKind::Decision && e.text.contains("#1") && e.text.contains("Both edit the export module"));
-    assert!(held, "{:?}", engine.timeline(2));
-}
-
-#[test]
-fn its_notes_are_one_page_it_rewrites_and_is_given_in_every_turn_also_after_a_restart() {
-    let fakes = Fakes::new();
-    ready_card(&fakes, 1);
-    let mut engine = engine_on(&fakes, "");
-    let keep = |text: &str| tool("keep_notes", json!({ "notes": text }));
-
-    let answers = turn(&fakes, &mut engine, vec![keep("Watching card 1."), keep(&"long ".repeat(1000))]);
-    assert!(!answers[0].1 && answers[1].1, "{answers:?}");
-
-    let mut engine = Engine::new(fakes.ports(200)).unwrap();
-    turn(&fakes, &mut engine, vec![keep("Card 1 is settled.")]);
-    turn(&fakes, &mut engine, vec![tool("read_board", json!({}))]);
-    let requests = fakes.agent.requests.lock().unwrap();
-    assert!(requests[1].prompt.contains("Watching card 1."), "{}", requests[1].prompt);
-    assert!(requests[2].prompt.contains("Card 1 is settled.") && !requests[2].prompt.contains("Watching card 1."));
 }

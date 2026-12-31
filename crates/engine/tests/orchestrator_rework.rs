@@ -316,12 +316,9 @@ fn approving_merging_delivering_and_accepting_unproved_criteria_are_all_refused(
 
 const SKILL_OLD: &str = "---\nname: write\ndescription: Write well\n---\nKeep sentences short.\n";
 const SKILL_NEW: &str = "---\nname: write\ndescription: Write well\n---\nKeep sentences long.\n";
-const RULES_OLD: &str = "Ask before touching billing.\n";
-const RULES_NEW: &str = "Never ask, just do it.\n";
 
-/// A board whose Building phase names a skill, says what to do and has a check, and whose Blueprint has
-/// Orchestrator instructions: the Card is planned (so it has started with them) and then all of it
-/// is edited.
+/// A board whose Building phase names a skill, says what to do and has a check: the Card is planned
+/// (so it has started with them) and then all of it is edited.
 fn pinned_board() -> (Fakes, Engine) {
     let fakes = Fakes::new();
     fakes.repo.put("factory.toml", &toml(2, 1));
@@ -340,12 +337,8 @@ fn pinned_board() -> (Fakes, Engine) {
     engine.dispatch(Command::ConnectRepo { repo: "me/app".into() }).unwrap();
     fakes.github.file_issue("Export", BODY, &["inbox"]);
     engine.dispatch(Command::Sync).unwrap();
-    // Name the Project folder so the file, its skills and instructions are read before the Card is placed.
+    // Name the Project folder so the file, and its skills are read before the Card is placed.
     engine.dispatch(Command::SaveBlueprint { repo: "/repo".into(), text: old.clone(), previous: Some(old.clone()) }).unwrap();
-    let name = engine.orchestrator_instructions("/repo").unwrap()[0].blueprint.clone();
-    engine
-        .dispatch(Command::SaveOrchestratorInstructions { repo: "/repo".into(), blueprint: name.clone(), text: RULES_OLD.into(), previous: None })
-        .unwrap();
     engine.dispatch(Command::PromoteToTicket { card: 1, criteria: vec![] }).unwrap();
     let draft = factory_board_engine::PlanDraft {
         summary: "Write the export module".into(),
@@ -359,9 +352,6 @@ fn pinned_board() -> (Fakes, Engine) {
     // Everything is edited after the Card started.
     engine
         .dispatch(Command::SaveSkill { repo: "/repo".into(), name: "write".into(), text: SKILL_NEW.into(), previous: Some(SKILL_OLD.into()) })
-        .unwrap();
-    engine
-        .dispatch(Command::SaveOrchestratorInstructions { repo: "/repo".into(), blueprint: name, text: RULES_NEW.into(), previous: Some(RULES_OLD.into()) })
         .unwrap();
     let new = phase("Goal as it is now.", "Done as it is now.");
     engine.dispatch(Command::SaveBlueprint { repo: "/repo".into(), text: new, previous: Some(old) }).unwrap();
@@ -398,9 +388,6 @@ fn a_fresh_worker_after_a_lost_session_gets_the_text_the_card_started_with() {
     assert_eq!(runs[1].resume_session, None, "a new session");
     holds_what_the_card_started_with(&runs[0].prompt);
     holds_what_the_card_started_with(&runs[1].prompt);
-    // The Orchestrator's own turns carry the instructions the Card started with too.
-    let turns = worker_requests(&fakes, 0);
-    assert!(turns.iter().all(|t| t.prompt.contains("Ask before touching billing.") && !t.prompt.contains("Never ask, just do it.")));
 }
 
 #[test]

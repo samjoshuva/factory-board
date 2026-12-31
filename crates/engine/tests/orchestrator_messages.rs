@@ -1,8 +1,8 @@
-//! The founder's instructions to the Orchestrator, asking what is stuck, and its replies.
+//! What the Orchestrator is told, what it is told is stuck, and its replies.
 
 use factory_board_engine::fakes::{Attempt, Fakes, ScriptedRun};
 use factory_board_engine::{
-    Actor, Card, CardKind, Command, Engine, Event, MessageFrom, Phase, Status, TimelineKind,
+    Actor, Card, CardKind, Command, Engine, Event, MessageFrom, MessageKind, Phase, Status, TimelineKind,
 };
 use serde_json::json;
 
@@ -36,86 +36,43 @@ fn last_prompt(fakes: &Fakes) -> String {
     fakes.agent.requests.lock().unwrap().last().unwrap().prompt.clone()
 }
 
+/// Instructions were once a file for each Blueprint.
 #[test]
-fn an_instruction_is_recorded_wakes_it_and_is_still_honoured_in_later_turns() {
+fn instructions_from_files_are_kept_as_standing_ones_once() {
     let fakes = Fakes::new();
+    fakes.store.saved.lock().unwrap().blueprint_instructions =
+        [("build".to_string(), "Ask before touching billing.\n".to_string()), ("empty".to_string(), " ".to_string())].into();
     let mut engine = engine_on(&fakes);
-    turn(&fakes, &mut engine, vec![Attempt::board("read_board", serde_json::json!({}))]);
-    assert!(!engine.orchestrator_wanted());
+    for _ in 0..2 {
+        turn(&fakes, &mut engine, vec![Attempt::board("read_board", json!({}))]);
+        assert!(last_prompt(&fakes).contains("Ask before touching billing."));
+    }
 
-    engine.dispatch(Command::SendInstruction { text: "Do the login work first".into() }).unwrap();
-
-    assert!(engine.orchestrator_wanted());
+    let engine = Engine::new(fakes.ports(200)).unwrap();
     let said = engine.orchestrator_messages();
     assert_eq!(said.len(), 1);
-    assert_eq!(said[0].from, MessageFrom::Founder);
-    assert_eq!(said[0].text, "Do the login work first");
-
-    turn(&fakes, &mut engine, vec![Attempt::board("read_board", serde_json::json!({}))]);
-    assert!(last_prompt(&fakes).contains("Do the login work first"));
-
-    // A later turn with nothing new to hear, as a fresh session would be: still told.
-    turn(&fakes, &mut engine, vec![Attempt::board("read_board", serde_json::json!({}))]);
-    assert!(last_prompt(&fakes).contains("Do the login work first"));
+    assert!(said[0].from == MessageFrom::Founder && said[0].kind == MessageKind::Instruction && said[0].text.contains("\"build\""));
 }
 
 #[test]
-fn an_instruction_given_before_a_project_is_open_is_kept_and_an_empty_one_is_refused() {
-    let fakes = Fakes::new();
-    fakes.repo.put("factory.toml", "[repo]\nbase_branch = \"main\"\n");
-    let mut engine = Engine::new(fakes.ports(100)).unwrap();
-
-    assert!(engine.dispatch(Command::SendInstruction { text: "  ".into() }).is_err());
-    engine.dispatch(Command::SendInstruction { text: "Login first".into() }).unwrap();
-    assert_eq!(engine.orchestrator_messages().len(), 1);
-
-    engine.dispatch(Command::ConnectFolder { folder: "/repo".into() }).unwrap();
-    turn(&fakes, &mut engine, vec![Attempt::board("read_board", json!({}))]);
-    assert!(last_prompt(&fakes).contains("Login first"));
-}
-
-#[test]
-fn asking_what_is_stuck_returns_each_stuck_card_with_its_reason_and_records_it() {
+fn the_board_it_reads_says_why_each_stopped_card_is_stuck() {
     let fakes = Fakes::new();
     card(&fakes, 1, Status::Failed);
     card(&fakes, 2, Status::Idle);
     card(&fakes, 3, Status::NeedsYou);
     card(&fakes, 4, Status::Later);
-    {
-        let mut state = fakes.store.saved.lock().unwrap();
-        state.timelines.entry(1).or_default().push(factory_board_engine::TimelineEntry {
-            at: 5,
-            kind: TimelineKind::Decision,
-            text: "The Check failed: tests red".into(),
-            delivered: false,
-        });
-    }
+    fakes.store.saved.lock().unwrap().timelines.entry(1).or_default().push(factory_board_engine::TimelineEntry {
+        at: 5,
+        kind: TimelineKind::Decision,
+        text: "The Check failed: tests red".into(),
+        delivered: false,
+    });
     let mut engine = engine_on(&fakes);
 
-    let events = engine.dispatch(Command::AskWhatIsStuck).unwrap();
-
-    let Some(Event::StuckReported { stuck }) = events.iter().find(|e| matches!(e, Event::StuckReported { .. })) else {
-        panic!("no report in {events:?}");
-    };
-    let ids: Vec<u64> = stuck.iter().map(|s| s.card).collect();
-    assert_eq!(ids, vec![1, 3]);
-    assert!(stuck[0].reason.contains("tests red"));
-    assert!(!stuck[1].reason.is_empty());
-    assert_eq!(engine.stuck_cards(), *stuck);
-
-    let said = engine.orchestrator_messages();
-    assert_eq!(said.len(), 2);
-    assert_eq!(said[0].from, MessageFrom::Founder);
-    assert!(said[1].text.contains("#1") && said[1].text.contains("tests red") && said[1].text.contains("#3"));
-}
-
-#[test]
-fn nothing_stuck_says_so() {
-    let fakes = Fakes::new();
-    card(&fakes, 2, Status::Idle);
-    let mut engine = engine_on(&fakes);
-    engine.dispatch(Command::AskWhatIsStuck).unwrap();
-    assert!(engine.orchestrator_messages().last().unwrap().text.contains("Nothing is stuck"));
+    turn(&fakes, &mut engine, vec![Attempt::board("read_board", json!({}))]);
+    let text = fakes.agent.replies().last().unwrap().text.clone();
+    assert_eq!(text.matches("\"stuck\":\"").count(), 2, "{text}");
+    assert!(text.contains("tests red"), "{text}");
 }
 
 #[test]
@@ -128,7 +85,7 @@ fn its_replies_are_recorded_on_the_board_and_only_it_holds_the_tools() {
         &fakes,
         &mut engine,
         vec![
-            Attempt::board("read_stuck", json!({})),
+            Attempt::board("read_board", json!({})),
             Attempt::board("reply_to_founder", json!({"text": "Card 1 failed its Check; I will send it back."})),
         ],
     );
@@ -161,12 +118,12 @@ fn replies(engine: &Engine) -> Vec<String> {
 fn an_instruction_it_cannot_act_on_is_answered_on_the_board_with_its_closing_words() {
     let fakes = Fakes::new();
     let mut engine = engine_on(&fakes);
-    engine.dispatch(Command::SendInstruction { text: "Implement #5".into() }).unwrap();
+    engine.dispatch(Command::SendMessage { text: "Implement #5".into(), card: None }).unwrap();
     ending(&fakes, &mut engine, "#5 is an Idea. Promote it first.", vec![]);
     assert_eq!(replies(&engine), ["#5 is an Idea. Promote it first."]);
 
     // Its own reply is the answer: the closing words are not added to it.
-    engine.dispatch(Command::SendInstruction { text: "And #6".into() }).unwrap();
+    engine.dispatch(Command::SendMessage { text: "And #6".into(), card: None }).unwrap();
     let reply = Attempt::board("reply_to_founder", serde_json::json!({"text": "#6 is blocked."}));
     ending(&fakes, &mut engine, "Replied.", vec![reply]);
     assert_eq!(replies(&engine).last().unwrap(), "#6 is blocked.");

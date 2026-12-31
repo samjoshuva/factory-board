@@ -1,24 +1,12 @@
-//! The shell's side of the Orchestrator: waking it for one turn, and the agents it can run on.
+//! The shell's side of the Orchestrator: how it is, and the agents it can run on.
 
 use std::sync::Arc;
 
 use factory_board_engine::{agent_choices, AgentChoice, FoundAgents, OrchestratorView};
-use tauri::{AppHandle, State};
+use tauri::State;
 
 use crate::claude_runner::ClaudeRunner;
 use crate::host::AppEngine;
-
-/// Wake it for one turn.
-#[tauri::command(async)]
-pub fn wake_orchestrator(app: AppHandle, engine: State<AppEngine>) -> Result<OrchestratorView, String> {
-    let turn = {
-        let mut engine = engine.lock();
-        let repo = engine.open_folder().ok_or("No Project is open. Fix: connect its folder first.")?;
-        engine.start_turn(&repo).map_err(|e| e.to_string())?
-    };
-    crate::jobs::spawn(app, turn);
-    Ok(engine.lock().orchestrator_view())
-}
 
 #[tauri::command(async)]
 pub fn orchestrator_status(engine: State<AppEngine>) -> OrchestratorView {

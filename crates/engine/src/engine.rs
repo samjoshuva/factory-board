@@ -86,6 +86,8 @@ impl Engine {
         let mut migrated = engine.state.clone();
         migrated.settle_origins();
         migrated.orchestrator.drop_switch();
+        let files = std::mem::take(&mut migrated.blueprint_instructions);
+        migrated.orchestrator.keep_file_instructions(files, engine.ports.clock.now_unix());
         engine.migrate(&mut migrated);
         engine.settle_old_retros(&mut migrated);
         engine.place_cards(&mut migrated);
@@ -974,9 +976,6 @@ impl Engine {
                 Ok(vec![Event::ConfigApproved { repo, path: path.into() }])
             }
             Command::SaveSkill { repo, name, text, previous } => self.save_skill(&repo, &name, &text, previous),
-            Command::SaveOrchestratorInstructions { repo, blueprint, text, previous } => {
-                self.save_orchestrator_instructions(&repo, &blueprint, &text, previous)
-            }
             Command::DeleteSkill { repo, name, even_if_used } => self.delete_skill(&repo, &name, even_if_used),
             Command::SaveBlueprint { repo, text, previous } => {
                 let path = self.blueprint_path(&repo);
@@ -1091,10 +1090,8 @@ impl Engine {
             Command::TryProofAgain { card } => self.try_proof_again(next, card),
             Command::JudgeMyself { card, criterion } => self.judge_myself(next, card, criterion),
             Command::AnswerQuestion { question, text } => self.answer_question(next, question, &text),
-            Command::SendInstruction { text } => self.send_instruction(next, &text),
             Command::SendMessage { text, card } => self.send_message(next, &text, card),
             Command::DropInstruction { message } => self.drop_instruction(next, message),
-            Command::AskWhatIsStuck => self.ask_what_is_stuck(next),
             Command::SetOrchestratorAgent { agent } => self.set_orchestrator_agent(next, &agent),
             Command::SetOrchestratorLimit { cents } => self.set_orchestrator_limit(next, cents.map(|c| c as f64 / 100.0)),
             Command::SetOrchestratorModel { agent, model } => self.set_orchestrator_model(next, &agent, &model),

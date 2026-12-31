@@ -14,8 +14,7 @@ import { BlueprintWords, wordsTyped } from "@/components/newfactory/BlueprintWor
 import { Files } from "@/components/SetupSteps";
 import { Problems, WaySummary } from "@/components/WaySummary";
 import { CodebasesEditor, codebaseName } from "@/components/newfactory/CodebasesEditor";
-import { HomePicker } from "@/components/newfactory/HomePicker";
-import { engine, factories, type DraftCodebase, type DraftHome, type DraftView, type FactoryCommand, type BlueprintTemplate } from "@/lib/engine";
+import { engine, factories, type DraftCodebase, type DraftView, type FactoryCommand, type BlueprintTemplate } from "@/lib/engine";
 import { message } from "@/lib/message";
 import { cn } from "@/lib/utils";
 
@@ -100,12 +99,6 @@ export function FolderField({ id, value, onChange, label }: { id: string; value:
   );
 }
 
-/** Where a home is, in a few words. */
-function homeWords(home: DraftHome): string {
-  if (home.type === "local") return home.folder;
-  return home.type === "existing_repo" ? home.repo : "a new GitHub repo";
-}
-
 /** What the Factory is called, what it builds in, and where its own files go: in the first folder unless told otherwise. */
 export function ProjectStep({ view, setPending, act }: StepProps & { view: DraftView }) {
   const [name, setName] = useState(view.draft.name);
@@ -116,19 +109,19 @@ export function ProjectStep({ view, setPending, act }: StepProps & { view: Draft
   const named = list.map((c) => ({ ...c, name: codebaseName(c) }));
   const home = view.draft.home;
   const [choosingHome, setChoosingHome] = useState(false);
-  const [homeCommands, setHomeCommands] = useState<FactoryCommand[]>([]);
+  const [elsewhere, setElsewhere] = useState(home?.folder ?? "");
   // The home follows the first folder until the person puts it somewhere else.
   const first = list[0]?.folder.trim() ?? "";
-  const follows = !home || (home.type === "local" && home.folder === view.draft.codebases[0]?.folder);
-  const wanted: DraftHome | null = follows ? (first ? { type: "local", folder: first } : null) : home;
-  const setHome: FactoryCommand[] = choosingHome ? homeCommands : follows && wanted && home?.folder !== first ? [{ type: "set_draft_home", home: wanted }] : [];
-  const ready = name.trim() && named.length > 0 && named.every((c) => c.folder.trim()) && (!choosingHome || homeCommands.length > 0);
+  const follows = !home || home.folder === view.draft.codebases[0]?.folder;
+  const wanted = choosingHome ? elsewhere.trim() : follows ? first : home.folder;
+  const setHome: FactoryCommand[] = wanted && home?.folder !== wanted ? [{ type: "set_draft_home", home: { type: "local", folder: wanted } }] : [];
+  const ready = name.trim() && named.length > 0 && named.every((c) => c.folder.trim()) && (!choosingHome || !!wanted);
   useEffect(() => {
     setPending(ready ? [...setHome, { type: "set_draft_factory", name, description }, { type: "set_draft_codebases", codebases: named }] : []);
     return () => setPending([]);
     // `named` and `setHome` are derived from what is listed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [name, description, list, ready, choosingHome, homeCommands, home, setPending]);
+  }, [name, description, list, ready, choosingHome, elsewhere, home, setPending]);
 
   // A sentence the engine drafted fills a box that is still empty, as the engine does.
   useEffect(() => {
@@ -184,13 +177,13 @@ export function ProjectStep({ view, setPending, act }: StepProps & { view: Draft
               <div className="flex flex-wrap items-center gap-2 text-sm">
                 <p className="min-w-0 flex-1 basis-64 text-muted-foreground">
                   The Factory&apos;s own files go in a <span className="font-mono text-xs">.factory</span> folder in{" "}
-                  {wanted ? <span className="break-all font-mono text-xs text-foreground">{homeWords(wanted)}</span> : "the first folder you add"}.
+                  {wanted ? <span className="break-all font-mono text-xs text-foreground">{wanted}</span> : "the first folder you add"}.
                 </p>
                 <Button size="sm" variant="outline" aria-expanded={choosingHome} onClick={() => setChoosingHome(!choosingHome)}>
                   {choosingHome ? "Leave it there" : "Put them elsewhere"}
                 </Button>
               </div>
-              {choosingHome && <HomePicker view={view} setPending={setHomeCommands} />}
+              {choosingHome && <FolderField id="home-folder" label="Folder for the Factory's files, with Git or without" value={elsewhere} onChange={setElsewhere} />}
             </section>
           </div>
         </Fold>
@@ -276,7 +269,6 @@ export function ReviewStep({ view, setPending }: StepProps & { view: DraftView }
           <p className="text-muted-foreground">
             Files in <span className="font-mono text-xs">{view.draft.home?.folder}</span>. Source: {sourceName(view.draft.source)}.
           </p>
-          {view.home_effect && <p className="text-muted-foreground">{view.home_effect}</p>}
           <ul className="mt-1 flex flex-col gap-0.5">
             {view.draft.codebases.map((c) => (
               <li key={c.name}>

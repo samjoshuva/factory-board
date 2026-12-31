@@ -169,8 +169,8 @@ fn saving_waits_for_the_founders_approval_of_gated_paths() {
 }
 
 #[test]
-fn saving_waits_for_the_founders_approval_of_a_changed_skill_or_orchestrator_instruction_file() {
-    for path in [".claude/skills/write/SKILL.md", ".claude/orchestrator/writing.md"] {
+fn saving_waits_for_the_founders_approval_of_a_changed_skill_or_rubric() {
+    for path in [".claude/skills/write/SKILL.md", ".claude/rubrics/reviewer.md"] {
         let fakes = Fakes::new();
         fakes.repo.put("factory.toml", "[repo]\nbase_branch = \"main\"\n");
         fakes.repo.put("blueprint.toml", GATED_FLOW);

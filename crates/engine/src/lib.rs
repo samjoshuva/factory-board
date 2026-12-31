@@ -62,7 +62,7 @@ mod usage;
 
 pub use engine::{Engine, Ports};
 pub use factory_file::{parse as parse_factory_file, FactoryCodebase, FactoryFile, FACTORY_FILE};
-pub use factories::{FIRST_FACTORY_ID, Codebase, DraftCodebase, DraftFile, DraftHome, DraftStart, DraftStep, DraftView, Factories, FactoryDraft, FactoryCommand, FactoryEvent, FactoryIndex, FactorySummary, HomeRepo};
+pub use factories::{FIRST_FACTORY_ID, Codebase, DraftCodebase, DraftFile, DraftHome, DraftStart, DraftStep, DraftView, Factories, FactoryDraft, FactoryCommand, FactoryEvent, FactoryIndex, FactorySummary};
 pub use factories::{DraftSetupView, FactorySetupJob};
 pub use job::{Finished, Job, JobReport, Ready};
 pub(crate) use {
@@ -90,7 +90,7 @@ mod writeback;
 pub use usage::{says_usage_limit, HeldKind, HeldWork, UsagePause, UsageState, UsageView};
 pub use orchestrator::tools::{Actor, ReplySlot, Tool, ToolReply, BOARD_SERVER};
 pub use orchestrator::settings::{agent_choices, find_agents, AgentChoice, FoundAgents, OrchestratorSettings};
-pub use orchestrator::{MessageFrom, MessageKind, OrchestratorMessage, StuckCard, Addressee, Asker, OrchestratorStatus, OrchestratorView, Question, StatusKind, Wake, Work, WorkerStart, OrchestratorState, Refusal, ORCHESTRATOR_RUN};
+pub use orchestrator::{MessageFrom, MessageKind, OrchestratorMessage, Addressee, Asker, OrchestratorStatus, OrchestratorView, Question, StatusKind, Wake, Work, WorkerStart, OrchestratorState, Refusal, ORCHESTRATOR_RUN};
 pub use gates::{Gate, GatePolicy};
 pub use config::Effort;
 pub use config_edit::{ConfigChange, ConfigOutline, ConfigValue, OutlineProblem};
@@ -108,7 +108,6 @@ pub use retro::RetroRecord;
 pub use sync::{ImportFilter, ImportMode, PreparedSync, RepoLabel, SyncFetch, SyncResult, SyncStatus, LOCAL_ID_BASE};
 pub use setup::{parse_setup, SetupAnswer, SetupDraft, SetupFile, SetupReport, SetupState, SetupView, WayOfWorking, SETUP_RUN};
 pub use secrets::Secret;
-pub use orchestrator::instructions::BlueprintInstructions;
 pub use skills::{PinnedSkill, Skill, SkillTexts};
 pub use step_edit::{StepChange, StepEdit, StepMove};
 pub use proof_try::{PlanTry, PreparedTry, ProofTry, TriedFault};

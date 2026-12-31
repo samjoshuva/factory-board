@@ -42,6 +42,11 @@ pub const ALL: &[Template] = &[
     },
 ];
 
+/// The Template of this id.
+pub fn named(id: &str) -> Result<&'static Template, crate::EngineError> {
+    ALL.iter().find(|t| t.id == id).ok_or_else(|| crate::EngineError::Invalid(format!("there is no template \"{id}\". Fix: pick one from the list.")))
+}
+
 /// A Template as the app lists it: its steps, shown before anything is written.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TemplateSummary {

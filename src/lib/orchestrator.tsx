@@ -49,14 +49,11 @@ export function useOrchestrator() {
     [refresh],
   );
 
-  const wake = useCallback(() => void run(orchestrator.wake, "Could not wake the Orchestrator"), [run]);
 
   const send = useCallback((text: string, card: number | null) => run(() => orchestrator.send(text, card), "Could not send the message"), [run]);
   const dropInstruction = useCallback((id: number) => void run(() => orchestrator.dropInstruction(id), "Could not drop the instruction"), [run]);
   const stop = useCallback(() => void run(orchestrator.stop, "Could not stop it"), [run]);
   /** A setting changed beside the message box: the agent, its model or its effort. */
   const choose = useCallback((act: () => Promise<OrchestratorState>) => void run(act, "Could not change the model"), [run]);
-  const askStuck = useCallback(() => run(orchestrator.askStuck, "Could not ask what is stuck"), [run]);
-
-  return { status, busy, wake, send, dropInstruction, stop, choose, askStuck };
+  return { status, busy, send, dropInstruction, stop, choose };
 }

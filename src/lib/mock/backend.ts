@@ -170,7 +170,6 @@ export function createMock() {
   let blueprintFile: string | null = null;
 
   // --- Orchestrator instructions: one file per Blueprint, kept in the Project ---
-  const instructionFiles = new Map<string, string>();
 
   // --- Skills: folders with a SKILL.md, kept in the Project ---
   const skillFiles = new Map<string, { content: string; files: string[] }>(
@@ -627,9 +626,6 @@ export function createMock() {
     empty,
     // Creating writes the first Codebase's files into the demo board and approves what was shown.
     write: writeProjectFile,
-    // Read when asked: the repo list is made further down, and follows the demo's sign-in.
-    repos: () => repos.list(),
-    login: "samjoshuva",
     // Creating makes the chosen Source the demo board's.
     useSource: (choice) => {
       sourceChoice = choice;
@@ -1238,7 +1234,7 @@ export function createMock() {
         for (const r of recs.values()) {
           const at = ph(r.card);
           if (at === "inbox" || at === "shipped") continue;
-          const update = r.blueprintUpdate ?? { blueprint: "software", lands_in: r.card.phase, changed_skills: [], instructions_changed: false };
+          const update = r.blueprintUpdate ?? { blueprint: "software", lands_in: r.card.phase, changed_skills: [] };
           if (!update.changed_skills.includes(name)) update.changed_skills = [...update.changed_skills, name].sort();
           r.blueprintUpdate = update;
         }
@@ -1252,43 +1248,6 @@ export function createMock() {
         throw new Error(`the skill "${name}" is used by ${users.join(", ")}. Fix: change those steps first, or delete it anyway; nothing was changed.`);
       skillFiles.delete(name);
       return delay([{ type: "skill_deleted", repo: _repo, name }], 60);
-    },
-    orchestratorInstructions: async () =>
-      delay(
-        outlineOf(blueprintFile ?? defaultBlueprintFull()).blueprints.map((w) => {
-          const content = instructionFiles.get(w.name) ?? null;
-          return {
-            blueprint: w.name,
-            path: `.claude/orchestrator/${w.name.toLowerCase().replace(/[^a-z0-9_-]+/g, "-")}.md`,
-            content,
-            problems: content ? skillProblems(content).filter((p) => p.includes("credential")) : [],
-          };
-        }),
-        70,
-      ),
-    saveOrchestratorInstructions: async (_repo, blueprint, text, previous) => {
-      if (!outlineOf(blueprintFile ?? defaultBlueprintFull()).blueprints.some((w) => w.name === blueprint))
-        throw new Error(`this Project has no blueprint "${blueprint}". Fix: pick one from the Blueprints page; nothing was changed.`);
-      const current = instructionFiles.get(blueprint);
-      if (previous === null && current !== undefined)
-        throw new Error(`the blueprint "${blueprint}" already has instructions. Fix: edit those instead; nothing was changed.`);
-      if (previous !== null && current !== previous)
-        throw new Error(`the instructions for "${blueprint}" changed on disk since you opened them. Fix: reload them, then make your edit again.`);
-      const refused = skillProblems(text).filter((p) => p.includes("credential"));
-      if (refused.length) throw new Error(`the instructions for "${blueprint}" were not saved: ${refused.join(" ")}`);
-      instructionFiles.set(blueprint, text);
-      // A started card keeps the instructions it started with; it is offered the new ones.
-      for (const r of recs.values()) {
-        const at = ph(r.card);
-        if (at === "inbox" || at === "shipped") continue;
-        r.blueprintUpdate = {
-          blueprint: "software",
-          lands_in: r.card.phase,
-          changed_skills: r.blueprintUpdate?.changed_skills ?? [],
-          instructions_changed: true,
-        };
-      }
-      return delay([{ type: "orchestrator_instructions_saved", repo: _repo, blueprint }], 60);
     },
     openSkillFolder: async () => delay(undefined, 40),
     stepChange: async (_folder, edit) => {
@@ -1316,7 +1275,7 @@ export function createMock() {
         const started = at !== "inbox" && at !== "shipped";
         if (started && nm(at) !== name) {
           retired.set(name, at);
-          r.blueprintUpdate = { blueprint: "software", lands_in: nm(at), changed_skills: r.blueprintUpdate?.changed_skills ?? [], instructions_changed: r.blueprintUpdate?.instructions_changed ?? false };
+          r.blueprintUpdate = { blueprint: "software", lands_in: nm(at), changed_skills: r.blueprintUpdate?.changed_skills ?? [] };
         } else {
           r.card.phase = nm(at);
         }
@@ -1707,13 +1666,7 @@ export function createMock() {
       questions.push({ id: 1, card: ticket.card.id, from: "orchestrator", to: "founder", text, asked_at: nowSec(), passed: false, answer: null, answered_at: null });
       log(ticket, { type: "question_asked", id: 1 }, `The Orchestrator asked the founder: ${text}`);
     }
-  }, () =>
-    [...recs.values()]
-      .filter((r) => r.card.kind !== "spec" && (r.card.status === "failed" || r.card.status === "needs_you"))
-      .map((r) => {
-        const last = [...r.timeline].reverse()[0]?.text ?? "See its timeline.";
-        return `#${r.card.id} ${r.card.title}: ${r.card.status === "failed" ? "It failed." : "It needs you."} ${last}`;
-      }), () => usage.pause !== null, async (text, card) => {
+  }, () => usage.pause !== null, async (text, card) => {
     // Enough to try the chat: it reads the card it is about, and "add ..." puts a card in the Inbox.
     const r = card === null ? undefined : recs.get(card);
     if (r) {

@@ -453,7 +453,7 @@ fn the_orchestrator_cannot_retry_a_stopped_review_and_reads_why() {
     let before = requests(&fakes);
 
     let call = |tool: &str| Attempt::board(tool, serde_json::json!({ "card": 7, "feedback": "Try again." }));
-    let read = Attempt::board("read_stuck", serde_json::json!({}));
+    let read = Attempt::board("read_board", serde_json::json!({}));
     script(&fakes, ScriptedRun::attempting("orch", vec![call("resume_worker"), read]));
     engine.dispatch(Command::WakeOrchestrator { repo: "/repo".into() }).unwrap();
 

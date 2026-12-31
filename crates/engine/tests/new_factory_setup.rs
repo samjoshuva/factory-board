@@ -1,10 +1,9 @@
 //! The new-factory flow, Setup in words: the drafting agent reads every Codebase, read-only, and
-//! drafts the Blueprint, the Orchestrator's instructions and a Codebase file for each Codebase
-//! that has none. Through `Factories::dispatch` with the scripted agent runner.
+//! drafts the Blueprint and a Codebase file for each Codebase that has none. Through `Factories::dispatch` with the scripted agent runner.
 
 use factory_board_engine::fakes::{Fakes, ScriptedRun};
 use factory_board_engine::{
-    DraftCodebase, DraftHome, DraftStart, DraftStep, DraftView, Factories, FactoryCommand, SetupState, SourceChoice, SETUP_RUN,
+    Command, DraftCodebase, DraftHome, DraftStart, DraftStep, DraftView, Factories, FactoryCommand, SetupState, SourceChoice, SETUP_RUN,
 };
 
 const HOME: &str = "/home/product";
@@ -31,7 +30,6 @@ fn answer(files: &[(&str, &str)]) -> String {
 fn good() -> String {
     answer(&[
         (".factory/blueprint.toml", &flow("skills = [\"build-app\"]\ndo = \"Build it\"")),
-        (".factory/orchestrator/app.md", "Send it back when the phone layout breaks."),
         ("codebase/api/project.toml", API_CONFIG),
         ("codebase/ui/project.toml", UI_CONFIG),
         (".claude/skills/build-app/SKILL.md", SKILL),
@@ -105,7 +103,6 @@ fn saying_how_you_work_drafts_the_files_and_writes_none_of_them() {
 
     let p = paths(&v);
     assert!(p.contains(&(HOME, ".factory/blueprint.toml")), "{p:?}");
-    assert!(p.contains(&(HOME, ".factory/orchestrator/app.md")), "{p:?}");
     assert!(p.contains(&(HOME, ".factory/factory.toml")), "{p:?}");
     assert!(p.contains(&(API, "project.toml")) && p.contains(&(UI, "project.toml")), "{p:?}");
     // A skill goes where the Worker runs: into every Codebase.
@@ -202,7 +199,6 @@ fn create_writes_what_was_reviewed_into_the_home_and_each_codebase() {
     say(&mut f, FactoryCommand::ChooseDraftSource { source: SourceChoice::None });
     say(&mut f, FactoryCommand::ReviewDraft);
     say(&mut f, FactoryCommand::CreateFactory);
-    assert_eq!(fakes.repo.get(".factory/orchestrator/app.md").as_deref(), Some("Send it back when the phone layout breaks.\n"));
     assert!(fakes.repo.get(".factory/blueprint.toml").unwrap().contains("Build it"));
     assert!(fakes.repo.get(".claude/skills/build-app/SKILL.md").is_some());
     assert_eq!(f.list().last().unwrap().codebases.len(), 2);
@@ -219,7 +215,7 @@ fn saying_what_is_wrong_drafts_again_from_the_draft() {
     assert_eq!(s.state, SetupState::Ready);
     assert!(v.files.iter().find(|x| x.path == ".factory/blueprint.toml").unwrap().text.contains("carefully"));
     // What the first draft made and the second left out is kept.
-    assert!(v.files.iter().any(|x| x.path == ".factory/orchestrator/app.md"));
+    assert!(v.files.iter().any(|x| x.path == ".claude/skills/build-app/SKILL.md"));
     let requests = fakes.agent.requests.lock().unwrap();
     assert!(requests[1].prompt.contains("What the person said before") && requests[1].prompt.contains(WORDS) && requests[1].prompt.contains("Build more carefully"));
     assert!(requests[1].prompt.contains("Build it"), "the draft so far is in front of the agent");
@@ -279,7 +275,7 @@ fn choosing_a_template_replaces_the_words_and_words_replace_the_template() {
     say(&mut f, FactoryCommand::ChooseDraftTemplate { template: "software".into() });
     let v = view(&f);
     assert!(v.setup.is_none() && v.draft.template.as_deref() == Some("software"));
-    assert!(!v.files.iter().any(|x| x.path == ".factory/orchestrator/app.md"));
+    assert!(!v.files.iter().any(|x| x.path == ".claude/skills/build-app/SKILL.md"));
 }
 
 #[test]
@@ -322,11 +318,35 @@ fn an_earlier_blueprint_in_the_factory_folder_is_what_the_agent_starts_from() {
     // The Factory's own files are in `.factory/`, so that is where an earlier Blueprint is read.
     let fakes = Fakes::new();
     fakes.repo.put(".factory/blueprint.toml", &flow("do = \"Earlier goal\""));
-    fakes.repo.put(".factory/orchestrator/app.md", "Earlier instruction");
     script(&fakes, &[&good()]);
     let mut f = factories(&fakes);
     up_to_blueprint(&mut f);
     words(&mut f, WORDS);
     let prompt = fakes.agent.requests.lock().unwrap()[0].prompt.clone();
-    assert!(prompt.contains("Earlier goal") && prompt.contains("Earlier instruction"), "{prompt}");
+    assert!(prompt.contains("Earlier goal"), "{prompt}");
+}
+
+#[test]
+fn a_later_change_reads_and_writes_the_factorys_own_blueprint() {
+    let changed = answer(&[(".factory/blueprint.toml", &flow("skills = [\"build-app\"]\ndo = \"Build it carefully\""))]);
+    let (fakes, mut f) = drafted(&[&good(), &changed]);
+    say(&mut f, FactoryCommand::ChooseDraftSource { source: SourceChoice::None });
+    say(&mut f, FactoryCommand::ReviewDraft);
+    say(&mut f, FactoryCommand::CreateFactory);
+
+    let engine = f.engine_mut();
+    assert_eq!(engine.state().codebases.len(), 2, "the board knows its Codebases at once");
+    let way = engine.way_of_working(API);
+    assert_eq!(way.outline.blueprints[0].name, "app", "the Factory's Blueprint, not the built-in one");
+    engine.dispatch(Command::DraftSetup { repo: API.into(), words: "Build more carefully".into() }).unwrap();
+    let v = engine.setup_view(API).unwrap();
+    assert_eq!(v.problems, Vec::<String>::new());
+    let shown: Vec<_> = v.files.iter().map(|x| (x.path.as_str(), x.before.is_some())).collect();
+    assert_eq!(shown, [(".factory/blueprint.toml", true)]);
+    engine.dispatch(Command::AcceptSetup { repo: API.into(), number: v.number }).unwrap();
+
+    assert!(fakes.repo.get(".factory/blueprint.toml").unwrap().contains("carefully"));
+    assert!(fakes.repo.get("blueprint.toml").is_none(), "no second Blueprint beside it");
+    let prompt = fakes.agent.requests.lock().unwrap()[1].prompt.clone();
+    assert!(prompt.contains("Build it") && prompt.contains("The REST API") && prompt.contains("The React app"), "{prompt}");
 }

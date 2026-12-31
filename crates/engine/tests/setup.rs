@@ -27,7 +27,6 @@ fn good() -> String {
         ("blueprint.toml", &flow("skills = [\"build-app\"]\ndo = \"Build it\"")),
         ("project.toml", CONFIG),
         (".claude/skills/build-app/SKILL.md", SKILL),
-        (".claude/orchestrator/app.md", "Send it back when the phone layout breaks."),
     ])
 }
 
@@ -68,9 +67,9 @@ fn saying_how_you_work_drafts_the_files_and_writes_none_of_them() {
     let paths: Vec<_> = v.files.iter().map(|f| (f.path.as_str(), f.before.is_some())).collect();
     assert_eq!(
         paths,
-        [(".claude/orchestrator/app.md", false), (".claude/skills/build-app/SKILL.md", false), ("blueprint.toml", false), ("project.toml", false)]
+        [(".claude/skills/build-app/SKILL.md", false), ("blueprint.toml", false), ("project.toml", false)]
     );
-    assert_eq!(v.files[1].text, SKILL, "a skill with a code block arrives as written");
+    assert_eq!(v.files[0].text, SKILL, "a skill with a code block arrives as written");
     assert!(fakes.repo.list_all().is_empty());
 }
 
@@ -104,7 +103,7 @@ fn settings_that_reach_further_are_said_in_words() {
 fn accepting_writes_the_files_and_approves_the_commands_shown() {
     let (fakes, mut engine) = drafted(&[&good()]);
     let events = accept(&mut engine).unwrap();
-    assert!(matches!(&events[0], Event::SetupAccepted { files, .. } if files.len() == 4), "{events:?}");
+    assert!(matches!(&events[0], Event::SetupAccepted { files, .. } if files.len() == 3), "{events:?}");
     assert_eq!(fakes.repo.get(".claude/skills/build-app/SKILL.md").as_deref(), Some(SKILL));
     assert_eq!(fakes.repo.get("project.toml").as_deref(), Some(CONFIG));
     assert!(engine.setup_view("/repo").is_none());
@@ -186,7 +185,7 @@ fn a_draft_still_wrong_is_shown_with_its_problems_and_cannot_be_accepted() {
 fn files_outside_a_setup_are_refused_and_a_credential_is_never_repeated() {
     let token = format!("ghp_{}", "a1".repeat(18));
     let leak = format!("Use {token} to sign in.");
-    let bad = answer(&[("src/main.rs", "fn main() {}"), (".claude/settings.json", "{}"), (".claude/orchestrator/software.md", &leak)]);
+    let bad = answer(&[("src/main.rs", "fn main() {}"), (".claude/settings.json", "{}"), (".claude/rubrics/reviewer.md", &leak)]);
     let (fakes, mut engine) = drafted(&[&bad, &bad]);
     let problems = view(&engine).problems.join("\n");
     assert!(problems.contains("src/main.rs") && problems.contains(".claude/settings.json") && problems.contains("credential"), "{problems}");
@@ -204,8 +203,8 @@ fn saying_what_to_change_drafts_again_from_the_draft() {
     let v = view(&engine);
     assert_eq!(v.words, [WORDS, "Also test it"]);
     assert!(v.number > first);
-    assert_eq!(v.files.len(), 4, "files it left out stay as they were");
-    assert!(v.files[2].text.contains("test it"));
+    assert_eq!(v.files.len(), 3, "files it left out stay as they were");
+    assert!(v.files[1].text.contains("test it"));
     let prompt = fakes.agent.requests.lock().unwrap()[1].prompt.clone();
     assert!(prompt.contains(&format!("> {WORDS}")) && prompt.contains("./smoke.sh") && prompt.contains("# Build"), "{prompt}");
     assert!(prompt.contains("has not accepted it"), "{prompt}");
@@ -251,7 +250,7 @@ fn a_failed_run_keeps_the_words_and_the_draft_there_was() {
     let v = view(&engine);
     assert_eq!((v.state, v.asked.as_deref()), (SetupState::Failed, Some("Also test it")));
     assert!(v.failure.unwrap().contains("not signed in"));
-    assert_eq!((v.files.len(), v.words.len()), (4, 1));
+    assert_eq!((v.files.len(), v.words.len()), (3, 1));
     accept(&mut engine).unwrap();
 }
 

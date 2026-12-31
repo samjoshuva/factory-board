@@ -212,8 +212,8 @@ fn a_gated_diff_cannot_merge_until_the_founder_approves_the_gate_and_the_approva
 }
 
 #[test]
-fn a_changed_skill_or_orchestrator_instruction_file_cannot_merge_until_the_founder_approves() {
-    for path in [".claude/skills/write/SKILL.md", ".claude/skills/write/notes/tone.md", ".claude/orchestrator/software.md"] {
+fn a_changed_skill_file_cannot_merge_until_the_founder_approves() {
+    for path in [".claude/skills/write/SKILL.md", ".claude/skills/write/notes/tone.md"] {
         let fakes = Fakes::new();
         let mut engine = in_review(&fakes, "squash", [&["src/app.ts", path], &["src/lib.ts"]]);
         let review = review_of(&engine);

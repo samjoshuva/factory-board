@@ -223,7 +223,7 @@ fn the_orchestrator_pauses_without_counting_a_failure_and_looks_again_after_the_
     let fakes = Fakes::new();
     project(&fakes, 1);
     let mut engine = orchestrated(&fakes, NOW);
-    engine.dispatch(Command::SendInstruction { text: "Do the login work first.".into() }).unwrap();
+    engine.dispatch(Command::SendMessage { text: "Do the login work first.".into(), card: None }).unwrap();
     script(&fakes, [limited("o")]);
 
     engine.dispatch(Command::WakeOrchestrator { repo: REPO.into() }).unwrap();
@@ -232,7 +232,7 @@ fn the_orchestrator_pauses_without_counting_a_failure_and_looks_again_after_the_
     assert_eq!((o.failures, o.failure.clone(), o.working), (0, None, false));
     assert!(o.wakes.iter().any(|w| w.founder), "what the founder said is not lost");
     let status = engine.orchestrator_status();
-    assert_eq!((status.state, status.can_wake), (StatusKind::Paused, false));
+    assert_eq!(status.state, StatusKind::Paused);
     assert!(!engine.orchestrator_wanted());
     let refused = engine.dispatch(Command::WakeOrchestrator { repo: REPO.into() }).unwrap_err().to_string();
     assert!(refused.contains("usage limit"), "{refused}");

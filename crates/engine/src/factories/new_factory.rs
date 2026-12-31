@@ -11,11 +11,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Codebase, Factories, FactoryEvent, FactorySummary, HomeRepo};
+use super::{Codebase, Factories, FactoryEvent, FactorySummary};
 use crate::factory_file::{self, FactoryCodebase, FactoryFile};
-use crate::ports::{PrSpec, RepoSummary};
-use crate::setup::{SetupDraft, SetupFiles, SetupState, WayOfWorking};
-use crate::{config, connect, skills, blueprint, Command, Engine, EngineError, SourceChoice};
+use crate::setup::{Place, SetupDraft, SetupFiles, SetupState, WayOfWorking};
+use crate::{blueprint, templates, Command, Engine, EngineError, SourceChoice};
 
 /// How a draft was started. Linking a home that holds a Factory comes later.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,60 +31,19 @@ pub enum DraftStart {
     Folder { folder: String },
 }
 
-/// Where the Factory's own files live. Whatever the home, the Factory runs from a folder on this
-/// machine; a GitHub repo is where those files are published at Create, never before.
+/// Where the Factory's own files live: a folder on this machine, with or without Git. A draft that
+/// was to be published to GitHub is read as its folder.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum DraftHome {
-    /// A folder on this machine.
+    #[serde(alias = "existing_repo", alias = "new_repo")]
     Local { folder: String },
-    /// A repo that exists, with its local copy. Create opens a pull request; the default
-    /// branch is never pushed.
-    ExistingRepo { repo: String, folder: String },
-    /// A repo made at Create, with a first commit. `folder` is the folder on this machine that
-    /// becomes its local copy. `name` is the repo's name; empty means named after the Factory.
-    NewRepo {
-        folder: String,
-        private: bool,
-        #[serde(default)]
-        name: String,
-    },
 }
 
 impl DraftHome {
     pub(super) fn folder(&self) -> &str {
-        match self {
-            DraftHome::Local { folder } | DraftHome::ExistingRepo { folder, .. } | DraftHome::NewRepo { folder, .. } => folder,
-        }
-    }
-
-    fn with_folder(&self, folder: String) -> DraftHome {
-        match self {
-            DraftHome::Local { .. } => DraftHome::Local { folder },
-            DraftHome::ExistingRepo { repo, .. } => DraftHome::ExistingRepo { repo: repo.clone(), folder },
-            DraftHome::NewRepo { private, name, .. } => DraftHome::NewRepo { folder, private: *private, name: name.clone() },
-        }
-    }
-}
-
-/// A repo's name as a Factory's name makes it: lower case, words joined by dashes.
-fn repo_slug(name: &str) -> String {
-    let mut out = String::new();
-    for c in name.chars() {
-        if c.is_ascii_alphanumeric() {
-            out.push(c.to_ascii_lowercase());
-        } else if !out.ends_with('-') {
-            out.push('-');
-        }
-    }
-    out.trim_matches('-').to_string()
-}
-
-/// The name the new repo gets: the one typed, else the Factory's.
-fn new_repo_slug(home: &DraftHome, factory_name: &str) -> String {
-    match home {
-        DraftHome::NewRepo { name, .. } if !repo_slug(name).is_empty() => repo_slug(name),
-        _ => repo_slug(factory_name),
+        let DraftHome::Local { folder } = self;
+        folder
     }
 }
 
@@ -235,10 +193,6 @@ pub struct DraftView {
     pub problems: Vec<String>,
     /// The files have been read in review and nothing changed since.
     pub reviewed: bool,
-    /// For a home that is a new repo: the name it will be made with.
-    pub new_repo_name: Option<String>,
-    /// For a home that is a GitHub repo: what Create will do there, in a sentence.
-    pub home_effect: Option<String>,
     /// Codebase folders of a linked home that are not on this machine yet.
     pub absent_folders: Vec<String>,
 }
@@ -290,20 +244,13 @@ impl Factories {
     /// A saved draft may name a Template this version no longer ships: the choice is dropped and
     /// the person is taken back to make it again, keeping the rest.
     pub(super) fn recover_draft_template(&mut self) -> Result<(), EngineError> {
-        let Some(draft) = self.index.draft.as_mut().filter(|d| d.template.as_deref().is_some_and(|id| template_of(id).is_err())) else { return Ok(()) };
+        let Some(draft) = self.index.draft.as_mut().filter(|d| d.template.as_deref().is_some_and(|id| templates::named(id).is_err())) else { return Ok(()) };
         draft.template = None;
         draft.reviewed = None;
         draft.step = draft.step.min(DraftStep::Blueprint);
         draft.furthest = draft.furthest.min(DraftStep::Blueprint);
         self.store.save_index(&self.index)
     }
-}
-
-fn template_of(id: &str) -> Result<&'static crate::templates::Template, EngineError> {
-    crate::templates::ALL
-        .iter()
-        .find(|t| t.id == id)
-        .ok_or_else(|| EngineError::Invalid(format!("there is no template \"{id}\". Fix: pick one from the list.")))
 }
 
 /// `owner/name`, the way GitHub spells it.
@@ -419,9 +366,7 @@ impl Factories {
                 if folder.is_empty() {
                     return refuse("the home folder is empty. Fix: pick the folder that will hold the Factory's files.");
                 }
-                let home = home.with_folder(folder.clone());
-                // Read-only: signed out, an unknown repo, an archived or read-only one are said now.
-                self.check_home_repo(&home)?;
+                let home = DraftHome::Local { folder: folder.clone() };
                 if self.draft_mut()?.linked() && folder != self.draft_mut()?.home_folder() {
                     return refuse("this Factory is linked to the home you chose first. Fix: discard the draft and start again to use another home.");
                 }
@@ -496,7 +441,7 @@ impl Factories {
                 })
             }
             C::ChooseDraftTemplate { template } => {
-                template_of(&template)?;
+                templates::named(&template)?;
                 self.edit(|d| {
                     d.template = Some(template);
                     d.setup = None;
@@ -560,44 +505,34 @@ impl Factories {
     pub fn draft_view(&self) -> Result<Option<DraftView>, EngineError> {
         let Some(draft) = self.index.draft.clone() else { return Ok(None) };
         let mut problems = self.problems(&draft)?;
-        problems.extend(self.setup_problems(&draft));
+        match draft.setup.as_ref() {
+            Some(s) if s.state == SetupState::Drafting => problems.push("The Blueprint is still being drafted. Fix: wait for it to finish.".into()),
+            Some(s) if s.files.is_empty() => problems.push("The Blueprint could not be drafted. Fix: say how you work again.".into()),
+            _ => {}
+        }
         let absent_folders = self.absent_folders(&draft);
-        let (files, way, notes) = if (draft.blueprint_chosen() || draft.blueprint_in_home)
-            && draft.has(DraftStep::Home)
-            && !draft.codebases.is_empty()
-            && draft.codebases.iter().all(|c| !c.folder.trim().is_empty())
-        {
-            let (mut files, notes) = self.planned_files(&draft)?;
+        let ready = (draft.blueprint_chosen() || draft.blueprint_in_home) && draft.has(DraftStep::Home);
+        let (files, way, notes) = if ready && !draft.codebases.is_empty() && draft.codebases.iter().all(|c| !c.folder.trim().is_empty()) {
+            let place = self.draft_place(&draft)?;
+            let (drafted, notes) = self.drafted(&place, &draft)?;
+            let mut files = self.planned_files(&place, &draft, &drafted)?;
             // After review, the file shows what it held then.
-            if let Some(reviewed) = &draft.reviewed {
-                for f in &mut files {
-                    if let Some(r) = reviewed.iter().find(|r| r.folder == f.folder && r.path == f.path) {
-                        f.before = r.before.clone();
-                    }
+            for f in &mut files {
+                if let Some(r) = draft.reviewed.iter().flatten().find(|r| r.folder == f.folder && r.path == f.path) {
+                    f.before = r.before.clone();
                 }
             }
-            let (way, more) = self.way_of(&draft, &files);
-            problems.extend(more);
-            (files, Some(way), notes)
+            problems.extend(place.problems(&drafted));
+            if place.read(&drafted, blueprint::BLUEPRINT_FILE).is_none() {
+                problems.push("The draft has no Blueprint. Fix: say how you work again.".into());
+            }
+            (files, Some(self.engine.way_of(&place, &drafted)), notes)
         } else {
             (vec![], None, vec![])
         };
         problems.dedup();
         let done = STEPS.iter().copied().filter(|s| draft.has(*s)).collect();
         let reviewed = draft.reviewed.is_some();
-        let new_repo_name = draft.home.as_ref().filter(|h| matches!(h, DraftHome::NewRepo { .. })).map(|h| new_repo_slug(h, &draft.name)).filter(|n| !n.is_empty());
-        let home_effect = match &draft.home {
-            Some(DraftHome::NewRepo { private, .. }) => Some(format!(
-                "Create makes the {} repo {} on your GitHub account and pushes the Factory's files to it as its first commit.",
-                if *private { "private" } else { "public" },
-                new_repo_name.as_deref().unwrap_or("named after the Factory")
-            )),
-            Some(DraftHome::ExistingRepo { repo, .. }) => Some(format!(
-                "Create pushes a new branch of {repo} and opens a pull request with the Factory's files. Its default branch is never pushed. The Factory works from the local files until the pull request is merged."
-            )),
-            _ => None,
-        };
-
         let setup = draft.setup.as_ref().map(|s| DraftSetupView {
             number: s.number,
             state: s.state,
@@ -607,7 +542,7 @@ impl Factories {
             summary: s.summary.clone(),
             cost_usd: s.cost_usd,
         });
-        Ok(Some(DraftView { draft, setup, done, files, way, notes, problems, reviewed, new_repo_name, home_effect, absent_folders }))
+        Ok(Some(DraftView { draft, setup, done, files, way, notes, problems, reviewed, absent_folders }))
     }
 
     /// What stops a Factory being made from this draft.
@@ -625,15 +560,6 @@ impl Factories {
         }
         if !draft.drafting_owns.is_empty() {
             out.push("The sentences on what each Codebase owns are still being drafted. Fix: wait for it to finish.".to_string());
-        }
-        match &draft.home {
-            Some(DraftHome::ExistingRepo { repo, folder }) if self.ports.folders.is_git_repo(folder) != Ok(true) => {
-                out.push(format!("{folder} is not a Git copy of {repo}. Fix: pick the folder where you cloned it, or clone it first."));
-            }
-            Some(DraftHome::NewRepo { folder, .. }) if self.ports.folders.is_git_repo(folder) == Ok(true) => {
-                out.push(format!("{folder} is already a Git repo. Fix: pick an empty folder, or choose that repo as an existing home."));
-            }
-            _ => {}
         }
         match &draft.source {
             Some(SourceChoice::Github) if draft.github.repos(&draft.codebases).is_empty() => out.push(
@@ -725,26 +651,24 @@ impl Factories {
         draft.codebases.iter().filter(|c| self.ports.folders.is_git_repo(&c.folder).is_err()).map(|c| c.folder.clone()).collect()
     }
 
-    /// The files Create would write, and what the board noted while drafting them. Files that
-    /// already hold exactly this are left out, as are a Codebase file and skills that exist.
-    fn planned_files(&self, draft: &FactoryDraft) -> Result<(Vec<DraftFile>, Vec<String>), EngineError> {
-        // A Template or a linked home's own Blueprint: only the words (drafted files) need none.
-        let material = if draft.setup.is_some() || (draft.blueprint_in_home && draft.template.is_none()) {
-            None
-        } else {
-            Some(self.material(draft)?)
-        };
-        let home = draft.home_folder().to_string();
-        let mut files = vec![];
-        let mut notes = vec![];
-        let put = |folder: &str, path: String, text: String, files: &mut Vec<DraftFile>| -> Result<(), EngineError> {
-            let before = self.ports.repo.read(folder, &path)?;
-            if before.as_deref().is_some_and(|b| b.trim_end() == text.trim_end()) {
-                return Ok(());
+    /// The draft's files besides the Factory file: what the words drafted, else what the Template
+    /// makes, else only what a home that has its Blueprint still lacks.
+    fn drafted(&self, place: &Place, draft: &FactoryDraft) -> Result<(SetupFiles, Vec<String>), EngineError> {
+        match &draft.setup {
+            Some(setup) => Ok((setup.files.clone(), vec![])),
+            None => {
+                let (mut files, notes) = self.engine.template_files(place, draft.template.as_deref())?;
+                // A linked home's own Blueprint is left as it is, whatever it holds.
+                if draft.linked() && self.ports.repo.exists(&place.home, factory_file::FACTORY_BLUEPRINT_FILE)? {
+                    files.remove(blueprint::BLUEPRINT_FILE);
+                }
+                Ok((files, notes))
             }
-            files.push(DraftFile { folder: folder.to_string(), path, text, before });
-            Ok(())
-        };
+        }
+    }
+
+    /// The files Create would write. Files that already hold exactly this are left out.
+    fn planned_files(&self, place: &Place, draft: &FactoryDraft, drafted: &SetupFiles) -> Result<Vec<DraftFile>, EngineError> {
         let file = FactoryFile {
             name: draft.name.clone(),
             description: draft.description.clone(),
@@ -765,70 +689,15 @@ impl Factories {
             orchestrator: None,
         };
         let text = factory_file::render(&file).map_err(EngineError::Invalid)?;
-        // A linked home's own files are left as they are, whatever they hold.
-        let keep = |path: &str| -> Result<bool, EngineError> { Ok(draft.linked() && self.ports.repo.exists(&home, path)?) };
-        if !keep(factory_file::FACTORY_FILE)? {
-            put(&home, factory_file::FACTORY_FILE.into(), text, &mut files)?;
+        let own = self.ports.repo.read(&place.home, factory_file::FACTORY_FILE)?;
+        let mut files = vec![];
+        if own.as_deref().is_none_or(|now| !draft.linked() && now.trim_end() != text.trim_end()) {
+            files.push(DraftFile { folder: place.home.clone(), path: factory_file::FACTORY_FILE.into(), text, before: own });
         }
-        if let Some(setup) = &draft.setup {
-            self.words_files(draft, setup, &mut |folder, path, text| put(folder, path, text, &mut files))?;
-            return Ok((files, notes));
+        for w in place.writes(drafted) {
+            files.push(DraftFile { before: self.ports.repo.read(&w.folder, &w.path)?, folder: w.folder, path: w.path, text: w.text });
         }
-        if let Some(material) = &material {
-            if !keep(factory_file::FACTORY_BLUEPRINT_FILE)? {
-                put(&home, factory_file::FACTORY_BLUEPRINT_FILE.into(), material.blueprint.clone(), &mut files)?;
-            }
-        }
-        for c in &draft.codebases {
-            // A Codebase file that exists is the person's: it is left as it is.
-            if config::find(self.ports.repo.as_ref(), &c.folder)?.is_none() {
-                let text = if self.ports.folders.is_git_repo(&c.folder).unwrap_or(false) {
-                    let drafted = connect::draft(self.ports.repo.as_ref(), &c.folder, &self.engine.main_branch(&c.folder))?;
-                    notes.extend(drafted.notes.into_iter().map(|n| format!("{}: {n}", c.name)));
-                    drafted.text
-                } else {
-                    "[repo]\nbase_branch = \"main\"\n".to_string()
-                };
-                put(&c.folder, config::CONFIG_FILE.into(), text, &mut files)?;
-            }
-            for (skill, skill_files) in material.iter().flat_map(|m| &m.skills) {
-                let dir = format!("{}/{skill}", skills::SKILLS_DIR);
-                if self.ports.repo.exists(&c.folder, &dir)? {
-                    continue;
-                }
-                for (name, text) in skill_files {
-                    put(&c.folder, format!("{dir}/{name}"), text.clone(), &mut files)?;
-                }
-            }
-        }
-        Ok((files, notes))
-    }
-
-    /// How the Factory would work, read from the drafted files; every command shown unapproved,
-    /// because what a Factory already approved is not what this one will.
-    fn way_of(&self, draft: &FactoryDraft, files: &[DraftFile]) -> (WayOfWorking, Vec<String>) {
-        let first = draft.codebases.first().map(|c| c.folder.clone()).unwrap_or_default();
-        let mut view = SetupFiles::new();
-        for f in files {
-            let path = match f.path.as_str() {
-                factory_file::FACTORY_BLUEPRINT_FILE => blueprint::BLUEPRINT_FILE.to_string(),
-                factory_file::FACTORY_FILE => continue,
-                p => match p.strip_prefix(&format!("{}/", factory_file::FACTORY_INSTRUCTIONS_DIR)) {
-                    Some(rest) => format!("{}/{rest}", crate::orchestrator::instructions::INSTRUCTIONS_DIR),
-                    None => p.to_string(),
-                },
-            };
-            if f.folder == first || f.folder == draft.home_folder() {
-                view.insert(path, f.text.clone());
-            }
-        }
-        // A Blueprints file already in the home is not written, but its commands are still read.
-        if !view.contains_key(blueprint::BLUEPRINT_FILE) {
-            if let Ok(Some(text)) = self.ports.repo.read(draft.home_folder(), factory_file::FACTORY_BLUEPRINT_FILE) {
-                view.insert(blueprint::BLUEPRINT_FILE.to_string(), text);
-            }
-        }
-        self.engine.way_of_files(&first, &view)
+        Ok(files)
     }
 
     fn review(&mut self) -> Result<Vec<FactoryEvent>, EngineError> {
@@ -840,7 +709,6 @@ impl Factories {
         if !view.problems.is_empty() {
             return refuse(format!("the Factory cannot be made as it is:\n{}", view.problems.join("\n")));
         }
-        self.home_repo_now(&view.draft)?;
         let draft = self.draft_mut()?;
         draft.reviewed = Some(view.files);
         draft.step = DraftStep::Review;
@@ -866,7 +734,8 @@ impl Factories {
                 return nothing(&format!("{} changed on disk since you reviewed it. Fix: go back to the review and read it again.", f.path));
             }
         }
-        let (now, _) = self.planned_files(&draft)?;
+        let place = self.draft_place(&draft)?;
+        let now = self.planned_files(&place, &draft, &self.drafted(&place, &draft)?.0)?;
         if now != reviewed {
             return nothing("the files to write are not the ones you reviewed: something in a folder changed. Fix: go back to the review and read them again.");
         }
@@ -884,29 +753,12 @@ impl Factories {
             _ => None,
         };
 
-        // A new repo is made first: if GitHub refuses (the name, the sign-in), nothing is written.
-        let home_repo = match self.home_repo_now(&draft) {
-            Ok(r) => r,
-            Err(e) => return nothing(&e.to_string()),
-        };
-        let made = match &draft.home {
-            Some(home @ DraftHome::NewRepo { private, .. }) => {
-                let name = new_repo_slug(home, &draft.name);
-                match self.ports.github.create_repo(&name, *private) {
-                    Ok(r) => Some(r),
-                    Err(e) => return nothing(&format!("GitHub did not make the repo {name}: {e}. Fix: try again, or keep the files on this machine.")),
-                }
-            }
-            _ => None,
-        };
-
         // The Factory file goes last: until it is there, the home is not a Factory.
         let (last, first): (Vec<_>, Vec<_>) = reviewed.iter().partition(|f| f.path == factory_file::FACTORY_FILE);
         for f in first.into_iter().chain(last) {
             if let Err(e) = self.ports.repo.write(&f.folder, &f.path, &f.text) {
-                let made_note = made.as_ref().map(|r| format!(" The new GitHub repo {} was made and is empty.", r.full_name)).unwrap_or_default();
                 return refuse(format!(
-                    "writing {} in {} failed: {e}. Some files may already be written there, and no Factory was made.{made_note} Fix: check the folder, then review and create again.",
+                    "writing {} in {} failed: {e}. Some files may already be written there, and no Factory was made. Fix: check the folder, then review and create again.",
                     f.path, f.folder
                 ));
             }
@@ -941,8 +793,7 @@ impl Factories {
         let engine = match setup() {
             Ok(e) => e,
             Err(e) => {
-                let made_note = made.as_ref().map(|r| format!(" The new GitHub repo {} was made and is empty.", r.full_name)).unwrap_or_default();
-                return refuse(format!("the files are written in {home}, but the Factory could not be opened: {e}.{made_note} Fix: create again; the files are read as they are."));
+                return refuse(format!("the files are written in {home}, but the Factory could not be opened: {e}. Fix: create again; the files are read as they are."));
             }
         };
 
@@ -961,111 +812,14 @@ impl Factories {
         if self.index.factories.iter().any(|f| f.id == open && f.codebases.is_empty() && f.home.is_none()) && self.engine.state().cards.is_empty() {
             self.index.factories.retain(|f| f.id != open);
         }
-        self.index.factories.push(FactorySummary { id: id.clone(), name: draft.name.clone(), description: draft.description.clone(), codebases, home: Some(home.clone()), home_repo: None });
+        self.index.factories.push(FactorySummary { id: id.clone(), name: draft.name.clone(), description: draft.description.clone(), codebases, home: Some(home) });
         self.index.open = id.clone();
         self.index.draft = None;
         self.draft_token = None;
         self.engine = engine;
         self.store.save_index(&self.index)?;
-        let mut events = vec![FactoryEvent::FactoryCreated { id: id.clone() }];
-
-        // Publishing comes last and never undoes the Factory: it works from the local files.
-        let paths: Vec<String> = reviewed.iter().filter(|f| f.folder == home).map(|f| f.path.clone()).collect();
-        let published = match (&draft.home, made, home_repo) {
-            (Some(DraftHome::NewRepo { .. }), Some(repo), _) => self
-                .ports
-                .github
-                .publish_first_commit(&repo.full_name, &home, &paths, &format!("Add the {} Factory", draft.name))
-                .map(|_| (repo.full_name, None)),
-            (Some(DraftHome::ExistingRepo { repo, .. }), _, Some(summary)) => {
-                let spec = PrSpec {
-                    title: format!("Add the {} Factory", draft.name),
-                    body: format!(
-                        "{}\n\nThe Factory's files, opened by the Factory board. It runs from the local files until this is merged.",
-                        if draft.description.is_empty() { draft.name.as_str() } else { draft.description.as_str() }
-                    ),
-                    head: format!("factory/{}", Some(repo_slug(&draft.name)).filter(|s| !s.is_empty()).unwrap_or_else(|| "new".into())),
-                    base: summary.default_branch,
-                    attachments: vec![],
-                };
-                self.ports.github.open_files_pull_request(repo, &home, &paths, &spec).map(|o| (repo.clone(), Some(o.url)))
-            }
-            _ => return Ok(events),
-        };
-        let repo_name = match &draft.home {
-            Some(DraftHome::ExistingRepo { repo, .. }) => repo.clone(),
-            Some(home) => format!("{}/{}", self.engine.github_auth_status().login.unwrap_or_default(), new_repo_slug(home, &draft.name)),
-            None => String::new(),
-        };
-        let (event, record) = match published {
-            Ok((repo, pull_request)) => (
-                FactoryEvent::HomePublished { repo: repo.clone(), pull_request: pull_request.clone() },
-                HomeRepo { repo, pull_request, problem: None },
-            ),
-            Err(e) => {
-                let reason = format!("{e}. The Factory works from the files in {home}. Fix: check your GitHub sign-in, then publish them yourself.");
-                (FactoryEvent::HomePublishFailed { reason: reason.clone() }, HomeRepo { repo: repo_name, pull_request: None, problem: Some(reason) })
-            }
-        };
-        self.summary_mut(&id).home_repo = Some(record);
-        self.store.save_index(&self.index)?;
-        events.push(event);
-        Ok(events)
-    }
-
-    /// A GitHub home must be usable as chosen. Read-only; makes nothing.
-    fn check_home_repo(&self, home: &DraftHome) -> Result<(), EngineError> {
-        match home {
-            DraftHome::Local { .. } => Ok(()),
-            DraftHome::ExistingRepo { repo, .. } => self.usable_repo(repo).map(|_| ()),
-            DraftHome::NewRepo { .. } => {
-                // The name typed is checked now, not at the end. With none, the Factory's name is used and checked at review.
-                let name = new_repo_slug(home, "");
-                if name.is_empty() {
-                    self.ports.github.list_repos(None).map(|_| ())
-                } else {
-                    self.repo_name_free(&name)
-                }
-            }
-        }
-    }
-
-    fn usable_repo(&self, repo: &str) -> Result<RepoSummary, EngineError> {
-        let choices = self.home_repo_choices(None)?;
-        let Some(choice) = choices.into_iter().find(|c| c.repo.full_name.eq_ignore_ascii_case(repo)) else {
-            return refuse(format!("{repo} is not one of your repos on GitHub. Fix: pick one from the list, or sign in as the account that has it."));
-        };
-        match choice.reason {
-            Some(reason) => refuse(format!("{repo} cannot be the Factory's home. {reason} Fix: choose another repo, or keep the files on this machine.")),
-            None => Ok(choice.repo),
-        }
-    }
-
-    /// The GitHub home as it stands now: an existing repo still usable (returned, for its default
-    /// branch), a new repo's name still free. Read-only.
-    fn home_repo_now(&self, draft: &FactoryDraft) -> Result<Option<RepoSummary>, EngineError> {
-        match &draft.home {
-            Some(DraftHome::ExistingRepo { repo, .. }) => self.usable_repo(repo).map(Some),
-            Some(home @ DraftHome::NewRepo { .. }) => {
-                let name = new_repo_slug(home, &draft.name);
-                if name.is_empty() {
-                    return refuse("the new repo has no name yet. Fix: give the repo a name, or name the Factory first.");
-                }
-                self.repo_name_free(&name)?;
-                Ok(None)
-            }
-            _ => Ok(None),
-        }
-    }
-
-    /// Read-only: refuses when the account already has a repo of this name.
-    fn repo_name_free(&self, name: &str) -> Result<(), EngineError> {
-        let repos = self.ports.github.list_repos(None)?;
-        let login = self.engine.github_auth_status().login.unwrap_or_default();
-        if repos.iter().any(|r| r.full_name.eq_ignore_ascii_case(&format!("{login}/{name}"))) {
-            return refuse(format!("a repo called {name} already exists on your account. Fix: choose another name, or choose that repo as an existing home."));
-        }
-        Ok(())
+        self.tell_the_board_its_codebases()?;
+        Ok(vec![FactoryEvent::FactoryCreated { id }])
     }
 
     fn next_id(&self) -> String {
