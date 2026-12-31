@@ -8,7 +8,6 @@ import { Kanban } from "@/components/Kanban";
 import { RetroView } from "@/components/RetroView";
 import { OrchestratorPanel } from "@/components/OrchestratorPanel";
 import { RunActivity } from "@/components/RunActivity";
-import { FeedbackDialog } from "@/components/FeedbackDialog";
 import { ShortcutSheet } from "@/components/ShortcutSheet";
 import { Sidebar } from "@/components/Sidebar";
 import { TitleBar } from "@/components/TitleBar";
@@ -83,7 +82,6 @@ function Shell() {
       <CardDialog />
       <CommandPalette />
       <ShortcutSheet />
-      <FeedbackDialog />
       <Toaster theme={theme.resolved} />
     </div>
   );

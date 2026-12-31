@@ -43,7 +43,6 @@ impl Factories {
         self.edit(|d| {
             d.setup = Some(next);
             d.template = None;
-            d.bundle = None;
             Ok(())
         })?;
         Ok(FactorySetupJob { prepared })

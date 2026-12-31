@@ -1,12 +1,10 @@
 import { useRef, useState } from "react";
-import { FileUp, Share2, X } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { X } from "lucide-react";
 import { Kbd } from "@/components/ui/kbd";
 import { IconButton } from "@/components/ui/icon-button";
 import { SegmentedControl } from "@/components/ui/segmented";
 import { ChangeBox, DraftFailure, Drafting, Scroll, SetupDraft, type ChangeHandle } from "@/components/SetupSteps";
 import { pickBlueprint, Problems, WaySummary, BlueprintPicker } from "@/components/WaySummary";
-import { ImportBlueprintDialog, ShareBlueprintDialog } from "@/components/BlueprintShare";
 import { ReadinessPanel } from "@/components/ReadinessPanel";
 import { BlueprintText } from "@/components/BlueprintText";
 import { repoForRun, repoName, useRepoFolder } from "@/lib/repoFolder";
@@ -23,8 +21,6 @@ export function HowYouWorkView() {
   const setup = useSetup(folder);
   const [tab, setTab] = useState<Tab>("summary");
   const [picked, setPicked] = useState<string | null>(null);
-  const [sharing, setSharing] = useState(false);
-  const [importing, setImporting] = useState(false);
   const [, setDismissed] = useState(0);
   const change = useRef<ChangeHandle>(null);
   const { way } = setup;
@@ -55,12 +51,6 @@ export function HowYouWorkView() {
                 { value: "text", label: "File" },
               ]}
             />
-            <Button size="sm" variant="outline" disabled={!shown} onClick={() => setSharing(true)}>
-              <Share2 aria-hidden /> Share{several && shown ? ` ${shown.name}` : ""}
-            </Button>
-            <Button size="sm" variant="outline" onClick={() => setImporting(true)}>
-              <FileUp aria-hidden /> Import
-            </Button>
           </div>
         )}
       </header>
@@ -106,8 +96,6 @@ export function HowYouWorkView() {
             </div>
           </Scroll>
           <ChangeBox ref={change} folder={folder} setup={setup} about={several && tab !== "text" ? shown?.name : undefined} note="Takes one agent run. You read the change before anything is written." />
-          {shown && <ShareBlueprintDialog folder={folder} blueprint={shown.name} open={sharing} onClose={() => setSharing(false)} />}
-          <ImportBlueprintDialog folder={folder} open={importing} onOpenChange={setImporting} onImported={() => void setup.reload()} />
         </>
       )}
     </div>

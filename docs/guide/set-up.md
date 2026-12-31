@@ -16,7 +16,7 @@ Then it asks for one thing: your project folder.
 
 The Factory is named after the folder, keeps its files in it, and uses the **Software** Template. If the folder is a copy of a GitHub repo and you are signed in, work comes from that repo's issues; otherwise you write work in on the board. A folder that already holds a Factory is opened instead, as described below.
 
-Under **Other ways to start** you can start with several folders or a GitHub repo that is not on your computer yet (the Template and the Source are still filled in), open a Factory someone already made, or import a Bundle.
+Under **Other ways to start** you can start with several folders or a GitHub repo that is not on your computer yet (the Template and the Source are still filled in), or open a Factory someone already made.
 
 A Factory is one board for one scope of work, named after it, such as "Issue tracker factory". The steps are listed on the left. You can go back to an earlier step without losing what you entered.
 
@@ -54,22 +54,6 @@ On the first screen, open **Other ways to start** and pick **Open a Factory some
 The name, description, Codebases, Blueprint and Source fill in from the Factory's own file. You still go through each step. The Codebases need a folder each on this computer, because the folders in the file belong to the machine that made it. Choose where each copy is (clone it first if you have none), and check what each one owns.
 
 The review shows the Blueprint's commands, as always. **Create the Factory** opens it and writes only what the home does not have yet: the Factory file and Blueprint file already there are never replaced.
-
-## Start from a Bundle
-
-A Bundle is one text file. It can carry a whole Factory (its name, description, Codebases with what each owns, Source, Blueprint, skills and instructions) or only a Blueprint, as files shared before this did.
-
-1. On the first screen, open **Other ways to start** and press **Choose a Bundle**, then choose the file or paste its text.
-2. Read what is in it. Factory shows the Factory, every step, every command, every skill and every instruction before anything is added. Commands show as not approved.
-3. If it has skills or instructions, tick that you have read them, then press **Start from this Factory**.
-
-Reading a Bundle writes nothing. It fills in your draft: the name, description, what each Codebase owns and the Source. A Bundle does not carry folders, because folders belong to one computer, so press **Choose its folder** on each Codebase. You can still change anything, or pick a Template instead of the Bundle's Blueprint.
-
-A skill or instruction that is already in your Factory or a Codebase is never replaced. Yours is kept, the review says so, and the Bundle's copy is left out.
-
-### Share your own Factory
-
-Open **Settings**, find **Share this Factory** and press **Export as a Bundle**. You get one file with the Factory's name, Codebases, Source, Blueprint, skills and instructions. It holds no folders and no passwords. Read it before you send it. Whoever imports it reads everything first, and what they get is the same Factory.
 
 ## Several Factories
 

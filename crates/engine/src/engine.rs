@@ -1051,7 +1051,6 @@ impl Engine {
             }
             Command::DeleteSkill { repo, name, even_if_used } => self.delete_skill(&repo, &name, even_if_used),
             Command::CopySkill { repo, name, source } => self.copy_skill(&repo, &name, source.as_deref()),
-            Command::ImportBlueprint { repo, text, name, without_labels } => self.import_blueprint(next, &repo, &text, name, without_labels),
             Command::SaveBlueprint { repo, text, previous } => {
                 let path = self.blueprint_path(&repo);
                 if self.read_blueprint_text(&repo)? != previous {

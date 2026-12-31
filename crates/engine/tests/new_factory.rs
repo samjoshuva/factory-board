@@ -463,3 +463,11 @@ fn a_draft_that_chose_a_template_that_no_longer_ships_opens_to_choose_again() {
     assert!(v.draft.step <= DraftStep::Blueprint);
     assert_eq!(v.draft.name, "Issue tracker factory");
 }
+
+/// An unfinished draft is saved with the list of Factories, so one that cannot be read would keep
+/// the whole app from opening. Bundles are gone; a draft begun from one opens as one from scratch.
+#[test]
+fn a_saved_draft_begun_from_a_bundle_still_opens() {
+    let start = serde_json::json!({ "type": "bundle", "text": "# factory-board blueprint bundle 1" });
+    assert_eq!(serde_json::from_value::<factory_board_engine::DraftStart>(start).unwrap(), factory_board_engine::DraftStart::Scratch);
+}

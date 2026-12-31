@@ -8,11 +8,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::factory_file::{self, FactoryFile};
 
-mod bundle;
+mod material;
 mod draft_words;
 mod new_factory;
 mod owns;
-pub use bundle::BundleImportView;
 pub use draft_words::FactorySetupJob;
 pub use new_factory::{DraftCodebase, DraftFile, DraftHome, DraftSetupView, DraftStart, DraftStep, DraftView, FactoryDraft};
 use crate::ports::FactoryStore;

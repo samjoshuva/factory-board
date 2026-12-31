@@ -320,46 +320,6 @@ export interface SecretStatus {
   used_by: string[];
 }
 
-/** A skill in a bundle, shown in full before it is written. */
-export interface ImportSkill {
-  name: string;
-  description: string;
-  /** The whole SKILL.md. */
-  content: string;
-  files: { name: string; content: string }[];
-  problems: string[];
-  /** A skill of this name is here with other text: not replaced, and the import is refused. */
-  taken: boolean;
-  /** The Project already has exactly this skill. */
-  same: boolean;
-}
-
-export interface ImportInstructions {
-  content: string;
-  /** The Blueprint already has instructions here with other text: not replaced, and the import is refused. */
-  taken: boolean;
-  same: boolean;
-}
-
-/** What importing a shared Blueprint file would do, read without writing anything. */
-export interface BlueprintImportPreview {
-  /** The Blueprint's name in the file, when it has exactly one. */
-  blueprint: string | null;
-  labels: string[];
-  steps: Step[];
-  deliver: Deliver | null;
-  checker?: AgentPick | null;
-  /** A Blueprint of that name already exists in this project. */
-  name_taken: boolean;
-  label_conflicts: { label: string; blueprint: string }[];
-  /** The skills a bundle brings, each in full. Empty for a plain Blueprint file. */
-  skills: ImportSkill[];
-  /** The bundle's Orchestrator instructions, in full. */
-  instructions: ImportInstructions | null;
-  /** Why the file cannot be imported at all (does not parse, or the board cannot run it). */
-  problems: string[];
-}
-
 /** The Orchestrator's instructions for one Blueprint: a file in the Project, kept with a card's version like its skills. */
 export interface BlueprintInstructions {
   blueprint: string;
@@ -1155,13 +1115,6 @@ const tauriEngine = {
   setSecret: (repo: string, name: string, value: string) =>
     invoke("dispatch", { command: { type: "set_secret", repo, name, value } }),
   removeSecret: (repo: string, name: string) => invoke("dispatch", { command: { type: "remove_secret", repo, name } }),
-  /** One Blueprint as a file to give to another team. */
-  exportBlueprint: (folder: string, blueprint: string) => invoke<string>("export_blueprint", { folder, blueprint }),
-  /** What importing this file would do. Writes nothing. */
-  previewBlueprintImport: (folder: string, text: string) => invoke<BlueprintImportPreview>("preview_blueprint_import", { folder, text }),
-  /** Add a shared Blueprint to the project. Its commands stay unapproved. Rejects when the name or a label is in use. */
-  importBlueprint: (repo: string, text: string, name: string | null, withoutLabels: boolean) =>
-    invoke("dispatch", { command: { type: "import_blueprint", repo, text, name, without_labels: withoutLabels } }),
   /** The Project's skills, each with its problems and the phases using it. */
   skills: (folder: string) => invoke<Skill[]>("skills", { folder }),
   /** Create a skill (`previous` null) or edit one (`previous` is the text opened). Rejects with a message that never repeats a secret. */
@@ -1584,7 +1537,7 @@ export interface DraftGithub {
   issues_repo: string | null;
 }
 /** How a draft was started. A link names a home that already holds `.factory/`. */
-export type DraftStart = { type: "scratch" } | { type: "link"; folder: string } | { type: "bundle"; text: string } | { type: "folder"; folder: string };
+export type DraftStart = { type: "scratch" } | { type: "link"; folder: string } | { type: "folder"; folder: string };
 
 export interface FactoryDraft {
   start: DraftStart;
@@ -1598,8 +1551,6 @@ export interface FactoryDraft {
   template: string | null;
   source: SourceChoice | null;
   github: DraftGithub;
-  /** The Bundle imported at Start, as text. Its Blueprint stands in for a Template. */
-  bundle?: string | null;
   reviewed: DraftFile[] | null;
   /** The Codebases whose sentence an agent is drafting now. */
   drafting_owns: string[];
@@ -1607,20 +1558,6 @@ export interface FactoryDraft {
   codebases_confirmed: boolean;
   /** A linked home already holds its Blueprints file, so no Template is needed. */
   blueprint_in_home: boolean;
-}
-
-/** The Factory section of a Bundle. Folders are not shared: they belong to one machine. */
-export interface BundleFactory {
-  name: string;
-  description: string;
-  source?: SourceChoice | null;
-  codebase: { name: string; repo?: string | null; owns: string }[];
-}
-
-/** A Bundle as you read it before it is added: the Factory it carries (none for a Blueprint only), and every phase, command, skill and instruction. */
-export interface BundleImportView {
-  factory: BundleFactory | null;
-  blueprint: BlueprintImportPreview;
 }
 
 /** The new Factory as you read it: the files and commands are read by the board from the drafted files. */
@@ -1643,8 +1580,6 @@ export interface DraftView {
   home_effect: string | null;
   /** Codebase folders of a linked home that are not on this machine yet. */
   absent_folders: string[];
-  /** The imported Bundle in full; null when there is not one. */
-  import?: BundleImportView | null;
 }
 
 export type FactoryCommand =
@@ -1696,10 +1631,6 @@ export const factories = {
   /** Stop the agent that is drafting. False when none is. */
   stopSetup: (): Promise<boolean> => (mock ? mock.factories.stopSetup() : invoke<boolean>("stop_setup")),
   list: (): Promise<[FactorySummary[], string]> => (mock ? mock.factories.list() : invoke<[FactorySummary[], string]>("factories_list")),
-  /** What adding this Bundle would do. Writes nothing. */
-  previewBundle: (text: string): Promise<BundleImportView> => (mock ? mock.factories.previewBundle(text) : invoke<BundleImportView>("factory_preview_bundle", { text })),
-  /** The open Factory as one Bundle file's text. */
-  exportFactory: (): Promise<string> => (mock ? mock.factories.exportFactory() : invoke<string>("factory_export")),
   /** Open another Factory: its board replaces this one's. Refused while work is running. */
   open: (id: string): Promise<void> => (mock ? mock.factories.open(id) : invoke<void>("factory_open", { id })),
   /** Take a Factory off the app. Its folders, repos and the work it read are untouched. Rejects while work runs, or for the only Factory. */
@@ -1881,23 +1812,6 @@ export function onBrowserStatus(cb: (s: BrowserInfo) => void): () => void {
   const pending = listen<BrowserInfo>("browser-status", (e) => cb(e.payload));
   return () => void pending.then((off) => off());
 }
-
-export type FeedbackKind = "bug" | "idea" | "other";
-/** The issue that would be filed on Factory's own repo. */
-export interface FeedbackIssue {
-  repo: string;
-  title: string;
-  body: string;
-}
-
-/** Feedback about Factory, filed as an issue on its public repo as the person's own GitHub sign-in. */
-export const feedback = {
-  /** What would be filed. Sends nothing. Rejects with plain words when the text is too short or long. */
-  preview: (kind: FeedbackKind, message: string): Promise<FeedbackIssue> =>
-    mock ? mock.feedback.preview(kind, message) : invoke<FeedbackIssue>("feedback_preview", { kind, message }),
-  /** File it. Resolves with the issue's address. */
-  send: (kind: FeedbackKind, message: string): Promise<string> => (mock ? mock.feedback.send(kind, message) : invoke<string>("feedback_send", { kind, message })),
-};
 
 /** Where the Project's work comes from. */
 export const source = {

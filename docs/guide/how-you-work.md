@@ -57,9 +57,3 @@ A card keeps the steps it started with, so a change does not disturb work in pro
 ## Use more than one
 
 A project can have several ways of working, such as one for bugs and one for articles. Labels decide which one a card follows. If two of them claim the same card, Factory asks you and does not guess.
-
-## Share it
-
-**Share** gives you one text file with the steps, the skills they use and the Orchestrator's instructions. It holds no passwords.
-
-**Import** shows you all of that before anything is added. It never replaces something you already have, and any command in it must be allowed by you before it can run.

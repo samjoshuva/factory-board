@@ -1,5 +1,3 @@
-import { MessageSquarePlus } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Kbd } from "@/components/ui/kbd";
 import { modKey } from "@/lib/platform";
@@ -51,7 +49,7 @@ const WORDS = [
 
 /** The shortcut sheet, opened with ? or from the palette. */
 export function ShortcutSheet() {
-  const { sheetOpen, setSheetOpen, setFeedbackOpen } = useUi();
+  const { sheetOpen, setSheetOpen } = useUi();
   return (
     <Dialog open={sheetOpen} onOpenChange={setSheetOpen}>
       <DialogContent className="max-h-[90vh] max-w-lg overflow-y-auto">
@@ -87,19 +85,6 @@ export function ShortcutSheet() {
             ))}
           </dl>
         </section>
-        <div className="flex items-center justify-between gap-3 border-t pt-3">
-          <p className="text-sm text-muted-foreground">Found a bug, or want something changed?</p>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              setSheetOpen(false);
-              setFeedbackOpen(true);
-            }}
-          >
-            <MessageSquarePlus aria-hidden /> Send feedback
-          </Button>
-        </div>
       </DialogContent>
     </Dialog>
   );

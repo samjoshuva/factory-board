@@ -1720,13 +1720,6 @@ pub enum Command {
     SetSecret { repo: String, name: String, value: crate::Secret },
     /// A person removes a stored secret. A delivery that needs it asks again.
     RemoveSecret { repo: String, name: String },
-    /// Add a shared Blueprint bundle (or plain Blueprint file) to the project, under `name` when
-    /// given, with its skills and Orchestrator instructions. Refused when it does not parse or the
-    /// board cannot run it, when the name is taken, when a label is in use (unless `without_labels`),
-    /// when a skill or the instructions are already here with other text, or when any file looks
-    /// like it holds a credential; then nothing is written. Its commands stay unapproved.
-    #[serde(alias = "import_workflow")]
-    ImportBlueprint { repo: String, text: String, name: Option<String>, without_labels: bool },
     /// Create or edit a skill of the project: the folder `.claude/skills/<name>` with its
     /// `SKILL.md`. `previous` is the text the person opened (`None` when creating): creating never
     /// overwrites a skill, and an edit is refused when the file changed since. Refused for an
@@ -1869,10 +1862,6 @@ pub enum Event {
     /// A secret was stored or replaced. Never carries the value.
     SecretStored { name: String },
     SecretRemoved { name: String },
-    /// A shared Blueprint was added to the project's `blueprint.toml`, with the skills (names) and
-    /// Orchestrator instructions its bundle brought.
-    #[serde(alias = "workflow_imported")]
-    BlueprintImported { repo: String, #[serde(alias = "workflow")] blueprint: String, skills: Vec<String>, instructions: bool },
     /// A skill was created or edited in the project's `.claude/skills`.
     SkillSaved { repo: String, name: String },
     /// The Orchestrator's instructions for a Blueprint were created or edited.
@@ -1992,7 +1981,6 @@ impl Command {
             | Command::AcceptSetup { repo, .. }
             | Command::SetSecret { repo, .. }
             | Command::RemoveSecret { repo, .. }
-            | Command::ImportBlueprint { repo, .. }
             | Command::SaveSkill { repo, .. }
             | Command::SaveOrchestratorInstructions { repo, .. }
             | Command::DeleteSkill { repo, .. }

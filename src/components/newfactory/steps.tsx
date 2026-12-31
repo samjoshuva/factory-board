@@ -17,7 +17,6 @@ import { CodebasesEditor, codebaseName } from "@/components/newfactory/Codebases
 import { HomePicker } from "@/components/newfactory/HomePicker";
 import { engine, factories, type DraftCodebase, type DraftHome, type DraftView, type FactoryCommand, type BlueprintTemplate } from "@/lib/engine";
 import { message } from "@/lib/message";
-import { BundleContents, BundleStart } from "@/components/newfactory/BundleImport";
 import { cn } from "@/lib/utils";
 
 export interface StepProps {
@@ -69,7 +68,6 @@ export function StartStep({ act, busy, found }: Pick<StepProps, "act" | "busy"> 
             </Button>
           </div>
           <LinkHomeCard busy={busy} act={act} />
-          <BundleStart busy={busy} act={act} started={false} />
         </div>
       </Fold>
       {dialog}
@@ -220,14 +218,6 @@ export function BlueprintStep({ view, setPending, busy, act }: StepProps & { vie
       <Heading title="How does work go through the Factory?">
         These are the steps each piece of work takes. You can change them at any time on the Blueprint page.
       </Heading>
-      {view.draft.bundle && view.import && (
-        <section aria-label="The imported Bundle" className="flex flex-col gap-2">
-          <p className="text-sm text-muted-foreground">
-            This Blueprint came with the Bundle you imported, and it is what Create writes. Choosing a Template below replaces it.
-          </p>
-          <BundleContents view={view.import} />
-        </section>
-      )}
       <RadioGroup value={picked ?? ""} onValueChange={setPicked} aria-label="Template" className="gap-3">
         {(all ?? []).map((t) => (
           <Label key={t.id} htmlFor={`template-${t.id}`} className={cn("cursor-pointer rounded-lg border bg-card p-4 font-normal shadow-card", picked === t.id && "border-primary")}>

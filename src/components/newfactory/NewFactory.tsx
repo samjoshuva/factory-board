@@ -58,7 +58,7 @@ function held(page: Page, view: DraftView | null): string | null {
     case "project":
       return d.name.trim() ? `${d.name.trim()}${d.codebases.length > 1 ? `, ${d.codebases.length} Codebases` : ""}` : null;
     case "blueprint":
-      return view.setup ? "In your own words" : d.blueprint_in_home ? "From the home" : d.bundle ? "From the Bundle" : d.template;
+      return view.setup ? "In your own words" : d.blueprint_in_home ? "From the home" : d.template;
     case "source":
       return d.source ? (d.source.kind === "github" ? "GitHub issues" : d.source.kind === "dpaperwork" ? "dpaperwork" : "None") : null;
     case "review":

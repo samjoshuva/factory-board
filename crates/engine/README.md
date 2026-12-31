@@ -1333,13 +1333,6 @@ sees it: not a checks command, not an agent run. Command output and start errors
 `[secret NAME]`) before they reach the timeline or a refusal. Tests: `tests/secrets.rs` (asserts the value is in none of
 the timeline, saved or live state, events or repo files).
 
-## Share and import a Blueprint (`blueprint_share.rs`, `blueprint_bundle.rs`)
-
-A Blueprint is shared as one **bundle**: a single text file a person can read top to bottom before trusting it. It starts
-with the line `# factory-board blueprint bundle 1`, then holds files, each begun by a line `=== file: <path> ===` and
-running to the next such line:
-
-```text
 # factory-board blueprint bundle 1
 === file: blueprint.toml ===          the Blueprint file (a base is folded in; `default` is that Blueprint)
 === file: skills/<name>/SKILL.md === each skill the phases name, then its supporting files

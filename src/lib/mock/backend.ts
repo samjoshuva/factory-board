@@ -1,6 +1,6 @@
 import softwareToml from "../../../crates/engine/src/software.toml?raw";
 import { applyChecker, applyStep, reshapeStep } from "@/lib/mock/stepEdit";
-import { OLD_FORMAT, outlineFlows, readFlows, writeFlows } from "@/lib/mock/blueprintFile";
+import { outlineFlows, readFlows, writeFlows } from "@/lib/mock/blueprintFile";
 import planTicket from "../../../crates/engine/src/template_skills/software/plan-ticket/SKILL.md?raw";
 import triageBug from "../../../crates/engine/src/template_skills/software/triage-bug/SKILL.md?raw";
 import buildTicket from "../../../crates/engine/src/template_skills/software/build-ticket/SKILL.md?raw";
@@ -21,8 +21,6 @@ import type {
   Lapse,
   LapseChoice,
   SentResult,
-  FeedbackIssue,
-  FeedbackKind,
   SignInStart,
   SignInState,
   SourceAccount,
@@ -37,10 +35,8 @@ import type {
   Skill,
   InstalledSkill,
   BlueprintOutline,
-  BlueprintImportPreview,
   CheckResult,
   BlueprintTemplate,
-  BlueprintSummary,
   RepoLabel,
   SpecChild,
   ChildStage,
@@ -228,64 +224,6 @@ export function createMock() {
     const at = text.split("\n").findIndex((l) => secret.test(l));
     if (at >= 0)
       out.push(`line ${at + 1} looks like a credential. Fix: remove it; keep secrets in the keychain or an environment variable, never in a file an agent reads.`);
-    return out;
-  };
-  const BUNDLE_HEADER = "# factory-board blueprint bundle 1";
-  const BUNDLE_MARK = "=== file: ";
-  /** Reads a bundle like the engine does; a plain Blueprint file is a bundle of one file. */
-  const parseBundle = (
-    text: string,
-  ): { blueprint: string; skills: Map<string, { content: string; files: Map<string, string> }>; instructions: string | null; factory: string | null } | { problems: string[] } => {
-    const out = { blueprint: text, skills: new Map<string, { content: string; files: Map<string, string> }>(), instructions: null as string | null, factory: null as string | null };
-    if (!text.replace(/^\uFEFF/, "").trimStart().startsWith(BUNDLE_HEADER)) return out;
-    const files: [string, string][] = [];
-    for (const line of text.split("\n")) {
-      if (line.startsWith(BUNDLE_MARK) && line.endsWith(" ===")) files.push([line.slice(BUNDLE_MARK.length, -4).trim(), ""]);
-      else if (files.length) files[files.length - 1][1] += `${line}\n`;
-    }
-    const problems: string[] = [];
-    let haveBlueprint = false;
-    out.blueprint = "";
-    const seen = new Set<string>();
-    for (const [path, body] of files) {
-      if (seen.has(path)) {
-        problems.push(`the bundle holds "${path}" twice. Fix: ask whoever shared it for a fresh export.`);
-        continue;
-      }
-      seen.add(path);
-      const parts = path.split("/");
-      if (path === "blueprint.toml") {
-        out.blueprint = body;
-        haveBlueprint = true;
-      } else if (path === "instructions.md") out.instructions = body;
-      else if (path === "factory.toml") out.factory = body;
-      else if (parts.length === 3 && parts[0] === "skills" && skillName.test(parts[1]) && parts[2] && !parts[2].startsWith(".") && !parts[2].includes("\\")) {
-        const k = out.skills.get(parts[1]) ?? { content: "", files: new Map<string, string>() };
-        if (parts[2] === "SKILL.md") k.content = body;
-        else k.files.set(parts[2], body);
-        out.skills.set(parts[1], k);
-      } else
-        problems.push(
-          `the bundle holds a file "${path}" it may not. Fix: a bundle holds blueprint.toml, instructions.md, factory.toml and skills/<name>/<file>; ask whoever shared it for a fresh export.`,
-        );
-    }
-    if (!haveBlueprint) problems.push("the bundle has no blueprint.toml. Fix: ask whoever shared it for a fresh export.");
-    for (const [name, k] of out.skills)
-      if (!k.content) problems.push(`the skill "${name}" in the bundle has no SKILL.md. Fix: ask whoever shared it for a fresh export.`);
-    return problems.length ? { problems } : out;
-  };
-  /** A credential in any file of the bundle, by file and line, never repeating it. */
-  const bundleCredentials = (b: { blueprint: string; skills: Map<string, { content: string; files: Map<string, string> }>; instructions: string | null }): string[] => {
-    const out: string[] = [];
-    const scan = (path: string, text: string) => {
-      for (const p of skillProblems(text).filter((x) => x.includes("credential"))) out.push(`${path}: ${p}`);
-    };
-    scan("blueprint.toml", b.blueprint);
-    for (const [n, k] of b.skills) {
-      scan(`skills/${n}/SKILL.md`, k.content);
-      for (const [f, c] of k.files) scan(`skills/${n}/${f}`, c);
-    }
-    if (b.instructions !== null) scan("instructions.md", b.instructions);
     return out;
   };
   /** `blueprint / phase` for each phase of the default file naming `skill = "..."`. */
@@ -794,16 +732,6 @@ export function createMock() {
     templates: TEMPLATES.map((x) => ({ id: x.id, text: x.text, skills: x.skills.map(([name, text]) => ({ name, text })) })),
     way: setup.way,
     defaultConfig: demoConfig,
-    // Bundles: the same reading the Blueprint import uses, and the open Blueprint as a bundle to export.
-    bundle: {
-      preview: (text) => engine.previewBlueprintImport("", text),
-      parse: parseBundle,
-      exportBlueprint: () => {
-        const text = blueprintFile ?? defaultBlueprintFull();
-        const name = /^default\s*=\s*"(.+)"/m.exec(text)?.[1] ?? outlineOf(text).blueprints[0]?.name ?? "";
-        return engine.exportBlueprint("", name);
-      },
-    },
     empty,
     // Creating writes the first Codebase's files into the demo board and approves what was shown.
     write: writeProjectFile,
@@ -1423,126 +1351,6 @@ export function createMock() {
       storedSecrets.delete(name);
       return delay([{ type: "secret_removed", name }], 40);
     },
-    exportBlueprint: async (_folder, blueprint) => {
-      const text = blueprintFile ?? defaultBlueprintFull();
-      const file = readFlows(text);
-      const own = file.blueprints[blueprint];
-      if (!own) throw new Error(`this Project has no blueprint "${blueprint}". Fix: pick one from the Blueprint view.`);
-      const named = own.steps.flatMap((s) => s.skills ?? []);
-      const parts = [
-        BUNDLE_HEADER,
-        "# Read every file below before you import it: the skills and instructions steer an agent.",
-        "# Importing adds nothing until you accept it, and no command runs until you approve it.",
-        `${BUNDLE_MARK}blueprint.toml ===`,
-        writeFlows({ default: blueprint, blueprints: { [blueprint]: own } }).trim(),
-      ];
-      for (const name of new Set(named)) {
-        const have = skillFiles.get(name);
-        if (!have) continue;
-        parts.push(`${BUNDLE_MARK}skills/${name}/SKILL.md ===`, have.content.trimEnd());
-        for (const f of have.files) parts.push(`${BUNDLE_MARK}skills/${name}/${f} ===`, `(${f}, a supporting file of ${name})`);
-      }
-      const ins = instructionFiles.get(blueprint);
-      if (ins?.trim()) parts.push(`${BUNDLE_MARK}instructions.md ===`, ins.trimEnd());
-      return delay(`${parts.join("\n")}\n`, 40);
-    },
-    previewBlueprintImport: async (_folder, text): Promise<BlueprintImportPreview> => {
-      const mineText = blueprintFile ?? defaultBlueprintFull();
-      const mine = outlineOf(mineText).blueprints;
-      const empty = { blueprint: null, labels: [], steps: [], deliver: null, name_taken: false, label_conflicts: [], skills: [], instructions: null };
-      const bundle = parseBundle(text);
-      if ("problems" in bundle) return delay({ ...empty, problems: bundle.problems }, 30);
-      const leaked = bundleCredentials(bundle);
-      if (leaked.length) return delay({ ...empty, problems: leaked.map((m) => `${m} The bundle was not read further.`) }, 30);
-      const read = outlineFlows(bundle.blueprint);
-      const theirs = read.blueprints;
-      if (theirs.length > 1) {
-        return delay({ ...empty, problems: [`the file holds ${theirs.length} blueprints. Fix: a shared file holds one Blueprint; share them one at a time.`] }, 30);
-      }
-      if (!theirs.length) {
-        const why = read.problems.includes(OLD_FORMAT) ? read.problems : ["this is not a blueprint file. Fix: choose a file saved with Share."];
-        return delay({ ...empty, problems: why }, 30);
-      }
-      const w = theirs[0];
-      const problems = [...read.problems];
-      const skills = [...bundle.skills.entries()].map(([name, k]) => {
-        const here = skillFiles.get(name);
-        const same = !!here && here.content.trimEnd() === k.content.trimEnd() && [...k.files.keys()].every((f) => here.files.includes(f));
-        const fm = frontMatter(k.content);
-        const own = skillProblems(k.content);
-        for (const p of own.filter((x) => x.includes("empty"))) problems.push(`the skill "${name}" in the bundle: ${p}`);
-        return {
-          name,
-          description: fm.description,
-          content: k.content,
-          files: [...k.files.entries()].map(([n, c]) => ({ name: n, content: c })),
-          problems: own,
-          taken: !!here && !same,
-          same,
-        };
-      });
-      const hereIns = instructionFiles.get(w.name);
-      const instructions =
-        bundle.instructions === null
-          ? null
-          : {
-              content: bundle.instructions,
-              same: hereIns !== undefined && hereIns.trimEnd() === bundle.instructions.trimEnd(),
-              taken: hereIns !== undefined && hereIns.trimEnd() !== bundle.instructions.trimEnd(),
-            };
-      return delay(
-        {
-          blueprint: w.name,
-          labels: w.labels,
-          steps: w.steps.map((s) => s.step),
-          deliver: w.deliver,
-          checker: w.checker,
-          name_taken: mine.some((m) => m.name === w.name),
-          label_conflicts: w.labels.flatMap((label) => {
-            const owner = mine.find((m) => m.labels.some((l) => l.toLowerCase() === label.toLowerCase()));
-            return owner ? [{ label, blueprint: owner.name }] : [];
-          }),
-          skills,
-          instructions,
-          problems,
-        },
-        40,
-      );
-    },
-    importBlueprint: async (_repo, text, name, withoutLabels) => {
-      const preview = await engine.previewBlueprintImport("", text);
-      if (preview.problems.length) throw new Error(preview.problems.join("\n"));
-      const target = name?.trim() || preview.blueprint!;
-      if (outlineOf(blueprintFile ?? defaultBlueprintFull()).blueprints.some((w) => w.name === target))
-        throw new Error(`a blueprint named "${target}" already exists in this Project. Fix: import it under another name; nothing was changed.`);
-      if (!withoutLabels && preview.label_conflicts.length)
-        throw new Error(
-          `${preview.label_conflicts.map((c) => `label "${c.label}" is already used by blueprint "${c.blueprint}"`).join("; ")}. Fix: import it without its labels; nothing was changed.`,
-        );
-      const clashes = [
-        ...preview.skills.filter((k) => k.taken).map((k) => `a skill named "${k.name}" already exists in this Project with other text`),
-        ...(preview.instructions && instructionFiles.has(target) && instructionFiles.get(target)!.trimEnd() !== preview.instructions.content.trimEnd()
-          ? [`the blueprint "${target}" already has instructions in this Project with other text`]
-          : []),
-      ];
-      if (clashes.length)
-        throw new Error(`${clashes.join("; ")}. Fix: rename or remove yours first, or import without this bundle's version; nothing was changed.`);
-      const bundle = parseBundle(text) as { blueprint: string; skills: Map<string, { content: string; files: Map<string, string> }>; instructions: string | null };
-      let body = bundle.blueprint.replace(/^version\s*=.*\n|^default\s*=.*\n/gm, "").replaceAll(`blueprints.${preview.blueprint}`, `blueprints.${target}`);
-      if (withoutLabels) body = body.replace(/^labels\s*=.*\n/m, "");
-      const added: string[] = [];
-      for (const k of preview.skills.filter((x) => !x.same)) {
-        skillFiles.set(k.name, { content: k.content, files: k.files.map((f) => f.name) });
-        added.push(k.name);
-      }
-      let instructionsAdded = false;
-      if (bundle.instructions !== null && !instructionFiles.has(target)) {
-        instructionFiles.set(target, bundle.instructions);
-        instructionsAdded = true;
-      }
-      blueprintFile = `${(blueprintFile ?? defaultBlueprintFull()).trimEnd()}\n\n${body.trim()}\n`;
-      return delay([{ type: "blueprint_imported", repo: _repo, blueprint: target, skills: added, instructions: instructionsAdded }], 60);
-    },
     skills: async () =>
       delay(
         [...skillFiles.entries()]
@@ -2074,21 +1882,6 @@ export function createMock() {
       return () => void syncListeners.delete(cb);
     },
   };
-  /** Feedback about Factory: what would be filed, and sending it (the demo files nothing). */
-  const feedback = {
-    preview: async (kind: FeedbackKind, message: string): Promise<FeedbackIssue> => {
-      const text = message.trim();
-      if (text.length < 10) throw new Error("say a little more: at least 10 characters. Fix: describe what you saw or want.");
-      if (text.length > 2000) throw new Error(`that is too long: 2000 characters at most (${text.length} now). Fix: shorten it.`);
-      const name = { bug: "Bug", idea: "Idea", other: "Feedback" }[kind];
-      const first = text.split("\n").find((l) => l.trim())?.trim().slice(0, 60) ?? "";
-      return { repo: "samjoshuva/factory-board", title: `[${name}] ${first}`, body: `${text}\n\n---\nFiled from Factory demo.` };
-    },
-    send: async (kind: FeedbackKind, message: string): Promise<string> => {
-      await feedback.preview(kind, message);
-      return delay("https://github.com/samjoshuva/factory-board/issues/1", 700);
-    },
-  };
   let signInPolls = 0;
   const source = {
     // `?demo=signindenied` and `?demo=signinexpired`: the person says no, or the code runs out.
@@ -2320,7 +2113,6 @@ export function createMock() {
     readiness: readinessDemo,
     sync,
     source,
-    feedback,
     specRuns,
     githubAuth,
     repos,

@@ -61,9 +61,6 @@ _Avoid_: Preset, boilerplate
 A folder in a Codebase with a SKILL.md, in the format Claude Code uses: a name, a description and the instructions that say how one kind of work is done. Kept in the Codebase (`.claude/skills`), with or without Git, so what an agent is told is a file anyone can read. A skill only says how to work; it never grants permission. A skill installed on the machine can be copied into a Codebase; the copy never replaces a Codebase skill of the same name and is not kept in step with the original.
 _Avoid_: Prompt, plugin, slash command
 
-**Bundle**:
-One text file that shares a Blueprint whole, or a whole Factory: the Blueprint file, the skills its steps name with their supporting files, and its Orchestrator instructions, and for a Factory also its name, description, Codebases and Source. Importing it shows every step, command, skill and instruction first and adds nothing until the founder accepts. A skill or instruction already in the Factory or a Codebase is never replaced. A Blueprint file shared on its own still imports.
-
 **Source**:
 A system Cards come from and report back to, such as GitHub issues or dpaperwork. Separate from the code host, which holds branches and pull requests; a Factory can have either without the other.
 

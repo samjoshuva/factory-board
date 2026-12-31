@@ -194,16 +194,6 @@ mod link_tests {
 }
 
 #[tauri::command(async)]
-pub fn export_blueprint(engine: State<AppEngine>, folder: String, blueprint: String) -> Result<String, String> {
-    engine.lock().export_blueprint(folder.trim(), &blueprint).map_err(|e| e.to_string())
-}
-
-#[tauri::command(async)]
-pub fn preview_blueprint_import(engine: State<AppEngine>, folder: String, text: String) -> factory_board_engine::BlueprintImportPreview {
-    engine.lock().preview_blueprint_import(folder.trim(), &text)
-}
-
-#[tauri::command(async)]
 pub fn command_approvals(engine: State<AppEngine>, folder: String) -> Vec<factory_board_engine::PhaseCommands> {
     engine.lock().command_approvals(folder.trim())
 }
