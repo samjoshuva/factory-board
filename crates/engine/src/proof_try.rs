@@ -207,6 +207,8 @@ impl PreparedTry {
     fn run_all(&self, config: &ProjectConfig, dir: &str, faults: &mut Vec<TriedFault>) {
         let env = try_env(config);
         let base = config.repo.base_branch.as_str();
+        // Before setup, so that installed packages and their tests are not among them.
+        let files = self.folders.list_files(dir).unwrap_or_default();
         for command in &config.worktree.setup {
             let command = expand(command);
             if let Err(e) = self.worktrees.run_command(dir, &command, &env) {
@@ -222,7 +224,7 @@ impl PreparedTry {
                 faults.push(tried(Some(ProofKind::Ui), &recipe.name, format!("proof:{}:setup", slug(&recipe.name)), reason, ""));
             }
         }
-        faults.extend(self.try_test(config, dir, &env));
+        faults.extend(self.try_test(config, dir, &files, &env));
         for check in &config.checks {
             let command = expand(&check.command);
             let source = format!("Check {}", check.name);
@@ -231,9 +233,8 @@ impl PreparedTry {
     }
 
     /// Whether the way one test is run works, with a test file the Codebase has already.
-    fn try_test(&self, config: &ProjectConfig, dir: &str, env: &CommandEnv) -> Option<TriedFault> {
+    fn try_test(&self, config: &ProjectConfig, dir: &str, files: &[String], env: &CommandEnv) -> Option<TriedFault> {
         let recipe = config.proof.behaviour.as_ref()?;
-        let files = self.folders.list_files(dir).unwrap_or_default();
         let tests = files.iter().filter(|f| recipe.test_paths.iter().any(|p| crate::gates::glob_match(p, f)));
         let mut first = None;
         for file in tests.take(TEST_FILES) {

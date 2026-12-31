@@ -157,7 +157,7 @@ export function seedBoard(now: number): Seed {
       timeline: [
         entry(ago(6), { type: "captured" }, "Captured: Connect-repo step with a draft preview"),
         entry(ago(6, -1), { type: "promoted" }, "Promoted to a ticket with 3 criteria."),
-        entry(ago(5, 20), { type: "plan_drafted" }, "The planning agent drafted a plan: 2 commits, UI and behaviour Proof."),
+        entry(ago(5, 20), { type: "plan_drafted" }, "The planning agent drafted a plan: 2 commits, proved by a screenshot and a test."),
       ],
     }),
   );

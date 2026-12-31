@@ -1,4 +1,5 @@
 import { Loader2, RotateCcw, TriangleAlert } from "lucide-react";
+import { Markdown } from "@/components/Markdown";
 import { Button } from "@/components/ui/button";
 import { useActions } from "@/lib/actions";
 import type { CardPage as Page, TriedFault } from "@/lib/engine";
@@ -7,7 +8,7 @@ function Fault({ found }: { found: TriedFault }) {
   return (
     <li className="flex flex-col gap-1">
       <p className="text-sm">
-        <span className="font-medium">{found.fault.source}:</span> {found.fault.reason}
+        <span className="font-medium first-letter:uppercase inline-block">{found.fault.source}:</span> <Markdown inline text={found.fault.reason} />
       </p>
       {found.output && (
         <details>
@@ -56,7 +57,7 @@ export function PlanTry({ page }: { page: Page }) {
       {tried.shown.length > 0 && (
         <div className="flex flex-col gap-2">
           <h4 className="text-sm font-medium">Already fails on {tried.base}</h4>
-          <p className="text-sm text-muted-foreground">You can still approve. The card will not pass until this is repaired, by this card or another.</p>
+          <p className="text-sm text-muted-foreground">This does not stop the plan, but the card will not pass until it is repaired, by this card or another.</p>
           <ul className="flex flex-col gap-2">
             {tried.shown.map((f) => (
               <Fault key={f.fault.key} found={f} />
