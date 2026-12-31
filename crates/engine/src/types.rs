@@ -680,6 +680,9 @@ pub struct PlanDraft {
     /// Which Proof settles each acceptance criterion.
     #[serde(default)]
     pub criteria: Vec<CriterionPlan>,
+    /// What the plan settles that the Ticket leaves open or says otherwise, one sentence each.
+    #[serde(default)]
+    pub decisions: Vec<String>,
     /// Not empty when the Ticket is too big: the smaller Tickets to make instead.
     #[serde(default)]
     pub split: Vec<ChildDraft>,
@@ -723,6 +726,10 @@ pub struct Plan {
     pub proof_kinds: Vec<ProofKind>,
     #[serde(default)]
     pub criteria: Vec<CriterionPlan>,
+    /// What the plan settles that the Ticket leaves open or says otherwise. Approving the plan
+    /// approves them; the reviewer is given these and never the summary.
+    #[serde(default)]
+    pub decisions: Vec<String>,
     #[serde(default)]
     pub split: Vec<ChildDraft>,
     /// Tickets sharing one pull request, this card included.
@@ -732,6 +739,16 @@ pub struct Plan {
     #[serde(default)]
     pub notes: Vec<String>,
     pub approved_at: Option<u64>,
+}
+
+impl Plan {
+    /// The summary with the decisions under it: what a person approves and the build follows.
+    pub(crate) fn text(&self) -> String {
+        if self.decisions.is_empty() {
+            return self.summary.clone();
+        }
+        format!("{}\n\nDecisions:\n- {}", self.summary.trim_end(), self.decisions.join("\n- "))
+    }
 }
 
 /// Which way to move a card in the Ready order.

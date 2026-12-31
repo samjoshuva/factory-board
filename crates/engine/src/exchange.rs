@@ -414,7 +414,7 @@ impl Engine {
             }));
         }
         if let Some(plan) = state.plans.get(&card.id).filter(|p| p.state == PlanState::Proposed) {
-            let mut body = plan.summary.clone();
+            let mut body = plan.text();
             let criteria: Vec<String> = self.card_page(card.id)?.criteria.iter().map(|c| format!("{}. {}", c.number, c.text)).collect();
             if !criteria.is_empty() {
                 body.push_str(&format!("\n\nDone when:\n{}", criteria.join("\n")));
@@ -424,7 +424,7 @@ impl Engine {
                 body.push_str(&format!("\n\nSplit into:\n{}", parts.join("\n")));
             }
             return Ok(Some(CardAsk {
-                key: format!("plan-{:x}", fingerprint(&(&plan.summary, &plan.notes))),
+                key: format!("plan-{:x}", fingerprint(&(&plan.text(), &plan.notes))),
                 kind: AskKind::Plan,
                 title: "Approve the plan".into(),
                 body: clip(&body, 10_000),

@@ -5,7 +5,7 @@ description: Plan a ticket before any code is written. Use in the Plan step, whe
 
 # Plan a ticket
 
-You are planning, not building. You can read the repo and the ticket; you change nothing. The plan is the only text the founder approves and the build agent receives, so it has to stand on its own.
+You are planning, not building. You can read the repo and the ticket; you change nothing. The plan, with its decisions, is the only text the founder approves and the build agent receives, so it has to stand on its own.
 
 ## Steps
 
@@ -14,7 +14,7 @@ You are planning, not building. You can read the repo and the ticket; you change
 3. Find the smallest change that meets every acceptance criterion. List the files you expect to change and why. If a step needs a file you did not read, read it first.
 4. Decide how each acceptance criterion will be shown to be true, and name one proof for each: a new test by its file and exact name, a page to screenshot, a command and what it must print, or the person's own look when nothing else can show it. Give each criterion its own; a test shared by two shows neither.
 5. Name what you are leaving out. If the ticket hides a second job, say so and keep it out of the plan.
-6. Name anything you could not settle from the code: a product choice, a missing credential, a risky migration. Ask the founder rather than guessing.
+6. Name anything you could not settle from the code: a product choice, a missing credential, a risky migration. Ask the founder rather than guessing. What you settle yourself goes in the plan's decisions, one sentence each, so the founder approves it and the reviewer knows it was agreed.
 
 ## Shape of the plan
 

@@ -643,6 +643,7 @@ export function createMock() {
       setTimeout(() => {
         r.plan = {
           summary: "Read the affected modules, change them in two steps, and add a test for each criterion.",
+          decisions: ["Saved filters stay as they are: the ticket does not mention them."],
           proof_kinds: ["behaviour_or_data"],
           criteria: r.criteria.map((c) => ({ number: c.number, proof: "behaviour_or_data", test_file: "src/lib/export.test.ts", test_name: c.text })),
           pr_group: [card],

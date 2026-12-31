@@ -62,7 +62,7 @@ fn proving_card_with(fakes: &Fakes, kinds: &[ProofKind], toml: &str) -> Engine {
                 proof_kinds: kinds.to_vec(),
                 criteria: kinds.iter().map(|k| factory_board_engine::CriterionPlan { number: 1, proof: *k, ..Default::default() }).take(1).collect(),
                 split: Default::default(),
-                pr_group: vec![],
+                decisions: vec![], pr_group: vec![],
                 state: PlanState::Approved,
                 notes: vec![],
                 approved_at: Some(1),

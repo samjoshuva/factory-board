@@ -618,6 +618,8 @@ export interface Plan {
   summary: string;
   proof_kinds: ProofKind[];
   criteria?: CriterionPlan[];
+  /** What the plan settles that the ticket leaves open. The reviewer is given these. */
+  decisions?: string[];
   /** Not empty: approving makes these Tickets instead of building this one. */
   split?: ChildDraft[];
   /** Tickets sharing one pull request, this card included. */

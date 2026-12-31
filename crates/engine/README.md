@@ -845,7 +845,7 @@ passes the run withdraws the question.
 ### Reviewer (`review.rs`, `overrides.rs`)
 
 One fresh read-only session reads the work after Checks and Proof pass, and only then (`ReviewJob`). It is given the Card's
-title and text, the approved plan, the diff (kept as `review/diff.patch`; one too long for the prompt is cut there and read from
+title and text, of the approved plan its `decisions` and how each criterion is proved (never its summary), the diff (kept as `review/diff.patch`; one too long for the prompt is cut there and read from
 the file), each criterion with the evidence Proof captured for it, the step's `check` lines, the changed test files, this run's
 files and the result of `[review] e2e`, which the board runs itself just before. It is never given the build session or its report.
 In a folder without Git it reads the finished files instead of a diff. The guard keeps it to the worktree and those files

@@ -35,7 +35,7 @@ fn built(test: &str, criteria: Vec<CriterionPlan>) -> (Fakes, Engine) {
                 proof_kinds.push(c.proof);
             }
         }
-        state.plans.insert(7, Plan { summary: "Add export".into(), proof_kinds, criteria, split: vec![], pr_group: vec![], state: PlanState::Approved, notes: vec![], approved_at: Some(1) });
+        state.plans.insert(7, Plan { summary: "Add export".into(), proof_kinds, criteria, split: vec![], decisions: vec![], pr_group: vec![], state: PlanState::Approved, notes: vec![], approved_at: Some(1) });
     }
     fakes.worktrees.set_changed_files(&["src/export.ts", FILE]);
     fakes.agent.scripted.lock().unwrap().extend([

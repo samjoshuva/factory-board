@@ -45,7 +45,7 @@ fn board(fakes: &Fakes, method: &str) -> Engine {
                 proof_kinds: vec![],
                 criteria: Default::default(),
                 split: Default::default(),
-                pr_group: vec![],
+                decisions: vec![], pr_group: vec![],
                 state: PlanState::Approved,
                 notes: vec![],
                 approved_at: Some(1),

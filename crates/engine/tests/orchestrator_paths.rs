@@ -43,7 +43,7 @@ fn board(blueprint: &str) -> (Fakes, Engine) {
                 proof_kinds: vec![ProofKind::None],
                 criteria: Default::default(),
                 split: Default::default(),
-                pr_group: vec![],
+                decisions: vec![], pr_group: vec![],
                 state: PlanState::Approved,
                 notes: vec![],
                 approved_at: Some(1),

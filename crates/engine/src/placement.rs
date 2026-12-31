@@ -665,7 +665,7 @@ impl Engine {
                 proof_kinds: vec![],
                 criteria: vec![],
                 split: vec![],
-                pr_group: vec![card],
+                decisions: vec![], pr_group: vec![card],
                 state: crate::PlanState::Approved,
                 notes: vec![],
                 approved_at: Some(self.ports.clock.now_unix()),

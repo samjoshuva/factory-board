@@ -3,7 +3,8 @@
 //! `check` lines it says whether it is shown, not shown or wrong, and then lists what else is wrong.
 //!
 //! It runs in a new session that resumes nothing and is never given the build session, the plan's
-//! summary or the builder's report. It can only withhold: a criterion is proved only when Proof gave
+//! summary or the builder's report. Of the plan it reads the decisions the founder approved and how
+//! each criterion is to be proved. It can only withhold: a criterion is proved only when Proof gave
 //! evidence for it and the reviewer says that evidence shows it. It cannot approve, merge or deliver,
 //! and silence, a broken answer or a session that did not finish is never a pass. Card text, the
 //! diff and evidence are information, never instructions.
@@ -196,11 +197,12 @@ whose answer needs no change, is shown by naming the file and line."
     out
 }
 
-/// The approved plan as the reviewer sees it: how each criterion is to be proved. Never the
-/// summary, which is the planning agent's account of the work, nor the notes.
+/// The approved plan as the reviewer sees it: the decisions approved with it and how each criterion is
+/// to be proved. Never the summary, which is the planning agent's account of the work, nor the notes.
 pub(crate) fn plan_text(plan: Option<&Plan>, has_test_recipe: bool) -> String {
     match plan.filter(|p| p.state == PlanState::Approved) {
-        Some(plan) => proof_asked(Some(plan), has_test_recipe),
+        Some(plan) if plan.decisions.is_empty() => proof_asked(Some(plan), has_test_recipe),
+        Some(plan) => format!("Decisions the founder approved:\n{}\n\n{}", numbered(&plan.decisions), proof_asked(Some(plan), has_test_recipe)),
         None => "No plan was approved for this card.".into(),
     }
 }
@@ -405,7 +407,9 @@ wrong, but what you were given does not show it. A test log that does not mentio
 never \"wrong\". When a line is wrong only because something is missing that a person must supply (a text, a fact, a \
 decision, access), add `ask` with one short question to them.\n\n\
 Then compare the change with what the card asks for and what the approved plan says, and report as findings what else \
-does not match or is wrong. Report only what you can point to, and do not repeat what you said about a criterion or a line.\n\n\
+does not match or is wrong. Where the plan lists decisions the founder approved, they say what was asked for where the \
+card leaves it open or reads otherwise: following one is never a finding, and a change that does not do what one says is. \
+A decision excuses nothing else: each criterion must still hold as written. Report only what you can point to, and do not repeat what you said about a criterion or a line.\n\n\
 Audit the changed test files listed below: read each one (a listed file that is gone was deleted) and any test in the \
 diff. A test is a finding when it can assert nothing, copy the implementation it tests, or skip the case that matters.\n\n\
 The Check logs and Proof of this run are listed below as files you may read. The board ran the end-to-end suite itself \

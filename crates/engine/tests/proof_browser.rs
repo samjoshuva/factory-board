@@ -25,7 +25,7 @@ fn engine(fakes: &Fakes, extra: &str) -> Engine {
                 proof_kinds: vec![ProofKind::Ui],
                 criteria: vec![factory_board_engine::CriterionPlan { number: 1, proof: ProofKind::Ui, ..Default::default() }],
                 split: Default::default(),
-                pr_group: vec![],
+                decisions: vec![], pr_group: vec![],
                 state: PlanState::Approved,
                 notes: vec![],
                 approved_at: Some(1),

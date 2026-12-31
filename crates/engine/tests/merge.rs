@@ -65,7 +65,7 @@ fn in_review(fakes: &Fakes, method: &str, changed: [&[&str]; 2]) -> Engine {
                     proof_kinds: vec![],
                     criteria: Default::default(),
                     split: Default::default(),
-                    pr_group: vec![1, 2],
+                    decisions: vec![], pr_group: vec![1, 2],
                     state: PlanState::Approved,
                     notes: vec![],
                     approved_at: Some(1),

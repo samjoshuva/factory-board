@@ -17,6 +17,12 @@ The plan names one proof for each thing you asked for:
 | Command | A command, and what it must show | What it printed |
 | You | What to look at | Nothing is captured. You look at it at review |
 
+## Decisions
+
+When your request leaves something open, or the plan reads it a certain way, the plan lists what it settled under **Decisions**. Read them: approving the plan approves them too. The builder follows them, and the [reviewer](/docs/prove) takes them as agreed, so it does not send work back for doing what you approved. A decision never cancels something you asked for: each result still has to hold.
+
+If one is wrong, press **Deny with a note** and say what you want instead.
+
 ## Which Codebase
 
 When a Factory has several Codebases (the API and the UI, say), each card is built in exactly one of them. It shows on the card in the board and in the card's header.

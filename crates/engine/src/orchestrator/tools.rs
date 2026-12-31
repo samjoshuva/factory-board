@@ -392,7 +392,7 @@ impl Engine {
             .skip(timeline.len().saturating_sub(RECENT))
             .map(|e| json!({"at": e.at, "kind": e.kind, "text": e.text}))
             .collect();
-        let plan = state.plans.get(&id).map(|p| json!({"state": p.state, "summary": p.summary}));
+        let plan = state.plans.get(&id).map(|p| json!({"state": p.state, "summary": p.text()}));
         let run = state.runs.get(&id).map(|r| {
             json!({"state": r.state, "reason": r.reason, "has_session": r.session_id.is_some(), "is_worker": r.brief.is_some()})
         });
