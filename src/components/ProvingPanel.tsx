@@ -306,8 +306,8 @@ function ReviewerRow({ card, run, review }: { card: number; run: number; review:
   );
 }
 
-/** Run proving again, or send the card on to review. */
-function ProvingControls({ cardId, running, criteria }: { cardId: number; running: boolean; criteria: CardPage["criteria"] }) {
+/** Run proving again, or send the card on to review. With `onOverride` the reviewer stopped the card: sending it on would be refused, so overriding takes that place. */
+function ProvingControls({ cardId, running, criteria, onOverride }: { cardId: number; running: boolean; criteria: CardPage["criteria"]; onOverride?: () => void }) {
   const actions = useActions();
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
@@ -322,9 +322,15 @@ function ProvingControls({ cardId, running, criteria }: { cardId: number; runnin
       <Button size="sm" variant="outline" disabled={busy || running} onClick={() => void run(() => actions.runProving(cardId))}>
         Run proving
       </Button>
-      <Button size="sm" disabled={busy || running} onClick={() => (unproved.length > 0 ? setConfirm(true) : void run(() => actions.sendToReview(cardId, false)))}>
-        {unproved.length > 0 ? "Send to review anyway" : "Send to review"}
-      </Button>
+      {onOverride ? (
+        <Button size="sm" disabled={busy || running} onClick={onOverride}>
+          Override the reviewer
+        </Button>
+      ) : (
+        <Button size="sm" disabled={busy || running} onClick={() => (unproved.length > 0 ? setConfirm(true) : void run(() => actions.sendToReview(cardId, false)))}>
+          {unproved.length > 0 ? "Send to review anyway" : "Send to review"}
+        </Button>
+      )}
       <SendAnywayConfirm open={confirm} onOpenChange={setConfirm} cardId={cardId} unproved={unproved} />
     </div>
   );
@@ -334,11 +340,43 @@ function ProvingControls({ cardId, running, criteria }: { cardId: number; runnin
 export function ProvingDecision({ page }: { page: CardPage }) {
   const { card, proving, criteria } = page;
   const inProving = useBoard().stage(card) === "proving";
+  const actions = useActions();
+  const [overriding, setOverriding] = useState(false);
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
   if (!inProving || card.status !== "needs_you") return null;
+  const latest = proving?.runs.at(-1);
+  const canOverride = !!latest?.review?.can_override;
+  const override = async (run: number) => {
+    setBusy(true);
+    const ok = await actions.overrideReview(card.id, run, note);
+    setBusy(false);
+    if (ok) {
+      setOverriding(false);
+      setNote("");
+    }
+  };
   return (
     <section aria-label="The Checks need you" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-status-warning-border bg-status-warning-muted px-4 py-3">
       <p className="min-w-0 flex-1 basis-80 text-sm">{proving?.stopped ?? "The Checks stopped and need your call."}</p>
-      <ProvingControls cardId={card.id} running={false} criteria={criteria} />
+      <ProvingControls cardId={card.id} running={false} criteria={criteria} onOverride={canOverride ? () => setOverriding(true) : undefined} />
+      {overriding && canOverride && latest && (
+        <div className="w-full">
+          <Composer
+            id={`override-review-${card.id}`}
+            showLabel
+            label="Why is the change fine as it is?"
+            placeholder="For example: the approved plan says to do this"
+            value={note}
+            onChange={setNote}
+            busy={busy}
+            sendLabel="Override with note"
+            sendIcon={null}
+            onCancel={() => setOverriding(false)}
+            onSend={() => void override(latest.number)}
+          />
+        </div>
+      )}
     </section>
   );
 }
