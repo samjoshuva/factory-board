@@ -88,20 +88,6 @@ impl ScriptedRun {
         Self { messages, outcome: RunOutcome::Completed, attempts: vec![] }
     }
 
-    /// A Retro run: a session, a line of progress, then the report and proposals.
-    pub fn retro(session: &str, draft: crate::RetroDraft) -> Self {
-        Self {
-            messages: vec![
-                AgentMessage::Session { id: session.into() },
-                AgentMessage::Progress { text: "Reading the records digest".into() },
-                AgentMessage::Retro(draft),
-                AgentMessage::Usage { cost_usd: 0.1, turns: 2 },
-            ],
-            outcome: RunOutcome::Completed,
-            attempts: vec![],
-        }
-    }
-
     /// A reviewer that says this about the criteria and finds nothing else, costing `cost_usd`.
     pub fn judging(verdicts: &[(u32, crate::Verdict, &str)], cost_usd: f64) -> Self {
         Self::reviewing(verdicts, &[], cost_usd)
@@ -319,7 +305,6 @@ impl AgentRunner for FakeAgentRunner {
                 AgentMessage::Progress { text } => result.said = Some(text.clone()),
                 AgentMessage::GateBlocked { .. }
                 | AgentMessage::Plan(_)
-                | AgentMessage::Retro(_)
                 | AgentMessage::Setup(_)
                 | AgentMessage::Scores(_)
                     | AgentMessage::Review(_)

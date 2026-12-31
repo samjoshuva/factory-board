@@ -638,7 +638,7 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
             {retro && page.retro && (
               <section aria-label="Retro report" className="flex flex-col gap-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className={heading}>Retro report</h3>
+                  <h3 className={heading}>Retro</h3>
                   <RunRetroButton />
                 </div>
                 <RetroPanel page={page} onOpenCard={onOpenCard} />

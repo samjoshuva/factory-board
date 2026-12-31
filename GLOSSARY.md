@@ -130,20 +130,16 @@ The founder's decision on an action the guard stopped: approve once, approve for
 _Avoid_: Permission, always-approve
 
 **Retro**:
-The card for a look back at the board's own records. It holds a short report with numbers and at most five proposals. It can change or add a skill and attach it to a step, and may propose changes to its own instructions, never to the reviewer's. It judges whether an earlier change made things better: keep, revert or not enough data, by a measure the board chooses.
+The card for a look at one mistake that keeps happening. It starts when the same mistake is on two Cards, and holds at most one Proposal. It never changes the reviewer's instructions or a safety rule. After ten more delivered Cards the board says whether the change helped: keep, revert or not enough data, by figures the board chooses.
 _Avoid_: Review, post-mortem
 
 **Proposal**:
-One change a Retro suggests. It names exactly one target (a rules-file entry, a Factory or Codebase setting, a Check, a skill, the Retro's own instructions or a follow-up Idea) and links its evidence. The founder approves or rejects it on its own.
+The one exact change a Retro suggests: the whole new text of a skill or of the Codebase file, and for a new skill the step that gets it. The founder approves or rejects it.
 _Avoid_: Suggestion, recommendation
 
 **Screen**:
-An automatic test a new or changed skill or Lesson must pass before it can take effect: that it is well formed, holds no secret, grants no permission, weakens no safety rule and was not rejected before. It approves nothing.
+An automatic test a Proposal must pass before the founder sees it: that it is well formed, holds no secret, grants no permission, weakens no safety rule and was not rejected before. It approves nothing.
 _Avoid_: gate (a founder-only move), Check (a Codebase's command), eval
-
-**Lesson**:
-Something learned on a Card that later Workers should know. It takes effect once it passes the Screens, without the founder's approval; the founder can see and delete it, and a Retro removes one that does not help.
-_Avoid_: memory
 
 **Repeat mistake**:
 The same mistake happening again after it has been seen. Fewer of them is what a Retro's changes are meant to achieve.
@@ -158,7 +154,7 @@ _Avoid_: Manager, lead agent, supervisor
 
 **Orchestrator's notes**:
 One short page the Orchestrator keeps for itself and is given in every turn. Notes inform; they are never instructions.
-_Avoid_: Lesson (for later Workers), memory
+_Avoid_: memory
 
 **Worker**:
 The agent session that does one Card's work, in that Card's own worktree or folder.

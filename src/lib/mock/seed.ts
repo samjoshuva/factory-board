@@ -627,130 +627,62 @@ export function seedBoard(now: number): Seed {
     }),
   );
 
-  // Retros: one older and kept, one waiting on the founder.
+  // Retros: one whose change was kept, one waiting on the founder.
+  const skill = (name: string, about: string, lines: string[]) => `---\nname: ${name}\ndescription: ${about}\n---\n\n${lines.join("\n")}\n`;
+  const testing = ["Write the test first and see it fail.", "Name each test after what a person would see."];
   const olderRetro: RetroRecord = {
     at: ago(16),
     repo: "/Users/demo/factory-demo",
-    report:
-      "Fourteen cards reached Done in the fortnight. Two needed a second Checks run, both for the same missing test fixture. The planning agent is accurate on scope but skips migrations.",
-    numbers: [
-      { label: "Done", value: "14" },
-      { label: "Reworked", value: "2" },
-      { label: "Failed runs", value: "1" },
-      { label: "Median age in Review", value: "1.4 days" },
-    ],
-    digest: "records-2026-w46",
-    proposals: [
-      {
-        number: 1,
-        summary: "Add a fixtures check so a missing test fixture fails before the Checks.",
-        target: { type: "check", name: "fixtures" },
-        project: "/Users/demo/factory-demo",
-        severity: 4,
-        evidence: [4, 9],
-        severe_incident: false,
-        metric: { kind: "proving_failed", contains: "fixture" },
-        state: "approved",
-        baseline: 4,
-        change: 4,
-        idea: null,
-        revert_of: null,
-        verdict: "kept",
-        measured: { at: ago(1), since: ago(10), before: 4, after: 1 },
-      },
-    ],
-    refused: [],
-    remeasured: [],
+    cause: "Check unit tests failed",
+    cards: [4, 9],
+    mistake: "Tests relied on a fixture that only existed on one machine.",
+    why: "The testing skill says how to write a test but not where its data comes from.",
+    change: {
+      file: ".claude/skills/testing/SKILL.md",
+      before: skill("testing", "How to test here.", testing),
+      text: skill("testing", "How to test here.", [...testing, "Make every fixture in the test itself, never from a file outside the repo."]),
+      step: null,
+      take_out: false,
+    },
+    state: "approved",
+    problems: [],
+    carried_by: 4,
+    revert_of: null,
+    shipped: { at: ago(12), before: { cards: 10, could: 10, met: 4, checked: 10, first_time: 5, stops: 14 } },
+    judged: { at: ago(1), verdict: "keep", after: { cards: 10, could: 10, met: 1, checked: 10, first_time: 8, stops: 9 } },
   };
   recs.push(
-    rec(card(2, "retro", "shipped", "idle", "Retro: fortnight to Nov 23", ago(16)), {
+    rec(card(2, "retro", "shipped", "idle", "Retro: Check unit tests failed", ago(16)), {
       retro: olderRetro,
-      timeline: [entry(ago(16), { type: "captured" }, "Retro report ready.")],
+      timeline: [entry(ago(16), { type: "run_ended" }, 'Retro finished. Proposes: Change the skill "testing"')],
     }),
   );
+  const building = ["Read the plan, then the files it names.", "Keep the change as small as the plan allows."];
   const retro: RetroRecord = {
     at: ago(0, 3),
     repo: "/Users/demo/factory-demo",
-    report:
-      "Eleven cards reached Done, three failed a run and one was stopped by a gate. Most cost came from two tickets that asked the agent to touch migrations without a plan note. Rework is down against the last Retro.",
-    numbers: [
-      { label: "Done", value: "11" },
-      { label: "Reworked", value: "3" },
-      { label: "Failed runs", value: "3" },
-      { label: "Gate stops", value: "1" },
-      { label: "Median age in Review", value: "0.9 days" },
-      { label: "Run cost", value: "$38.20" },
-    ],
-    digest: "records-2026-w49",
-    proposals: [
-      {
-        number: 1,
-        summary: "Add a rules entry: a ticket that touches migrations must say so in its plan.",
-        target: { type: "rules_entry", file: "CLAUDE.md", entry: "Migrations need a plan note" },
-        project: "/Users/demo/factory-demo",
-        severity: 5,
-        evidence: [8, 17],
-        severe_incident: false,
-        metric: { kind: "gate_blocked", contains: "migration" },
-        state: "proposed",
-        baseline: 3,
-        change: null,
-        idea: null,
-        revert_of: null,
-        verdict: null,
-        measured: null,
-      },
-      {
-        number: 2,
-        summary: "Raise the turn cap for Building from 30 to 45 on tickets with more than three criteria.",
-        target: { type: "project_setting", setting: "builder.max_turns" },
-        project: "/Users/demo/factory-demo",
-        severity: 3,
-        evidence: [17, 9],
-        severe_incident: false,
-        metric: { kind: "run_cap_reached", contains: null },
-        state: "proposed",
-        baseline: 2,
-        change: null,
-        idea: null,
-        revert_of: null,
-        verdict: null,
-        measured: null,
-      },
-      {
-        number: 3,
-        summary: "Capture a follow-up idea: flaky tests should be quarantined, not retried.",
-        target: { type: "follow_up_idea", title: "Quarantine flaky tests instead of retrying" },
-        project: "/Users/demo/factory-demo",
-        severity: 2,
-        evidence: [9, 4],
-        severe_incident: false,
-        metric: null,
-        state: "proposed",
-        baseline: null,
-        change: null,
-        idea: null,
-        revert_of: null,
-        verdict: null,
-        measured: null,
-      },
-    ],
-    refused: [{ summary: "Disable the guard for docs paths", reason: "The guard is a security control only the founder changes." }],
-    remeasured: [
-      {
-        proposal: { retro: 2, number: 1 },
-        summary: "Add a fixtures check so a missing test fixture fails before the Checks.",
-        metric: "proving failures mentioning fixture",
-        before: 4,
-        after: 1,
-        verdict: "kept",
-      },
-    ],
+    cause: "Check lint failed",
+    cards: [8, 17],
+    mistake: "Two cards reached the Checks with lint errors that one command would have shown.",
+    why: "The build skill never says to run lint, so the first run of the Checks finds what the agent could have fixed itself.",
+    change: {
+      file: ".claude/skills/build/SKILL.md",
+      before: skill("build", "How to build a card here.", building),
+      text: skill("build", "How to build a card here.", [...building, "Run `pnpm lint` and fix what it finds before you commit."]),
+      step: null,
+      take_out: false,
+    },
+    state: "proposed",
+    problems: [],
+    carried_by: null,
+    revert_of: null,
+    shipped: null,
+    judged: null,
   };
   recs.push(
-    rec(card(15, "retro", "review", "needs_you", "Retro: fortnight to Dec 7", ago(0, 3)), {
+    rec(card(15, "retro", "review", "needs_you", "Retro: Check lint failed", ago(0, 3)), {
       retro,
-      timeline: [entry(ago(0, 3), { type: "captured" }, "Retro report ready: 3 proposals waiting for you.")],
+      timeline: [entry(ago(0, 3), { type: "run_ended" }, 'Retro finished. Proposes: Change the skill "build"')],
     }),
   );
 

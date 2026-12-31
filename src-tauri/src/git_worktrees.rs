@@ -957,6 +957,62 @@ mod tests {
         std::fs::remove_dir_all(root.parent().unwrap()).unwrap();
     }
 
+    /// What a person approves in a Retro is committed on a branch of its own, as it was approved.
+    #[test]
+    fn an_approved_retro_change_is_committed_as_it_was_shown_with_real_git() {
+        use factory_board_engine::fakes::{Fakes, ScriptedRun};
+        use factory_board_engine::{Card, Command as Do, Engine, Phase, RunState, TimelineEntry, TimelineKind};
+        const SKILL: &str = ".claude/skills/build/SKILL.md";
+        let root = std::env::temp_dir().join(format!("fb-retro-{}/repo", nanos()));
+        std::fs::create_dir_all(root.join(".claude/skills/build")).unwrap();
+        let d = root.to_str().unwrap().to_string();
+        let git = |dir: &str, args: &[&str]| {
+            let out = Command::new("git").arg("-C").arg(dir).args(args).output().unwrap();
+            assert!(out.status.success(), "git {args:?}");
+            String::from_utf8(out.stdout).unwrap()
+        };
+        let before = "---\nname: build\ndescription: How to build.\n---\nWrite the code.\n";
+        let after = format!("{before}Say what the empty state shows, for example `No cards \"yet\"`.\n");
+        std::fs::write(root.join(SKILL), before).unwrap();
+        std::fs::write(root.join("factory.toml"), "[repo]\nbase_branch = \"main\"\n").unwrap();
+        git(&d, &["init", "-q", "-b", "main"]);
+        git(&d, &["config", "user.email", "t@example.com"]);
+        git(&d, &["config", "user.name", "T"]);
+        git(&d, &["add", "."]);
+        git(&d, &["commit", "-qm", "base"]);
+
+        let fakes = Fakes::new();
+        {
+            let mut state = fakes.store.saved.lock().unwrap();
+            for id in [7, 8] {
+                state.cards.push(Card { id, title: "List".into(), phase: Phase::new("Plan"), ..Default::default() });
+                let denied = TimelineEntry { at: 90, kind: TimelineKind::PlanDenied, text: "You sent the plan back: no empty state".into(), delivered: true };
+                state.timelines.insert(id, vec![denied]);
+            }
+        }
+        let said = format!("=== factory setup ===\n=== file: summary.md ===\nPlans forget the empty state.\n=== file: why.md ===\nNothing asks for it.\n=== file: {SKILL} ===\n{after}=== end of setup ===\n");
+        fakes.agent.scripted.lock().unwrap().push(ScriptedRun::setting_up("retro", &said, 0.1));
+        let mut ports = fakes.ports(100);
+        ports.worktrees = std::sync::Arc::new(GitWorktrees);
+        ports.folders = std::sync::Arc::new(crate::card_folders::FsCardFolders);
+        ports.repo = std::sync::Arc::new(crate::repo_files::FsRepoFiles);
+        let mut engine = Engine::new(ports).unwrap();
+        engine.dispatch(Do::Tick { repo: d.clone() }).unwrap();
+        let retro = *engine.state().retros.keys().next().expect("a Retro");
+
+        engine.dispatch(Do::ApproveRetro { retro }).unwrap();
+
+        let ticket = engine.state().retros[&retro].carried_by.unwrap();
+        let run = engine.state().runs[&ticket].clone();
+        assert_eq!(run.state, RunState::Completed, "{:?}", run.reason);
+        let worktree = run.worktree.unwrap();
+        assert_eq!(git(&worktree, &["show", &format!("HEAD:{SKILL}")]), after);
+        assert_eq!(git(&worktree, &["diff", "--name-only", "main", "HEAD"]).trim(), SKILL);
+        assert_eq!(git(&worktree, &["status", "--porcelain"]), "");
+        assert_eq!(std::fs::read_to_string(root.join(SKILL)).unwrap(), before, "your own folder is left alone");
+        std::fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
     #[test]
     fn a_base_checkout_uses_its_own_packages_and_not_the_cards() {
         let root = std::env::temp_dir().join(format!("fb-mono-{}", nanos()));

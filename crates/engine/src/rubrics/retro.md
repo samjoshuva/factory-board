@@ -1,1 +1,1 @@
-Write a short report that quotes numbers from the digest, then your proposals ranked most severe first.
+Say the mistake as the person would: what went wrong, not which check caught it. Look for why agents make it here: what the skill of that step leaves out, gets wrong or buries, or what the project file does not set up. Prefer a line or two in the skill the step already has over a new skill. A rule must say what to do, not only what to avoid.

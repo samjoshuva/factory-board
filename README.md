@@ -1,6 +1,6 @@
 # Factory
 
-A local-first board that gets work done the way you do it. You say how you work, Claude Code does the work, and you are asked only where you said you want to be. It handles software (planned, built in isolated git worktrees, proven with before/after screenshots or metrics, opened as a pull request) and work that has nothing to do with code, in any folder. A retro loop feeds lessons back into the rules.
+A local-first board that gets work done the way you do it. You say how you work, Claude Code does the work, and you are asked only where you said you want to be. It handles software (planned, built in isolated git worktrees, proven with before/after screenshots or metrics, opened as a pull request) and work that has nothing to do with code, in any folder. When the same mistake happens twice, a retro proposes one change that stops it, for you to approve.
 
 Factory is in beta, for Macs with Apple silicon. [Download it](https://factory.dpaperwork.in/#download), or read [the docs](https://factory.dpaperwork.in/docs).
 

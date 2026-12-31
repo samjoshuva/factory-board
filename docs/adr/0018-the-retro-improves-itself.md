@@ -1,6 +1,6 @@
 # The Retro improves itself, and its own marks are not its own
 
-Status: accepted, 2026-12-18, not yet built.
+Status: accepted, 2026-12-18. Built with changes, 2026-12-31: see `docs/specs/retro.md`. There are no Lessons, so nothing takes effect without approval, and the Retro does not change its own instructions yet. The rest stands.
 
 The Retro already proposed changes, had the founder approve them and measured each one again. Nothing improved how it finds problems, it could not create a skill, and the agent proposing a change also chose the measure that judged it. We decided the Retro may improve itself, inside limits it cannot move.
 

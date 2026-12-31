@@ -206,6 +206,11 @@ impl PreparedRun {
         report
     }
 
+    /// Let something else than the coding agent do this run.
+    pub(crate) fn use_agent(&mut self, agent: Arc<dyn AgentRunner>) {
+        self.agent = agent;
+    }
+
     fn make_ready_and_run(&self, emit: &mut dyn FnMut(Event)) -> RunReport {
         let card = self.card;
         let mut report = RunReport {
@@ -343,7 +348,6 @@ impl PreparedRun {
         let result = self.agent.run(&request, &mut |message| match message {
             AgentMessage::Session { .. }
             | AgentMessage::Plan(_)
-            | AgentMessage::Retro(_)
             | AgentMessage::Setup(_)
             | AgentMessage::Scores(_)
             | AgentMessage::Review(_)
@@ -542,6 +546,10 @@ impl Engine {
                     if run.session_id.is_none()
                         && (run.state == RunState::Stopped || run.reason.as_deref() == Some(crate::recovery::RECOVERED_TEXT)) =>
                 {
+                    resume_from = Some((run.worktree.clone().unwrap_or_default(), None));
+                }
+                // The board wrote the work itself, and the Checks sent it back: an agent carries on.
+                Some(run) if run.session_id.is_none() && self.state.proving.get(&card).is_some_and(|p| p.feedback.is_some()) => {
                     resume_from = Some((run.worktree.clone().unwrap_or_default(), None));
                 }
                 Some(_) => {
@@ -928,11 +936,12 @@ impl Engine {
             .iter()
             .any(|c| c.id == card && self.state.stage_of(c) == Stage::Build && c.status == Status::Idle)
             && self.state.proving.get(&card).is_some_and(|p| p.feedback.is_some())
-            && self.state.runs.get(&card).is_some_and(|r| r.worktree.is_some() && r.session_id.is_some() && !r.check_due);
+            && self.state.runs.get(&card).is_some_and(|r| r.worktree.is_some() && !r.check_due);
         if !sent_back {
             return Ok(None);
         }
-        self.prepare_run(card, repo, None, true).map(Some)
+        let session = self.state.runs.get(&card).is_some_and(|r| r.session_id.is_some());
+        self.prepare_run(card, repo, None, session).map(Some)
     }
 
     /// The build, for `Command::StartRun` and `Command::ResumeRun`; with `chain`, and everything that

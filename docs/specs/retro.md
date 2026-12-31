@@ -1,12 +1,12 @@
 # Retro
 
-Status: draft for the founder to read. Not built. Builds on `proving.md`, which must come first. Changes ADR 0018 where noted.
+Status: built. Builds on `proving.md`. Changes ADR 0018 where noted.
 
-The Retro should stop the same mistake from happening again. Today it runs on a clock, reads counts, and leaves its proposals on a page.
+The Retro should stop the same mistake from happening again. Before this it ran on a clock, read counts, and left its proposals on a page.
 
 ## What the records say
 
-It ran once, on 13 finished cards, and made four proposals. None was decided. It counted 31 failed runs and could name the cause of two, because its digest leaves out proof, judge and reviewer failures. Its second proposal asks for exactly that.
+The old one ran once, on 13 finished cards, and made four proposals. None was decided. It counted 31 failed runs and could name the cause of two, because its digest leaves out proof, judge and reviewer failures. Its second proposal asks for exactly that.
 
 ## Design
 
@@ -49,6 +49,15 @@ The board, not the agent, chooses the measure. When a change ships it notes how 
 - **Not enough data**: no card since could have met the cause.
 
 Ten cards is a small sample. The figures are shown beside the word so you can disagree.
+
+### How it was built
+
+- One Retro is about one cause and proposes at most one change, so the Retro card is the proposal.
+- The board writes the approved text itself, on the card's branch, with no agent. If the Checks send it back, an agent carries on from there.
+- A new skill is given to its step once the merged file is in the folder agents read. A Blueprint may live outside the Codebase, so the board edits that one line itself.
+- A Codebase without Git has no branch to review, so an approved change is written at once.
+- Only what went wrong in the last two weeks counts. A cause that was rejected starts no Retro by itself; a person can still ask for one.
+- When the figures say revert and the file has been edited since, the board says so and proposes nothing: it would undo someone's work.
 
 ## Done when
 

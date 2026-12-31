@@ -106,7 +106,7 @@ pub enum CardKind {
     Spec,
     /// The card for one pull request; carries Tickets that ship together.
     Review,
-    /// A fortnightly look back at the board's own records, with proposals to decide on.
+    /// A look at one mistake that keeps happening, with a change to decide on.
     Retro,
 }
 
@@ -239,13 +239,10 @@ pub struct BoardState {
     /// The gated paths the founder approved for merging, by Review card.
     #[serde(default)]
     pub merge_approvals: std::collections::BTreeMap<CardId, Vec<String>>,
-    /// Retros by Retro card: report, figures, ranked proposals, re-measures.
+    /// Retros by Retro card: the cause, the change proposed, and what became of it.
     #[serde(default)]
     pub retros: std::collections::BTreeMap<CardId, crate::retro::RetroRecord>,
-    /// Proposals the founder rejected, as target+summary keys; never proposed again.
-    #[serde(default)]
-    pub rejected_proposals: Vec<String>,
-    /// When the last Retro card was created; the next is due two weeks later.
+    /// When the last Retro started: at most one a day, and at least one every two weeks if anything went wrong.
     #[serde(default)]
     pub last_retro_at: Option<u64>,
     /// The Orchestrator: its switch and how its last turn went. See `orchestrator/`.
@@ -1133,7 +1130,7 @@ pub struct CardPage {
     /// merging (also true when there is nothing gated).
     #[serde(default)]
     pub merge_gate_approved: bool,
-    /// For a Retro card: the report, figures, proposals and re-measures.
+    /// For a Retro card: the cause, the change proposed, and what became of it.
     #[serde(default)]
     pub retro: Option<crate::retro::RetroRecord>,
     /// A newer version of the card's Blueprint exists than the one it started with.
@@ -1725,24 +1722,17 @@ pub enum Command {
     FixConflicts { card: CardId, repo: String },
     /// Set one card's own cost and turn caps, instead of the project file's.
     SetCardCaps { card: CardId, cost_cents: Option<u64>, max_turns: Option<u32> },
-    /// Create a Retro card now and run the Retro agent over the board's records. `repo` is the
-    /// local checkout holding `factory.toml`. Blocks until done.
+    /// Run a Retro now, about what went wrong most lately. `repo` is the local checkout.
     RunRetroNow { repo: String },
-    /// The clock tick: runs a Retro if two weeks have passed since the last one, otherwise does
-    /// nothing.
+    /// The clock tick: measures earlier changes, and runs a Retro if the same mistake is on two cards
+    /// or two weeks have passed since the last one.
     Tick { repo: String },
-    /// Add one proposal to a Retro. Refused (an error) when it links no evidence: at least two
-    /// cards, or one card with a severe incident.
-    AddProposal { retro: CardId, proposal: crate::retro::ProposalDraft },
-    /// Approve one proposal of a Retro. Its metric's baseline is taken now.
-    ApproveProposal { retro: CardId, number: u32 },
-    /// Reject one proposal of a Retro. It is remembered and not proposed again.
-    RejectProposal { retro: CardId, number: u32 },
-    /// Take back a decision on a proposal, while nothing has been made from it.
-    ReopenProposal { retro: CardId, number: u32 },
-    /// Ship the approved proposals for one project: one card carries the change, an agent run
-    /// in a worktree makes it, then it goes through Proving and one pull request like any card.
-    ShipApprovedProposals { retro: CardId, repo: String },
+    /// Approve the change a Retro proposes: a card carries it, and the board writes the text there.
+    ApproveRetro { retro: CardId },
+    /// Reject the change a Retro proposes. That text is never proposed again.
+    RejectRetro { retro: CardId },
+    /// Take back a rejection.
+    ReopenRetro { retro: CardId },
 }
 
 /// Everything that happened because of a command.
@@ -1846,10 +1836,10 @@ pub enum Event {
     CardCapsSet { card: CardId },
     /// An approved plan split a Ticket: it is now a Spec with these child Tickets.
     TicketSplit { spec: CardId, tickets: Vec<CardId> },
-    /// A Retro ran: how many proposals it holds and how many the board refused.
-    RetroFinished { card: CardId, proposals: usize, refused: usize },
-    ProposalDecided { retro: CardId, number: u32, approved: bool },
-    /// The approved changes of a Retro are being made on this card.
+    /// A Retro ran, and whether it proposes a change.
+    RetroFinished { card: CardId, proposed: bool },
+    ProposalDecided { retro: CardId, approved: bool },
+    /// The approved change of a Retro is being made on this card.
     RetroChangesStarted { retro: CardId, ticket: CardId },
     /// A card newly needs the founder: an approval, a failure, a plan, or ready to send to review.
     NeedsYou { card: CardId, reason: String },
@@ -1914,7 +1904,6 @@ impl Command {
             | Command::SaveToFolder { repo, .. }
             | Command::RunRetroNow { repo }
             | Command::Tick { repo }
-            | Command::ShipApprovedProposals { repo, .. }
             | Command::WakeOrchestrator { repo } => Some(repo),
             _ => None,
         }

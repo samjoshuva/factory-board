@@ -33,7 +33,7 @@ Name two levels, and say which one sends the work back. The other is a note and 
 
 ## The retro
 
-`retro.md` holds what the retro should look for and how to rank it. The evidence rules are not in the file and cannot be changed there: a proposal needs two cards, or one card that is a severe incident; at most five proposals; a proposal you rejected is not repeated; and an accepted change is measured again at the next retro.
+`retro.md` holds how the retro should look for a cause and what kind of change to prefer. What it may change, and what Factory refuses, is not in the file and cannot be changed there. See [the retro](/docs/skills#the-retro).
 
 ## Changing a file
 

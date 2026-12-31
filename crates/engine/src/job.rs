@@ -322,10 +322,11 @@ impl Engine {
         Ok(self.prepare_retro(repo, only_if_due)?.map(|p| Job::new(p, repo)))
     }
 
-    /// Start making a Retro's approved changes: the card that carries them, and its build.
-    pub fn start_ship(&mut self, retro: CardId, repo: &str) -> Result<(CardId, Job), EngineError> {
-        let (ticket, run) = self.prepare_ship(retro, repo)?;
-        Ok((ticket, Job::new(run, repo)))
+    /// Approve what a Retro proposes and start making it. `None` when it is already made.
+    pub fn start_approval(&mut self, retro: CardId) -> Result<Option<Job>, EngineError> {
+        let Some((ticket, run)) = self.prepare_approval(retro)? else { return Ok(None) };
+        let repo = self.card_folder(ticket, &self.state().retros[&retro].repo);
+        Ok(Some(Job::new(run, &repo)))
     }
 
     /// Start drafting how a Project works from what its person said.

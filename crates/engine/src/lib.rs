@@ -104,7 +104,7 @@ pub use pr::{PrReport, PreparedPr, PullRequest};
 pub use repos::{repo_choices, RepoChoice};
 pub use proof_behaviour::BehaviourProof;
 pub use proving::{BASE_SETUP_OK, ProofContext, ProofOutcome, ProofRunner};
-pub use retro::{parse_retro, RetroDraft, RetroRecord};
+pub use retro::RetroRecord;
 pub use sync::{ImportFilter, ImportMode, PreparedSync, RepoLabel, SyncFetch, SyncResult, SyncStatus, LOCAL_ID_BASE};
 pub use setup::{parse_setup, SetupAnswer, SetupDraft, SetupFile, SetupReport, SetupState, SetupView, WayOfWorking, SETUP_RUN};
 pub use secrets::Secret;

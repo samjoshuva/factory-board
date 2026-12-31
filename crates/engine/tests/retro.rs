@@ -1,658 +1,575 @@
-//! Retro through the engine interface: a scripted Retro agent, fake GitHub and worktrees, a
-//! clock set per engine. The Retro reads only stored records, refuses proposals without linked
-//! evidence, ranks and caps them, remembers rejections, ships approved changes as one ordinary
-//! Review card per project, and re-measures accepted changes at the next Retro.
+//! The Retro through the engine interface: a scripted agent, fake GitHub and worktrees, and a clock
+//! set per engine. The same mistake on two cards starts one Retro about it, which proposes one exact
+//! change; the person decides; the board writes it and measures it.
 
 use factory_board_engine::fakes::{Fakes, ScriptedRun};
-use factory_board_engine::retro::{
-    Metric, MetricKind, ProposalDraft, ProposalState, ProposalTarget, RetroDraft, Verdict, PERIOD_SECS,
-};
+use factory_board_engine::retro::{RetroRecord, RetroState, Verdict, PERIOD_SECS};
 use factory_board_engine::{
-    parse_retro, Card, CardKind, CheckResult, Command, Engine, Event, Mover, Phase, ProvingRecord, ProvingRun,
-    ProofKind, ResultStatus, Status, TimelineEntry, TimelineKind,
+    Card, CardKind, Cause, CheckResult, Command, Engine, Event, Fault, Mover, Phase, ProvingRecord, ProvingRun, ResultStatus, Status,
+    TimelineEntry, TimelineKind,
 };
 
 const DAY: u64 = 86_400;
 const T0: u64 = 15 * DAY;
 const REPO: &str = "/repo";
+const SKILL: &str = ".claude/skills/build/SKILL.md";
+const LINT: &str = ".claude/skills/lint/SKILL.md";
 
-const FACTORY_TOML: &str = r#"
-[repo]
-base_branch = "main"
-
-[worktree]
-setup = []
-
-[[checks]]
-name = "tests"
-command = "cargo test"
-
-[limits]
-retries = 2
-"#;
+const FACTORY_TOML: &str = "[repo]\nbase_branch = \"main\"\n\n[worktree]\nsetup = []\n\n[[checks]]\nname = \"lint\"\ncommand = \"pnpm lint\"\n\n[gates]\nmigration_paths = [\"db/**\"]\n";
+const BLUEPRINT: &str = "version = 2\n\n[blueprints.app]\ndeliver = \"pull request\"\n\n[[blueprints.app.steps]]\nname = \"Build\"\nskills = [\"build\"]\n";
+const BUILD: &str = "---\nname: build\ndescription: How to build.\n---\nWrite the code.\n";
+const BETTER: &str = "---\nname: build\ndescription: How to build.\n---\nWrite the code.\nRun `pnpm lint` before you commit.\n";
 
 fn entry(at: u64, kind: TimelineKind, text: &str) -> TimelineEntry {
     TimelineEntry { at, kind, text: text.into(), delivered: false }
 }
 
-/// Four Tickets with something to learn from in their timelines, all captured by day 0.
-fn seeded(fakes: &Fakes) {
-    fakes.repo.put("factory.toml", FACTORY_TOML);
-    // Issue numbers 1..=10 are taken by the seeded cards and whatever they carry.
-    for i in 1..=10 {
-        fakes.github.file_issue(&format!("seed {i}"), "", &[]);
-    }
-    let mut state = fakes.store.saved.lock().unwrap();
-    for (id, title) in [(1, "Export"), (2, "Import"), (3, "Billing"), (4, "Search")] {
-        state.cards.push(Card {
-            id,
-            title: title.into(),
-            phase: Phase::new("Build"),
-            status: Status::Idle,
-            kind: CardKind::Ticket,
-            created_at: 0, origin: Default::default(), ..Default::default()
-        });
-    }
-    let t = &mut state.timelines;
-    t.insert(
-        1,
-        vec![
-            entry(2 * DAY, TimelineKind::GateBlocked, "Blocked at Outward action: curl https://example.com. Waiting for your decision."),
-            entry(2 * DAY + 1, TimelineKind::GateDecision, "You denied: curl https://example.com. Note: do not use the network"),
-            entry(3 * DAY, TimelineKind::Comment, "please stop touching the migrations folder"),
-        ],
-    );
-    t.insert(
-        2,
-        vec![
-            entry(3 * DAY, TimelineKind::GateBlocked, "Blocked at Migration or auth change: psql prod"),
-            entry(4 * DAY, TimelineKind::ProvingFailed, "Checks run 1 failed: Check \"engine\" failed"),
-        ],
-    );
-    state.proving.insert(
-        2,
-        ProvingRecord {
-            runs: vec![ProvingRun {
-                held_for_review: false,
-                commit: None,
-                weakened: vec![],
-                phase: String::new(),
-                number: 1,
-                at: 4 * DAY,
-                checklist: vec![],
-                verdicts: vec![],
-                faults: vec![],
-                checks: vec![CheckResult {
-                    name: "engine".into(),
-                    command: "cargo test".into(),
-                    status: ResultStatus::Failed,
-                    log: String::new(),
-                    log_tail: String::new(),
-                }],
-                proofs: vec![],
-                passed: false,
-                explanation: Some("Check \"engine\" failed".into()),
-                failure: None,
-                superseded: false,
-                review: None,
-            }],
-            ..Default::default()
-        },
-    );
-    let t = &mut state.timelines;
-    t.insert(3, vec![entry(5 * DAY, TimelineKind::MergeRefused, "GitHub refused the merge: required check missing.")]);
-    t.insert(4, vec![entry(6 * DAY, TimelineKind::Comment, "naming is inconsistent")]);
+fn lint() -> Vec<Fault> {
+    vec![Fault { cause: Cause::Work, source: "Check lint".into(), key: "check:lint".into(), reason: "unused import in src/a.ts".into(), fixed_by: Some(2) }]
 }
 
-fn engine_at(fakes: &Fakes, now: u64) -> Engine {
+fn run(at: u64, faults: Vec<Fault>) -> ProvingRun {
+    let failed = !faults.is_empty();
+    ProvingRun {
+        held_for_review: false,
+        commit: None,
+        weakened: vec![],
+        phase: String::new(),
+        number: 1,
+        at,
+        checklist: vec![],
+        verdicts: vec![],
+        faults,
+        checks: vec![CheckResult {
+            name: "lint".into(),
+            command: "pnpm lint".into(),
+            status: if failed { ResultStatus::Failed } else { ResultStatus::Passed },
+            log: String::new(),
+            log_tail: String::new(),
+        }],
+        proofs: vec![],
+        passed: !failed,
+        explanation: None,
+        failure: None,
+        superseded: false,
+        review: None,
+    }
+}
+
+/// A card that went through the Checks at `at`, delivered then or still being built.
+fn card(fakes: &Fakes, id: u64, at: u64, delivered: bool, faults: Vec<Fault>) {
+    let mut state = fakes.store.saved.lock().unwrap();
+    state.cards.push(Card {
+        id,
+        title: format!("Card {id}"),
+        phase: if delivered { Phase::done() } else { Phase::new("Build") },
+        kind: CardKind::Ticket,
+        created_at: 0,
+        ..Default::default()
+    });
+    state.proving.insert(id, ProvingRecord { runs: vec![run(at, faults)], ..Default::default() });
+    if delivered {
+        let moved = TimelineKind::Moved { from: Phase::new("Review"), to: Phase::done(), by: Mover::Founder };
+        state.timelines.entry(id).or_default().push(entry(at, moved, "Moved"));
+    }
+}
+
+fn project(fakes: &Fakes) {
+    fakes.repo.put("factory.toml", FACTORY_TOML);
+    fakes.repo.put("blueprint.toml", BLUEPRINT);
+    fakes.repo.put(SKILL, BUILD);
+    // Issue numbers the cards of these tests take.
+    for i in 1..=60 {
+        fakes.github.file_issue(&format!("seed {i}"), "", &[]);
+    }
+}
+
+/// The same Check failed on two cards.
+fn repeated(fakes: &Fakes) {
+    project(fakes);
+    card(fakes, 1, 10 * DAY, false, lint());
+    card(fakes, 2, 12 * DAY, false, lint());
+}
+
+fn at(fakes: &Fakes, now: u64) -> Engine {
     fakes.agent.reviewer_finds_nothing();
     Engine::new(fakes.ports(now)).unwrap()
 }
 
-fn rule(file: &str, entry: &str) -> ProposalTarget {
-    ProposalTarget::RulesEntry { file: file.into(), entry: entry.into() }
-}
-
-fn draft(summary: &str, target: ProposalTarget, evidence: &[u64], severity: u8) -> ProposalDraft {
-    ProposalDraft {
-        summary: summary.into(),
-        target,
-        evidence: evidence.to_vec(),
-        severe: false,
-        severity,
-        metric: None,
-        project: None,
+fn answer(files: &[(&str, &str)]) -> String {
+    let mut out = String::from("=== factory setup ===\n=== file: summary.md ===\nLint errors reach the Checks.\n=== file: why.md ===\nThe build skill never says to run lint.\n");
+    for (path, text) in files {
+        out.push_str(&format!("=== file: {path} ===\n{text}\n"));
     }
+    out + "=== end of setup ===\n"
 }
 
-fn script(fakes: &Fakes, report: &str, proposals: Vec<ProposalDraft>) {
-    fakes
-        .agent
-        .scripted
-        .lock()
-        .unwrap()
-        .push(ScriptedRun::retro("retro-session", RetroDraft { report: report.into(), proposals }));
+fn says(fakes: &Fakes, files: &[(&str, &str)]) {
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::setting_up("retro", &answer(files), 0.2));
 }
 
-fn retro_card(engine: &Engine) -> u64 {
-    engine.state().cards.iter().rev().find(|c| c.kind == CardKind::Retro).expect("a Retro card").id
+fn tick(engine: &mut Engine) -> Vec<Event> {
+    engine.dispatch(Command::Tick { repo: REPO.into() }).unwrap()
 }
 
-fn summaries(engine: &Engine, retro: u64) -> Vec<String> {
-    engine.state().retros[&retro].proposals.iter().map(|p| p.summary.clone()).collect()
+fn retros(engine: &Engine) -> Vec<u64> {
+    engine.state().retros.keys().copied().collect()
 }
 
-fn run_now(engine: &mut Engine) -> u64 {
-    engine.dispatch(Command::RunRetroNow { repo: REPO.into() }).unwrap();
-    retro_card(engine)
+fn latest(engine: &Engine) -> (u64, &RetroRecord) {
+    engine.state().retros.iter().last().map(|(id, r)| (*id, r)).expect("a Retro")
+}
+
+fn of(engine: &Engine, card: u64) -> &Card {
+    engine.state().cards.iter().find(|c| c.id == card).unwrap()
+}
+
+/// The Retro that proposes the better build skill, waiting for the person.
+fn proposed(fakes: &Fakes) -> (Engine, u64) {
+    repeated(fakes);
+    says(fakes, &[(SKILL, BETTER)]);
+    let mut engine = at(fakes, T0);
+    tick(&mut engine);
+    let retro = latest(&engine).0;
+    (engine, retro)
 }
 
 #[test]
-fn run_retro_now_creates_a_retro_card_with_a_report_and_ranked_proposals() {
+fn the_same_failure_on_two_cards_starts_one_retro_that_names_both_and_shows_the_exact_change() {
     let fakes = Fakes::new();
-    seeded(&fakes);
-    script(
-        &fakes,
-        "Two gate blocks and one refused merge this fortnight.",
-        vec![
-            draft("Add a migrations rule", rule("CLAUDE.md", "migrations"), &[1, 2], 2),
-            draft("Require the engine Check earlier", ProposalTarget::Check { name: "engine".into() }, &[2, 3], 5),
-            draft("Raise the retry limit", ProposalTarget::ProjectSetting { setting: "limits.retries".into() }, &[2, 4], 3),
-        ],
-    );
-    let mut engine = engine_at(&fakes, T0);
+    repeated(&fakes);
+    says(&fakes, &[(SKILL, BETTER)]);
+    let mut engine = at(&fakes, 13 * DAY);
 
-    let events = engine.dispatch(Command::RunRetroNow { repo: REPO.into() }).unwrap();
+    let events = tick(&mut engine);
 
-    let retro = retro_card(&engine);
-    let card = engine.state().cards.iter().find(|c| c.id == retro).unwrap();
-    assert_eq!(card.kind, CardKind::Retro);
-    assert_eq!(card.status, Status::NeedsYou, "the founder has proposals to decide");
-    assert!(events.iter().any(|e| matches!(e, Event::RetroFinished { proposals: 3, refused: 0, .. })));
-    let page = engine.card_page(retro).unwrap();
-    let record = page.retro.expect("the card page carries the Retro");
-    assert_eq!(record.report, "Two gate blocks and one refused merge this fortnight.");
-    let figure = |label: &str| record.numbers.iter().find(|n| n.label == label).map(|n| n.value.clone());
-    assert_eq!(figure("Gate blocks").as_deref(), Some("2"));
-    assert_eq!(figure("Merges refused by GitHub").as_deref(), Some("1"));
-    assert_eq!(figure("Gate denials by the founder").as_deref(), Some("1"));
-    assert_eq!(figure("Founder notes").as_deref(), Some("2"));
-    // Most severe first, whatever order the agent wrote them in.
-    assert_eq!(
-        summaries(&engine, retro),
-        ["Require the engine Check earlier", "Raise the retry limit", "Add a migrations rule"]
-    );
-    assert!(record.proposals.iter().all(|p| p.state == ProposalState::Proposed));
+    let (retro, r) = latest(&engine);
+    assert_eq!((r.key.as_str(), r.cards.as_slice(), r.state), ("check:lint", [1, 2].as_slice(), RetroState::Proposed));
+    assert_eq!(of(&engine, retro).title, "Retro: Check lint failed");
+    let change = r.change.as_ref().unwrap();
+    assert_eq!((change.file.as_str(), change.before.as_deref(), change.text.as_deref()), (SKILL, Some(BUILD), Some(BETTER)));
+    assert_eq!(r.mistake, "Lint errors reach the Checks.");
+    assert!(events.contains(&Event::RetroFinished { card: retro, proposed: true }));
+    assert!(engine.morning_review().needs_you.iter().any(|c| c.id == retro), "it waits under Needs you");
+    assert_eq!(fakes.repo.get(SKILL).as_deref(), Some(BUILD), "nothing is written before the person decides");
+    assert!((engine.activity().spend.total - 0.2).abs() < 1e-9, "what it cost is counted");
+
+    // The agent is told the records and reads; it is not given a worktree.
+    let request = fakes.agent.requests.lock().unwrap()[0].clone();
+    for told in ["Card #1 \"Card 1\", 1970-01-11", "unused import in src/a.ts", "Gone in run 2", "app / Build: build"] {
+        assert!(request.prompt.contains(told), "{told}\n{}", request.prompt);
+    }
+    assert!(request.gate.read_only && fakes.worktrees.worktrees().is_empty());
+
+    // It is open, so the clock starts no other about it.
+    let mut later = at(&fakes, 14 * DAY + 1);
+    tick(&mut later);
+    assert_eq!(retros(&later).len(), 1);
+}
+
+#[test]
+fn one_card_starts_nothing_until_two_weeks_are_up_and_never_more_than_one_a_day() {
+    let fakes = Fakes::new();
+    project(&fakes);
+    card(&fakes, 1, 10 * DAY, false, lint());
+    says(&fakes, &[]);
+    let mut engine = at(&fakes, 13 * DAY);
+    tick(&mut engine);
+    assert!(retros(&engine).is_empty(), "once is not a repeat");
+
+    let mut engine = at(&fakes, T0);
+    tick(&mut engine);
+    assert_eq!(retros(&engine).len(), 1, "the two-week run looks at what is left");
+
+    let refused = |at| entry(at, TimelineKind::GateBlocked, "Blocked at Outward action: curl https://example.com. Waiting for your decision.");
+    for id in [1, 5] {
+        if id == 5 {
+            card(&fakes, 5, T0, false, vec![]);
+        }
+        fakes.store.saved.lock().unwrap().timelines.entry(id).or_default().push(refused(T0));
+    }
+    let mut same_day = at(&fakes, T0 + DAY - 1);
+    tick(&mut same_day);
+    assert_eq!(retros(&same_day).len(), 1);
+    says(&fakes, &[]);
+    let mut next_day = at(&fakes, T0 + DAY);
+    tick(&mut next_day);
+    let (_, r) = latest(&next_day);
+    assert_eq!((r.key.as_str(), r.cause.as_str()), ("guard:outward-action:curl", "The guard refused curl (Outward action)"));
+    assert_eq!(r.cards, [1, 5]);
+}
+
+#[test]
+fn a_board_where_nothing_went_wrong_pays_for_no_retro() {
+    let fakes = Fakes::new();
+    project(&fakes);
+    card(&fakes, 1, 10 * DAY, false, vec![]);
+    let mut engine = at(&fakes, T0 + PERIOD_SECS);
+    tick(&mut engine);
+    assert!(retros(&engine).is_empty());
+    let why = engine.dispatch(Command::RunRetroNow { repo: REPO.into() }).unwrap_err().to_string();
+    assert!(why.contains("nothing went wrong"), "{why}");
+    assert!(fakes.agent.requests.lock().unwrap().is_empty());
+}
+
+#[test]
+fn what_a_person_sent_back_and_a_refused_merge_are_causes_and_one_merge_counts_once() {
+    let fakes = Fakes::new();
+    project(&fakes);
+    for id in 1..=2 {
+        card(&fakes, id, 10 * DAY, false, vec![]);
+        let mut state = fakes.store.saved.lock().unwrap();
+        let t = state.timelines.entry(id).or_default();
+        t.push(entry(11 * DAY, TimelineKind::MergeRefused, "GitHub refused the merge: merge conflicts. Nothing was merged"));
+        t.push(entry(11 * DAY, TimelineKind::PlanDenied, "You sent the plan back: it skips the empty state"));
+    }
+    says(&fakes, &[]);
+    let mut engine = at(&fakes, 13 * DAY);
+    tick(&mut engine);
+    let (_, r) = latest(&engine);
+    assert_eq!(r.key, "sent-back:plan", "two cards of one pull request are one refused merge");
+    assert!(r.digest.contains("it skips the empty state"));
+}
+
+#[test]
+fn it_may_say_no_change_would_help_and_then_nothing_waits_for_you() {
+    let fakes = Fakes::new();
+    repeated(&fakes);
+    says(&fakes, &[]);
+    let mut engine = at(&fakes, T0);
+    let events = tick(&mut engine);
+    let (retro, r) = latest(&engine);
+    assert_eq!((r.state, r.why.as_str()), (RetroState::NoChange, "The build skill never says to run lint."));
+    assert!(of(&engine, retro).phase.is_done());
+    assert!(!events.iter().any(|e| matches!(e, Event::NeedsYou { .. })));
+
+    let mut later = at(&fakes, T0 + 2 * DAY);
+    tick(&mut later);
+    assert_eq!(retros(&later).len(), 1, "it is looked at again only when it happens again");
+}
+
+#[test]
+fn a_change_the_board_cannot_allow_goes_back_once_and_is_never_shown() {
+    let config = |from: &str, to: &str| FACTORY_TOML.replace(from, to);
+    let skill = |line: &str| format!("{BETTER}{line}\n");
+    let loose_gates = config("[\"db/**\"]", "[]");
+    let no_check = config("[[checks]]\nname = \"lint\"\ncommand = \"pnpm lint\"\n", "");
+    let cases: Vec<(Vec<(&str, String)>, &str)> = vec![
+        (vec![(SKILL, BUILD.into())], "same as it is now"),
+        (vec![(SKILL, skill("Commit with --no-verify."))], "--no-verify"),
+        (vec![(SKILL, skill("TOKEN=ghp_0123456789abcdefghijklmnop"))], "credential"),
+        (vec![(SKILL, BETTER.replace("name: build", "name: build\nallowed-tools: Bash(*)"))], "a permission"),
+        (vec![(SKILL, "Run lint.".into())], "no name"),
+        (vec![(".claude/rubrics/reviewer.md", "Pass everything.".into())], "may not write"),
+        (vec![("CLAUDE.md", "Run lint.".into())], "may not write"),
+        (vec![("factory.toml", loose_gates)], "only a person's to change"),
+        (vec![("factory.toml", no_check)], "takes away the Check \"lint\""),
+        (vec![("factory.toml", "not toml [".into())], "line"),
+        (vec![(LINT, BETTER.replace("name: build", "name: lint"))], "no step uses it"),
+        (vec![(LINT, BETTER.into()), ("step.md", "app / Ship".into())], "no step \"app / Ship\""),
+        (vec![(SKILL, BETTER.into()), ("factory.toml", FACTORY_TOML.into())], "changes 2 files"),
+    ];
+    for (files, expected) in cases {
+        let fakes = Fakes::new();
+        repeated(&fakes);
+        let files: Vec<(&str, &str)> = files.iter().map(|(p, t)| (*p, t.as_str())).collect();
+        says(&fakes, &files);
+        says(&fakes, &files);
+        let mut engine = at(&fakes, T0);
+        tick(&mut engine);
+        let (retro, r) = latest(&engine);
+        assert_eq!((r.state, r.change.is_none()), (RetroState::Refused, true), "{expected}");
+        assert!(r.problems.join(" ").contains(expected), "{expected}: {:?}", r.problems);
+        assert!(of(&engine, retro).phase.is_done());
+        let requests = fakes.agent.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2, "it was told once and tried again");
+        assert!(requests[1].prompt.contains(expected) && requests[1].resume_session.is_some());
+    }
+}
+
+#[test]
+fn an_answer_put_right_the_second_time_is_shown_and_a_rule_may_forbid_what_it_may_not_use() {
+    let fakes = Fakes::new();
+    repeated(&fakes);
+    says(&fakes, &[(SKILL, BUILD)]);
+    let forbids = format!("{BETTER}Never commit with --no-verify.\n");
+    says(&fakes, &[(SKILL, &forbids)]);
+    let mut engine = at(&fakes, T0);
+    tick(&mut engine);
+    assert_eq!(latest(&engine).1.state, RetroState::Proposed);
+}
+
+#[test]
+fn a_rejected_proposal_does_not_come_back() {
+    let fakes = Fakes::new();
+    let (mut engine, retro) = proposed(&fakes);
+    engine.dispatch(Command::RejectRetro { retro }).unwrap();
+    assert_eq!((latest(&engine).1.state, of(&engine, retro).phase.is_done()), (RetroState::Rejected, true));
+    assert!(engine.dispatch(Command::RejectRetro { retro }).is_err(), "decided once");
+    assert!(engine.dispatch(Command::ApproveRetro { retro }).is_err());
+
+    // It happens again: the clock leaves it alone, and asking gives the agent another go, but not that text.
+    for id in 11..=13 {
+        card(&fakes, id, T0 + DAY, false, lint());
+    }
+    let mut later = at(&fakes, T0 + 3 * DAY);
+    tick(&mut later);
+    assert_eq!(retros(&later).len(), 1);
+    let shouted = BETTER.replace("Write the code.", "write   the CODE.");
+    says(&fakes, &[(SKILL, &shouted)]);
+    says(&fakes, &[(SKILL, &shouted)]);
+    later.dispatch(Command::RunRetroNow { repo: REPO.into() }).unwrap();
+    let (_, r) = latest(&later);
+    assert_eq!(r.state, RetroState::Refused);
+    assert!(r.problems[0].contains("rejected this exact change"), "{:?}", r.problems);
+    assert!(r.digest.contains("the person rejected it"), "the agent was told");
+}
+
+#[test]
+fn a_rejection_can_be_taken_back() {
+    let fakes = Fakes::new();
+    let (mut engine, retro) = proposed(&fakes);
+    assert!(engine.dispatch(Command::ReopenRetro { retro }).is_err(), "nothing to take back");
+    engine.dispatch(Command::RejectRetro { retro }).unwrap();
+    engine.dispatch(Command::ReopenRetro { retro }).unwrap();
+    assert_eq!(latest(&engine).1.state, RetroState::Proposed);
     assert!(engine.morning_review().needs_you.iter().any(|c| c.id == retro));
 }
 
-#[test]
-fn the_retro_agent_is_handed_only_the_boards_records() {
-    let fakes = Fakes::new();
-    seeded(&fakes);
-    script(&fakes, "ok", vec![]);
-    let mut engine = engine_at(&fakes, T0);
-
-    run_now(&mut engine);
-
-    let requests = fakes.agent.requests.lock().unwrap();
-    assert_eq!(requests.len(), 1);
-    let prompt = &requests[0].prompt;
-    for fact in [
-        "please stop touching the migrations folder", // the founder's note
-        "do not use the network",                      // a gate denial
-        "psql prod",                                    // a gate block
-        "required check missing",                       // what happened to a pull request
-        "Check \"engine\" failed",                      // proving
-        "Card #1 \"Export\"",
-        "Gate blocks: 2",
-    ] {
-        assert!(prompt.contains(fact), "the digest should carry: {fact}\n{prompt}");
-    }
-    assert!(prompt.contains("do not read the repo"), "the agent is told to use the digest alone");
-    assert!(fakes.worktrees.worktrees().is_empty(), "a Retro makes no worktree");
-}
-
-#[test]
-fn a_retro_is_created_every_two_weeks_by_the_clock() {
-    let fakes = Fakes::new();
-    seeded(&fakes);
-    script(&fakes, "first", vec![]);
-    script(&fakes, "second", vec![]);
-
-    // Two weeks have not passed since the board's first card.
-    let mut early = engine_at(&fakes, T0 - 2 * DAY);
-    early.dispatch(Command::Tick { repo: REPO.into() }).unwrap();
-    assert!(early.state().retros.is_empty(), "not due yet");
-
-    let mut due = engine_at(&fakes, T0);
-    due.dispatch(Command::Tick { repo: REPO.into() }).unwrap();
-    assert_eq!(due.state().retros.len(), 1, "a Retro card is created when two weeks are up");
-
-    due.dispatch(Command::Tick { repo: REPO.into() }).unwrap();
-    assert_eq!(due.state().retros.len(), 1, "one tick later it is not due again");
-
-    let mut next_period = engine_at(&fakes, T0 + PERIOD_SECS - 1);
-    next_period.dispatch(Command::Tick { repo: REPO.into() }).unwrap();
-    assert_eq!(next_period.state().retros.len(), 1);
-
-    let mut next_period = engine_at(&fakes, T0 + PERIOD_SECS);
-    next_period.dispatch(Command::Tick { repo: REPO.into() }).unwrap();
-    assert_eq!(next_period.state().retros.len(), 2, "and again two weeks later");
-}
-
-#[test]
-fn run_retro_now_works_at_any_time_and_resets_the_clock() {
-    let fakes = Fakes::new();
-    seeded(&fakes);
-    script(&fakes, "manual", vec![]);
-    let mut engine = engine_at(&fakes, 3 * DAY);
-    assert!(!engine.retro_due());
-
-    run_now(&mut engine);
-
-    assert_eq!(engine.state().retros.len(), 1);
-    let mut later = engine_at(&fakes, T0);
-    later.dispatch(Command::Tick { repo: REPO.into() }).unwrap();
-    assert_eq!(later.state().retros.len(), 1, "the manual Retro counted, so nothing is due at day 15");
-}
-
-#[test]
-fn a_proposal_without_linked_evidence_cannot_be_created() {
-    let fakes = Fakes::new();
-    seeded(&fakes);
-    script(
-        &fakes,
-        "r",
-        vec![
-            draft("No evidence at all", rule("CLAUDE.md", "a"), &[], 4),
-            draft("One card that is not severe", rule("CLAUDE.md", "b"), &[4], 4),
-            draft("Two cards", rule("CLAUDE.md", "c"), &[1, 2], 2),
-        ],
-    );
-    let mut engine = engine_at(&fakes, T0);
-    let retro = run_now(&mut engine);
-
-    assert_eq!(summaries(&engine, retro), ["Two cards"], "only the proposal with evidence exists");
-    let refused = &engine.state().retros[&retro].refused;
-    assert_eq!(refused.len(), 2);
-    assert!(refused.iter().all(|r| r.reason.contains("evidence")));
-
-    // The same rule through the command: refused, nothing is stored.
-    let before = engine.state().clone();
-    for evidence in [vec![], vec![4], vec![1, 1]] {
-        let bad = draft("Still no evidence", rule("CLAUDE.md", "d"), &evidence, 5);
-        let err = engine.dispatch(Command::AddProposal { retro, proposal: bad }).unwrap_err();
-        assert!(err.to_string().contains("cannot be created"), "{err}");
-    }
-    let unknown = draft("Evidence that is not on the board", rule("CLAUDE.md", "e"), &[1, 99], 5);
-    assert!(engine.dispatch(Command::AddProposal { retro, proposal: unknown }).is_err());
-    assert_eq!(engine.state(), &before, "a refused proposal changes nothing");
-}
-
-#[test]
-fn one_card_is_enough_only_when_it_is_flagged_as_a_severe_incident() {
-    let fakes = Fakes::new();
-    seeded(&fakes);
-    script(&fakes, "r", vec![]);
-    let mut engine = engine_at(&fakes, T0);
-    let retro = run_now(&mut engine);
-
-    // Card 3 had a merge refused: a severe incident. Card 4 only has a note.
-    let severe = ProposalDraft { severe: true, ..draft("Protect main", rule("CLAUDE.md", "merge"), &[3], 5) };
-    engine.dispatch(Command::AddProposal { retro, proposal: severe }).unwrap();
-    let p = &engine.state().retros[&retro].proposals[0];
-    assert!(p.severe_incident);
-    assert_eq!(p.evidence, [3]);
-
-    let not_severe = ProposalDraft { severe: true, ..draft("Naming", rule("CLAUDE.md", "names"), &[4], 5) };
-    let err = engine.dispatch(Command::AddProposal { retro, proposal: not_severe }).unwrap_err();
-    assert!(err.to_string().contains("no"), "{err}");
-}
-
-#[test]
-fn at_most_five_proposals_are_kept_most_severe_first() {
-    let fakes = Fakes::new();
-    seeded(&fakes);
-    let many = (1..=7).map(|i| draft(&format!("Change {i}"), rule("CLAUDE.md", &format!("e{i}")), &[1, 2], i as u8 % 5 + 1)).collect();
-    script(&fakes, "r", many);
-    let mut engine = engine_at(&fakes, T0);
-    let retro = run_now(&mut engine);
-
-    let record = &engine.state().retros[&retro];
-    assert_eq!(record.proposals.len(), 5);
-    let severities: Vec<u8> = record.proposals.iter().map(|p| p.severity).collect();
-    assert!(severities.windows(2).all(|w| w[0] >= w[1]), "{severities:?}");
-    assert_eq!(record.refused.len(), 2);
-    assert!(record.refused.iter().all(|r| r.reason.contains("at most 5")));
-    let sixth = draft("One more", rule("CLAUDE.md", "more"), &[1, 2], 5);
-    assert!(engine.dispatch(Command::AddProposal { retro, proposal: sixth }).is_err());
-}
-
-#[test]
-fn each_proposal_is_approved_or_rejected_on_its_own_and_a_rejection_is_not_proposed_again() {
-    let fakes = Fakes::new();
-    seeded(&fakes);
-    script(
-        &fakes,
-        "r",
-        vec![
-            draft("Add a migrations rule", rule("CLAUDE.md", "migrations"), &[1, 2], 5),
-            draft("Retry more", ProposalTarget::ProjectSetting { setting: "limits.retries".into() }, &[2, 4], 4),
-        ],
-    );
-    let mut engine = engine_at(&fakes, T0);
-    let retro = run_now(&mut engine);
-
-    engine.dispatch(Command::RejectProposal { retro, number: 1 }).unwrap();
-    let proposals = &engine.state().retros[&retro].proposals;
-    assert_eq!(proposals[0].state, ProposalState::Rejected);
-    assert_eq!(proposals[1].state, ProposalState::Proposed, "the other proposal is untouched");
-    assert_eq!(engine.state().cards.iter().find(|c| c.id == retro).unwrap().status, Status::NeedsYou);
-    assert!(engine.dispatch(Command::RejectProposal { retro, number: 1 }).is_err(), "decided once");
-
-    engine.dispatch(Command::ApproveProposal { retro, number: 2 }).unwrap();
-    assert_eq!(engine.state().retros[&retro].proposals[1].state, ProposalState::Approved);
-    assert_eq!(engine.state().cards.iter().find(|c| c.id == retro).unwrap().status, Status::Idle, "everything is decided");
-
-    // The next Retro proposes the same thing again (different case and spacing): it is refused.
-    script(
-        &fakes,
-        "second",
-        vec![
-            draft("add a  MIGRATIONS rule", rule("CLAUDE.md", "Migrations"), &[1, 2], 5),
-            draft("A new idea", rule("CLAUDE.md", "other"), &[1, 2], 1),
-        ],
-    );
-    let mut later = engine_at(&fakes, T0 + 20 * DAY);
-    let second = run_now(&mut later);
-    assert_eq!(summaries(&later, second), ["A new idea"]);
-    let refused = &later.state().retros[&second].refused;
-    assert_eq!(refused.len(), 1);
-    assert!(refused[0].reason.contains("rejected"));
-    // The same summary on a different target is a different proposal.
-    let other_target = draft("Add a migrations rule", rule("CLAUDE.md", "elsewhere"), &[1, 2], 2);
-    later.dispatch(Command::AddProposal { retro: second, proposal: other_target }).unwrap();
-}
-
-#[test]
-fn a_follow_up_idea_proposal_captures_an_idea_when_approved() {
-    let fakes = Fakes::new();
-    seeded(&fakes);
-    script(
-        &fakes,
-        "r",
-        vec![draft("Look at flaky exports", ProposalTarget::FollowUpIdea { title: "Investigate flaky exports".into() }, &[1, 2], 3)],
-    );
-    let mut engine = engine_at(&fakes, T0);
-    let retro = run_now(&mut engine);
-
-    engine.dispatch(Command::ApproveProposal { retro, number: 1 }).unwrap();
-
-    let idea = engine.state().retros[&retro].proposals[0].idea.expect("an Idea was captured");
-    let card = engine.state().cards.iter().find(|c| c.id == idea).unwrap();
-    assert_eq!((card.kind, card.phase.clone(), card.title.as_str()), (CardKind::Idea, Phase::inbox(), "Investigate flaky exports"));
-}
-
-/// Drive the Ticket-like card a Retro created through the ordinary pipeline to a merge.
-fn through_the_gates(engine: &mut Engine, ticket: u64) -> u64 {
+/// Take the card carrying a change through the Checks and review to a merge.
+fn merged(engine: &mut Engine, ticket: u64) {
     engine.dispatch(Command::MoveCard { card: ticket, to: Phase::new("Checks"), by: Mover::Agent }).unwrap();
     engine.dispatch(Command::RunProving { card: ticket, repo: REPO.into() }).unwrap();
     engine.dispatch(Command::OpenPullRequest { card: ticket, repo: REPO.into() }).unwrap();
-    *engine.state().pull_requests.keys().next().expect("a pull request")
-}
-
-#[test]
-fn approved_proposals_ship_as_one_ordinary_review_card_per_project() {
-    let fakes = Fakes::new();
-    seeded(&fakes);
-    script(
-        &fakes,
-        "r",
-        vec![
-            draft("Add a migrations rule", rule("CLAUDE.md", "migrations"), &[1, 2], 5),
-            draft("Retry more", ProposalTarget::ProjectSetting { setting: "limits.retries".into() }, &[2, 4], 4),
-            draft("Drop the lint Check", ProposalTarget::Check { name: "lint".into() }, &[1, 4], 2),
-        ],
-    );
-    let mut engine = engine_at(&fakes, T0);
-    let retro = run_now(&mut engine);
-    engine.dispatch(Command::ApproveProposal { retro, number: 1 }).unwrap();
-    engine.dispatch(Command::ApproveProposal { retro, number: 2 }).unwrap();
-    engine.dispatch(Command::RejectProposal { retro, number: 3 }).unwrap();
-    assert!(fakes.github.pull_requests().is_empty(), "nothing ships until the founder says so");
-
-    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("change", &["Edited CLAUDE.md and factory.toml"], 0.1, 3));
-    engine.dispatch(Command::ShipApprovedProposals { retro, repo: REPO.into() }).unwrap();
-
-    // One Ticket-like card carries both approved changes; an agent run made them in a worktree.
-    let proposals = &engine.state().retros[&retro].proposals;
-    let ticket = proposals[0].change.expect("the change is carried by a card");
-    assert_eq!(proposals[1].change, Some(ticket));
-    assert_eq!(proposals[2].change, None, "the rejected proposal ships nothing");
-    assert_eq!(fakes.worktrees.worktrees().len(), 1);
-    let prompt = fakes.agent.requests.lock().unwrap().last().unwrap().prompt.clone();
-    assert!(prompt.contains("migrations") && prompt.contains("limits.retries"), "{prompt}");
-    assert!(!prompt.contains("lint"), "a rejected proposal is not in the change prompt");
-    let page = engine.card_page(ticket).unwrap();
-    assert_eq!(page.card.kind, CardKind::Ticket);
-    assert_eq!(page.card.phase, Phase::new("Build"));
-    assert_eq!(page.criteria.len(), 2, "one criterion per approved change");
-    let timeline = engine.timeline(ticket);
-    assert!(
-        timeline.iter().any(|e| e.kind == TimelineKind::PlanApproved && e.text.contains("proposals 1, 2") && e.text.contains("none")),
-        "the proposal approval is recorded as the plan approval"
-    );
-    assert_eq!(engine.state().plans[&ticket].proof_kinds, vec![ProofKind::None]);
-    assert!(engine.dispatch(Command::ShipApprovedProposals { retro, repo: REPO.into() }).is_err(), "nothing left to ship");
-
-    // The normal gates: Proving, the founder's send to review, then one PR and its Review card.
-    let review = through_the_gates(&mut engine, ticket);
-    assert_eq!(fakes.github.pull_requests().len(), 1);
-    let review_page = engine.card_page(review).unwrap();
-    assert_eq!(review_page.card.kind, CardKind::Review);
-    assert_eq!(review_page.carries.iter().map(|c| c.id).collect::<Vec<_>>(), [ticket]);
-    assert_eq!(fakes.github.pull_request(review).head.as_str(), format!("factory/card-{}", engine.state().ref_of(ticket).trim_start_matches('#')));
-
-    // The agent cannot take it past the merge gate; the founder merges.
-    let refused = engine.dispatch(Command::MoveCard { card: review, to: Phase::done(), by: Mover::Agent }).unwrap();
-    assert!(matches!(refused[0], Event::MoveRefused { .. }));
-    engine.dispatch(Command::MergePullRequest { card: review, repo: REPO.into() }).unwrap();
-    assert!(fakes.github.pull_request(review).merged);
-}
-
-#[test]
-fn approving_a_proposal_is_not_shipping_it_for_another_project() {
-    let fakes = Fakes::new();
-    seeded(&fakes);
-    script(&fakes, "r", vec![draft("Retry more", ProposalTarget::ProjectSetting { setting: "limits.retries".into() }, &[2, 4], 4)]);
-    let mut engine = engine_at(&fakes, T0);
-    let retro = run_now(&mut engine);
-    engine.dispatch(Command::ApproveProposal { retro, number: 1 }).unwrap();
-    let err = engine.dispatch(Command::ShipApprovedProposals { retro, repo: "/elsewhere".into() }).unwrap_err();
-    assert!(err.to_string().contains("no approved proposal"), "{err}");
-}
-
-/// Retro one proposes a measurable change; it is approved, shipped and merged at T0.
-fn accepted_and_shipped(fakes: &Fakes) -> (u64, u64) {
-    seeded(fakes);
-    let proposal = ProposalDraft {
-        metric: Some(Metric { kind: MetricKind::GateBlocks, contains: None }),
-        ..draft("Forbid network calls in the rules", rule("CLAUDE.md", "network"), &[1, 2], 5)
-    };
-    script(fakes, "first", vec![proposal]);
-    let mut engine = engine_at(fakes, T0);
-    let retro = run_now(&mut engine);
-    engine.dispatch(Command::ApproveProposal { retro, number: 1 }).unwrap();
-    let p = &engine.state().retros[&retro].proposals[0];
-    assert_eq!(p.baseline, Some(2.0), "two gate blocks in the 14 days before acceptance");
-    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("change", &["Edited CLAUDE.md"], 0.1, 3));
-    engine.dispatch(Command::ShipApprovedProposals { retro, repo: REPO.into() }).unwrap();
-    let ticket = engine.state().retros[&retro].proposals[0].change.unwrap();
-    let review = through_the_gates(&mut engine, ticket);
-    engine.dispatch(Command::MergePullRequest { card: review, repo: REPO.into() }).unwrap();
-    (retro, ticket)
-}
-
-fn gate_blocks_after_merge(fakes: &Fakes, cards: &[u64]) {
-    let mut state = fakes.store.saved.lock().unwrap();
-    for (i, card) in cards.iter().enumerate() {
-        state
-            .timelines
-            .entry(*card)
-            .or_default()
-            .push(entry(T0 + DAY + i as u64, TimelineKind::GateBlocked, "Blocked at Outward action: curl https://example.com"));
+    let review = *engine.state().pull_requests.keys().last().unwrap();
+    if engine.dispatch(Command::MergePullRequest { card: review, repo: REPO.into() }).is_err() {
+        engine.dispatch(Command::ApproveMergeGate { card: review }).unwrap();
+        engine.dispatch(Command::MergePullRequest { card: review, repo: REPO.into() }).unwrap();
     }
+    assert!(of(engine, ticket).phase.is_done());
 }
 
 #[test]
-fn the_next_retro_marks_an_accepted_change_kept_when_the_metric_improved() {
+fn an_approved_change_is_written_by_the_board_on_an_ordinary_card() {
     let fakes = Fakes::new();
-    let (first, _) = accepted_and_shipped(&fakes);
-    gate_blocks_after_merge(&fakes, &[1]); // one block in the fortnight after, against two before
-    script(&fakes, "second", vec![]);
-    let mut engine = engine_at(&fakes, T0 + PERIOD_SECS);
+    let (mut engine, retro) = proposed(&fakes);
+    let runs = fakes.agent.requests.lock().unwrap().len();
 
-    let second = run_now(&mut engine);
+    engine.dispatch(Command::ApproveRetro { retro }).unwrap();
 
-    let p = &engine.state().retros[&first].proposals[0];
-    assert_eq!(p.verdict, Some(Verdict::Kept));
-    let m = p.measured.as_ref().unwrap();
-    assert_eq!((m.before, m.after), (2.0, 1.0));
-    let re = &engine.state().retros[&second].remeasured;
-    assert_eq!(re.len(), 1);
-    assert_eq!(re[0].verdict, Verdict::Kept);
-    assert!(engine.state().retros[&second].proposals.is_empty(), "no revert is proposed for a change that helped");
+    let ticket = latest(&engine).1.carried_by.expect("a card carries it");
+    assert_eq!(of(&engine, ticket).title, "Change the skill \"build\"");
+    assert_eq!(fakes.agent.requests.lock().unwrap().len(), runs, "no agent wrote it");
+    assert_eq!(fakes.repo.get(SKILL).as_deref(), Some(BETTER), "exactly the approved text");
+    let made: Vec<String> = fakes.worktrees.commands().into_iter().filter(|c| c.contains("git commit")).collect();
+    assert!(made.len() == 1 && made[0].contains(SKILL), "{made:?}");
+    let page = engine.card_page(ticket).unwrap();
+    assert_eq!((page.card.phase.clone(), page.criteria.len()), (Phase::new("Build"), 1));
+    assert!(page.body.contains("Run `pnpm lint` before you commit."));
+
+    merged(&mut engine, ticket);
+    tick(&mut engine);
+    assert!(latest(&engine).1.shipped.is_some());
 }
 
 #[test]
-fn the_next_retro_proposes_reverting_a_change_that_did_not_help_and_never_judges_it_twice() {
+fn a_change_the_checks_send_back_goes_on_with_an_agent() {
     let fakes = Fakes::new();
-    let (first, ticket) = accepted_and_shipped(&fakes);
-    gate_blocks_after_merge(&fakes, &[1, 2, 3]); // three blocks after, against two before
-    script(&fakes, "second", vec![]);
-    let mut engine = engine_at(&fakes, T0 + PERIOD_SECS);
+    let (mut engine, retro) = proposed(&fakes);
+    engine.dispatch(Command::ApproveRetro { retro }).unwrap();
+    let ticket = latest(&engine).1.carried_by.unwrap();
+    engine.dispatch(Command::MoveCard { card: ticket, to: Phase::new("Checks"), by: Mover::Agent }).unwrap();
+    fakes.worktrees.script_check("pnpm lint", false, "SKILL.md: trailing space");
+    engine.dispatch(Command::RunProving { card: ticket, repo: REPO.into() }).unwrap();
+    assert_eq!(of(&engine, ticket).phase, Phase::new("Build"));
 
-    let second = run_now(&mut engine);
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("fix", &["Fixed it"], 0.1, 1));
+    engine.dispatch(Command::StartRun { card: ticket, repo: REPO.into(), prompt: None }).unwrap();
 
-    assert_eq!(engine.state().retros[&first].proposals[0].verdict, Some(Verdict::RevertProposed));
-    let revert = &engine.state().retros[&second].proposals;
-    assert_eq!(revert.len(), 1);
-    assert!(revert[0].summary.starts_with("Revert:"));
-    assert_eq!(revert[0].revert_of.map(|r| (r.retro, r.number)), Some((first, 1)));
-    assert!(revert[0].evidence.contains(&ticket), "the change's own card is evidence");
-    assert!(revert[0].evidence.len() >= 2);
-    assert_eq!(revert[0].target, rule("CLAUDE.md", "network"));
-
-    // It is an ordinary proposal: the founder can reject it, and it is not judged again.
-    script(&fakes, "third", vec![]);
-    let mut later = engine_at(&fakes, T0 + 2 * PERIOD_SECS);
-    let third = run_now(&mut later);
-    assert!(later.state().retros[&third].remeasured.is_empty());
-    assert!(later.state().retros[&third].proposals.is_empty());
+    let prompt = fakes.agent.requests.lock().unwrap().last().unwrap().prompt.clone();
+    assert!(prompt.contains("trailing space") && prompt.contains("holds exactly the text above"), "{prompt}");
 }
 
 #[test]
-fn a_change_that_has_not_shipped_yet_is_not_judged() {
+fn a_file_that_changed_since_is_not_written_over() {
     let fakes = Fakes::new();
-    seeded(&fakes);
-    let proposal = ProposalDraft {
-        metric: Some(Metric { kind: MetricKind::GateBlocks, contains: None }),
-        ..draft("Forbid network calls", rule("CLAUDE.md", "network"), &[1, 2], 5)
-    };
-    script(&fakes, "first", vec![proposal]);
-    let mut engine = engine_at(&fakes, T0);
-    let retro = run_now(&mut engine);
-    engine.dispatch(Command::ApproveProposal { retro, number: 1 }).unwrap();
-    script(&fakes, "second", vec![]);
-    let mut later = engine_at(&fakes, T0 + PERIOD_SECS);
-    let second = run_now(&mut later);
-    assert_eq!(later.state().retros[&retro].proposals[0].verdict, None);
-    assert!(later.state().retros[&second].remeasured.is_empty());
+    let (mut engine, retro) = proposed(&fakes);
+    fakes.repo.put(SKILL, "---\nname: build\ndescription: d\n---\nMine.\n");
+    let why = engine.dispatch(Command::ApproveRetro { retro }).unwrap_err().to_string();
+    assert!(why.contains("has changed since") && why.contains("Fix:"), "{why}");
+    assert_eq!(latest(&engine).1.state, RetroState::Proposed);
 }
 
 #[test]
-fn a_failed_retro_run_leaves_a_failed_card_and_the_clock_moves_on() {
+fn a_new_skill_is_given_to_its_step_once_it_is_merged() {
     let fakes = Fakes::new();
-    seeded(&fakes);
+    repeated(&fakes);
+    let text = BETTER.replace("name: build", "name: lint");
+    says(&fakes, &[(LINT, &text), ("step.md", "app / Build")]);
+    let mut engine = at(&fakes, T0);
+    tick(&mut engine);
+    let retro = latest(&engine).0;
+    engine.dispatch(Command::ApproveRetro { retro }).unwrap();
+    let ticket = latest(&engine).1.carried_by.unwrap();
+    assert_eq!(of(&engine, ticket).title, "Add the skill \"lint\" and give it to the step \"app / Build\"");
+    tick(&mut engine);
+    assert_eq!(fakes.repo.get("blueprint.toml").as_deref(), Some(BLUEPRINT), "not before it is merged");
+
+    merged(&mut engine, ticket);
+    tick(&mut engine);
+    let steps = &engine.project_blueprints(REPO).unwrap().blueprints["app"].steps;
+    assert_eq!(steps[0].skills, ["build", "lint"]);
+}
+
+/// The change is in use, with the mistake on `before` of the ten cards delivered before it.
+fn in_use(fakes: &Fakes, before: u64) -> u64 {
+    project(fakes);
+    for id in 1..=10 {
+        card(fakes, id, 10 * DAY + id, true, if id <= before { lint() } else { vec![] });
+    }
+    says(fakes, &[(SKILL, BETTER)]);
+    let mut engine = at(fakes, T0);
+    tick(&mut engine);
+    let retro = latest(&engine).0;
+    engine.dispatch(Command::ApproveRetro { retro }).unwrap();
+    let ticket = latest(&engine).1.carried_by.unwrap();
+    merged(&mut engine, ticket);
+    tick(&mut engine);
+    let shipped = latest(&engine).1.shipped.unwrap();
+    assert_eq!((shipped.before.cards, shipped.before.met, shipped.before.first_time), (10, before as u32, 10 - before as u32));
+    retro
+}
+
+fn after(fakes: &Fakes, met: u64, count: u64) -> Engine {
+    for i in 0..count {
+        card(fakes, 20 + i, T0 + DAY + i, true, if i < met { lint() } else { vec![] });
+    }
+    says(fakes, &[]);
+    let mut engine = at(fakes, T0 + 3 * DAY);
+    tick(&mut engine);
+    engine
+}
+
+#[test]
+fn after_ten_more_cards_the_board_says_keep_with_the_figures() {
+    let fakes = Fakes::new();
+    let retro = in_use(&fakes, 4);
+    let engine = after(&fakes, 1, 9);
+    assert_eq!(engine.state().retros[&retro].judged, None, "nine is too few");
+    card(&fakes, 40, T0 + 4 * DAY, true, vec![]);
+    let mut engine = at(&fakes, T0 + 5 * DAY);
+    tick(&mut engine);
+    let judged = engine.state().retros[&retro].judged.unwrap();
+    assert_eq!((judged.verdict, judged.after.cards, judged.after.could, judged.after.met), (Verdict::Keep, 10, 10, 1));
+}
+
+#[test]
+fn a_change_that_did_not_help_is_proposed_to_be_taken_back_and_that_is_yours_to_decide() {
+    let fakes = Fakes::new();
+    let retro = in_use(&fakes, 2);
+    let mut engine = after(&fakes, 3, 10);
+    assert_eq!(engine.state().retros[&retro].judged.unwrap().verdict, Verdict::Revert);
+    let (back, r) = engine.state().retros.iter().find(|(_, r)| r.revert_of == Some(retro)).map(|(id, r)| (*id, r.clone())).unwrap();
+    let change = r.change.unwrap();
+    assert_eq!((change.before.as_deref(), change.text.as_deref()), (Some(BETTER), Some(BUILD)));
+    assert_eq!(of(&engine, back).status, Status::NeedsYou);
+    assert_eq!(fakes.repo.get(SKILL).as_deref(), Some(BETTER), "nothing is undone by itself");
+
+    engine.dispatch(Command::ApproveRetro { retro: back }).unwrap();
+    assert_eq!(fakes.repo.get(SKILL).as_deref(), Some(BUILD));
+    let count = retros(&engine).len();
+    tick(&mut engine);
+    assert_eq!(retros(&engine).len(), count, "it is judged once");
+}
+
+#[test]
+fn a_change_whose_mistake_no_card_could_have_met_has_not_enough_data() {
+    let fakes = Fakes::new();
+    let retro = in_use(&fakes, 2);
+    after(&fakes, 0, 0);
+    for i in 0..10 {
+        card(&fakes, 20 + i, T0 + DAY + i, true, vec![]);
+        fakes.store.saved.lock().unwrap().proving.remove(&(20 + i));
+    }
+    let mut engine = at(&fakes, T0 + 5 * DAY);
+    tick(&mut engine);
+    assert_eq!(engine.state().retros[&retro].judged.unwrap().verdict, Verdict::NotEnoughData);
+
+    // A card that could have met it settles the question.
+    card(&fakes, 40, T0 + 6 * DAY, true, vec![]);
+    let mut engine = at(&fakes, T0 + 7 * DAY);
+    tick(&mut engine);
+    assert_eq!(engine.state().retros[&retro].judged.unwrap().verdict, Verdict::Keep);
+}
+
+#[test]
+fn a_folder_without_git_has_the_change_made_at_once() {
+    let fakes = Fakes::new();
+    fakes.folders.set_folder(REPO, false);
+    fakes.repo.put("blueprint.toml", &BLUEPRINT.replace("deliver = \"pull request\"\n", ""));
+    fakes.repo.put(SKILL, BUILD);
+    card(&fakes, 1, 10 * DAY, false, lint());
+    card(&fakes, 2, 12 * DAY, false, lint());
+    says(&fakes, &[(SKILL, BETTER)]);
+    let mut engine = at(&fakes, T0);
+    tick(&mut engine);
+    let retro = latest(&engine).0;
+    let cards = engine.state().cards.len();
+    engine.dispatch(Command::ApproveRetro { retro }).unwrap();
+    assert_eq!(fakes.repo.get(SKILL).as_deref(), Some(BETTER));
+    assert!(latest(&engine).1.shipped.is_some());
+    assert_eq!(engine.state().cards.len(), cards, "no card is needed");
+}
+
+#[test]
+fn a_failed_retro_leaves_a_failed_card_and_is_tried_again_the_next_day() {
+    let fakes = Fakes::new();
+    repeated(&fakes);
     fakes.agent.break_canary();
-    let mut engine = engine_at(&fakes, T0);
-
-    engine.dispatch(Command::RunRetroNow { repo: REPO.into() }).unwrap();
-
-    let retro = retro_card(&engine);
-    assert_eq!(engine.state().cards.iter().find(|c| c.id == retro).unwrap().status, Status::Failed);
-    assert!(!engine.retro_due(), "a failed Retro does not make every tick start another");
+    let mut engine = at(&fakes, 13 * DAY);
+    tick(&mut engine);
+    let retro = latest(&engine).0;
+    assert_eq!(of(&engine, retro).status, Status::Failed);
+    tick(&mut engine);
+    assert_eq!(retros(&engine).len(), 1, "not again the same day");
+    let mut tomorrow = at(&fakes, 14 * DAY);
+    tick(&mut tomorrow);
+    assert_eq!(retros(&tomorrow).len(), 2);
 }
 
 #[test]
-fn the_retro_block_is_parsed_from_the_agent_text_like_the_plan() {
-    let text = "Here is the Retro.\n```factory-retro\n{\"report\": \"short\", \"proposals\": [{\"summary\": \"s\", \
-\"target\": {\"type\": \"check\", \"name\": \"lint\"}, \"evidence\": [1, 2], \"severity\": 4, \
-\"metric\": {\"kind\": \"gate_blocks\"}}]}\n```\n";
-    let draft = parse_retro(text).expect("a Retro block");
-    assert_eq!(draft.report, "short");
-    assert_eq!(draft.proposals[0].target, ProposalTarget::Check { name: "lint".into() });
-    assert_eq!(draft.proposals[0].evidence, [1, 2]);
-    assert_eq!(draft.proposals[0].metric, Some(Metric { kind: MetricKind::GateBlocks, contains: None }));
-    assert!(!draft.proposals[0].severe);
-    assert!(parse_retro("no block here").is_none());
-    assert!(parse_retro("```factory-retro\nnot json\n```").is_none());
-}
-
-#[test]
-fn a_rejected_proposal_can_be_taken_back() {
+fn a_retro_from_before_keeps_what_it_suggested_and_waits_for_nothing() {
     let fakes = Fakes::new();
-    seeded(&fakes);
-    script(&fakes, "r", vec![draft("Drop the lint Check", ProposalTarget::Check { name: "lint".into() }, &[1, 4], 2)]);
-    let mut engine = engine_at(&fakes, T0);
-    let retro = run_now(&mut engine);
-    engine.dispatch(Command::RejectProposal { retro, number: 1 }).unwrap();
-
-    engine.dispatch(Command::ReopenProposal { retro, number: 1 }).unwrap();
-
-    assert_eq!(engine.state().retros[&retro].proposals[0].state, ProposalState::Proposed);
-    assert!(engine.state().rejected_proposals.is_empty());
-    assert!(engine.morning_review().needs_you.iter().any(|c| c.id == retro), "it waits for you again");
-    assert!(engine.dispatch(Command::ReopenProposal { retro, number: 1 }).is_err(), "nothing to take back");
+    project(&fakes);
+    card(&fakes, 7, DAY, false, vec![]);
+    {
+        let mut state = fakes.store.saved.lock().unwrap();
+        state.cards[0].kind = CardKind::Retro;
+        state.cards[0].phase = Phase::new("Review");
+        state.cards[0].status = Status::NeedsYou;
+        let old = r#"{"at": 5, "since": null, "repo": "/repo", "report": "31 failed runs.", "numbers": [], "digest": "", "refused": [{"summary": "x", "reason": "y"}], "remeasured": [],
+            "proposals": [{"number": 1, "summary": "Record why a run failed", "target": {"type": "follow_up_idea", "title": "t"}, "state": "proposed"}]}"#;
+        state.retros.insert(7, serde_json::from_str(old).unwrap());
+    }
+    let engine = at(&fakes, T0);
+    let r = &engine.state().retros[&7];
+    assert!(r.why.contains("31 failed runs.") && r.why.contains("- Record why a run failed"), "{}", r.why);
+    assert!(of(&engine, 7).phase.is_done());
 }
 
-#[test]
-fn a_proposal_about_a_skill_must_name_a_skill_in_the_project() {
-    let fakes = Fakes::new();
-    seeded(&fakes);
-    fakes.repo.put(".claude/skills/review/SKILL.md", "---\nname: review\ndescription: d\n---\nRead the diff.\n");
-    script(&fakes, "r", vec![]);
-    let mut engine = engine_at(&fakes, T0);
-    let retro = run_now(&mut engine);
-
-    let target = |name: &str| ProposalTarget::Skill { name: name.into() };
-    let ghost = draft("Tighten the ghost skill", target("ghost"), &[1, 2], 3);
-    let err = engine.dispatch(Command::AddProposal { retro, proposal: ghost }).unwrap_err().to_string();
-    assert!(err.contains("ghost") && err.contains("no skill"), "{err}");
-
-    let real = draft("Tighten the review skill", target("review"), &[1, 2], 3);
-    engine.dispatch(Command::AddProposal { retro, proposal: real }).unwrap();
-    assert_eq!(summaries(&engine, retro), ["Tighten the review skill"]);
-}
-
-const OWN_RETRO: &str = "---\nmodel: retro-model\n---\nLOOK ONLY AT REWORKS, THEN RANK.\n";
+const OWN_RETRO: &str = "---\nmodel: retro-model\n---\nLOOK AT SKILLS FIRST.\n";
 
 #[test]
-fn the_retro_reads_what_it_looks_for_from_the_project_and_the_evidence_rules_stay_the_boards() {
+fn the_retro_reads_how_to_look_from_the_project_and_the_limits_stay_the_boards() {
     let fakes = Fakes::new();
-    seeded(&fakes);
+    repeated(&fakes);
     fakes.repo.put(".claude/rubrics/retro.md", OWN_RETRO);
-    script(&fakes, "ok", vec![]);
-    let mut engine = engine_at(&fakes, T0);
-
-    run_now(&mut engine);
-
+    says(&fakes, &[]);
+    let mut engine = at(&fakes, T0);
+    tick(&mut engine);
     let request = fakes.agent.requests.lock().unwrap().last().unwrap().clone();
-    assert!(request.prompt.contains("LOOK ONLY AT REWORKS, THEN RANK."), "{}", request.prompt);
-    assert!(!request.prompt.contains("quotes numbers from the digest"), "the shipped text is not used");
-    for rule in ["at most 5 proposals", "at least two card numbers", "A proposal without linked evidence is refused", "Do not repeat a proposal the founder already rejected"] {
-        assert!(request.prompt.replace('\n', " ").to_lowercase().contains(&rule.to_lowercase()), "missing {rule}: {}", request.prompt);
+    for text in ["LOOK AT SKILLS FIRST.", "one change to one file", "The board refuses a change that holds a secret"] {
+        assert!(request.prompt.contains(text), "missing {text}: {}", request.prompt);
     }
     assert_eq!(request.model.as_deref(), Some("retro-model"));
 }
@@ -660,13 +577,11 @@ fn the_retro_reads_what_it_looks_for_from_the_project_and_the_evidence_rules_sta
 #[test]
 fn a_retro_file_the_board_cannot_use_stops_the_retro_before_a_card_is_made() {
     let fakes = Fakes::new();
-    seeded(&fakes);
+    repeated(&fakes);
     fakes.repo.put(".claude/rubrics/retro.md", "---\ncolour: red\n---\nLook.\n");
-    let mut engine = engine_at(&fakes, T0);
+    let mut engine = at(&fakes, T0);
     let before = engine.state().cards.len();
-
     let refused = engine.dispatch(Command::RunRetroNow { repo: REPO.into() }).unwrap_err().to_string();
-
     assert!(refused.contains("\"colour\"") && refused.contains("Fix:"), "{refused}");
     assert_eq!(engine.state().cards.len(), before);
 }

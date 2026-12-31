@@ -150,7 +150,7 @@ impl BoardState {
 }
 
 /// When a Card that is Done got there.
-fn delivered_at(state: &BoardState, card: &Card) -> Option<u64> {
+pub(crate) fn delivered_at(state: &BoardState, card: &Card) -> Option<u64> {
     if !card.phase.is_done() {
         return None;
     }

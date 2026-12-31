@@ -301,10 +301,6 @@ pub fn parse_line(line: &str) -> Parsed {
                         if let Some(plan) = factory_board_engine::parse_plan(full) {
                             out.push(AgentMessage::Plan(plan));
                         }
-                        // A Retro run ends with a fenced factory-retro block.
-                        if let Some(retro) = factory_board_engine::parse_retro(full) {
-                            out.push(AgentMessage::Retro(retro));
-                        }
                         // The check of a step's lines ends with a fenced factory-scores block.
                         if let Some(scores) = factory_board_engine::checklist::parse_scores(full) {
                             out.push(AgentMessage::Scores(scores));
