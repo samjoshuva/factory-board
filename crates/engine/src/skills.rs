@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::{Engine, EngineError, Event};
 
 pub const SKILLS_DIR: &str = ".claude/skills";
-const SKILL_FILE: &str = "SKILL.md";
+pub(crate) const SKILL_FILE: &str = "SKILL.md";
 
 /// One skill of the Project, read from its folder.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -340,11 +340,6 @@ impl Engine {
             }
         }
         Ok(out)
-    }
-
-    /// The folder names under the Project's skills folder; none when it cannot be read.
-    pub(crate) fn project_skill_names(&self, repo: &str) -> Vec<String> {
-        self.ports.repo.list_dirs(repo, SKILLS_DIR).unwrap_or_default()
     }
 
     /// The folder of a skill on this machine, for opening it in the person's own editor.

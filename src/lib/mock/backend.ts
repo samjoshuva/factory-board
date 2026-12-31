@@ -694,52 +694,42 @@ export function createMock() {
     runRetro: async (_repo, onlyIfDue) => {
       if (onlyIfDue) return delay(false, 10);
       const r = create(
-        { title: `Retro: run on demand`, kind: "retro", phase: "review", status: "running" },
-        { timeline: [{ at: nowSec(), kind: { type: "run_started" }, text: "The Retro agent is reading the board's records.", delivered: true }] },
+        { title: "Retro: Service postgres did not start", kind: "retro", phase: "review", status: "running" },
+        { timeline: [{ at: nowSec(), kind: { type: "run_started" }, text: "Retro started", delivered: true }] },
       );
+      r.retro = { ...clone(get(15).retro!), at: nowSec(), cause: "Service postgres did not start", cards: [8, 17], mistake: "", why: "", change: null, state: "looking" };
       setTimeout(() => {
-        const first = [...recs.values()].find((x) => x.card.id === 15)?.retro;
-        if (first) {
-          r.retro = { ...clone(first), at: nowSec() };
-          r.retro.proposals = r.retro.proposals.map((p) => ({ ...p, state: "proposed" as const, change: null, idea: null }));
-        }
-        place(r, "review", "needs_you");
-        log(r, { type: "run_ended" }, "Retro report ready.");
+        Object.assign(r.retro!, {
+          mistake: "Postgres was not running when two cards were checked.",
+          why: "It starts with the machine, and was stopped by hand both times. No skill or setting would have prevented that.",
+          state: "no_change",
+        });
+        place(r, "shipped", "idle");
+        log(r, { type: "run_ended" }, "Retro finished. No change would help");
       }, 2500);
       return delay(true);
     },
-    approveProposal: async (retro, number) => {
+    approveRetro: async (retro) => {
       const r = get(retro);
-      const p = r.retro?.proposals.find((x) => x.number === number);
-      if (!p) throw new Error(`Proposal ${number} is not on Retro #${retro}`);
-      p.state = "approved";
-      if (p.target.type === "follow_up_idea") {
-        const idea = create({ title: p.target.title, kind: "idea", phase: "inbox", status: "idle" }, {
-          timeline: [{ at: nowSec(), kind: { type: "captured" }, text: `Captured from Retro #${retro}.`, delivered: true }],
-        });
-        p.idea = idea.card.id;
-      }
+      if (r.retro?.state !== "proposed") throw new Error("This Retro has no change waiting for you");
+      const t = create({ title: 'Change the skill "build"', kind: "ticket", phase: "building", status: "running" });
+      log(t, { type: "plan_approved" }, `You approved this change in Retro #${retro}. The board writes the text; no agent does.`);
+      Object.assign(r.retro, { state: "approved", carried_by: t.card.id });
+      place(r, "shipped", "idle");
       return delay(undefined);
     },
-    rejectProposal: async (retro, number) => {
-      const p = get(retro).retro?.proposals.find((x) => x.number === number);
-      if (!p) throw new Error(`Proposal ${number} is not on Retro #${retro}`);
-      p.state = "rejected";
-      return delay(undefined);
-    },
-    reopenProposal: async (retro, number) => {
-      const p = get(retro).retro?.proposals.find((x) => x.number === number);
-      if (!p || p.state === "proposed" || p.change !== null || p.idea !== null) throw new Error("That decision cannot be taken back");
-      p.state = "proposed";
-      return delay(undefined);
-    },
-    shipRetroChanges: async (retro, repo) => {
+    rejectRetro: async (retro) => {
       const r = get(retro);
-      const todo = r.retro?.proposals.filter((p) => p.state === "approved" && p.change === null && p.idea === null && p.project === repo) ?? [];
-      if (todo.length === 0) throw new Error("No approved changes are waiting for this project");
-      const t = create({ title: `Retro changes: ${todo.length} approved`, kind: "ticket", phase: "building", status: "running" });
-      todo.forEach((p) => (p.change = t.card.id));
-      log(t, { type: "run_started" }, "Making the approved Retro changes in a worktree.");
+      if (r.retro?.state !== "proposed") throw new Error("This Retro has no change waiting for you");
+      r.retro.state = "rejected";
+      place(r, "shipped", "idle");
+      return delay(undefined);
+    },
+    reopenRetro: async (retro) => {
+      const r = get(retro);
+      if (r.retro?.state !== "rejected") throw new Error("There is no rejection to take back");
+      r.retro.state = "proposed";
+      place(r, "review", "needs_you");
       return delay(undefined);
     },
     planCard: async (card) => {

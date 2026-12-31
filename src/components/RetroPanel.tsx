@@ -1,44 +1,28 @@
-import { cardRef } from "@/lib/engine";
-import { Markdown } from "@/components/Markdown";
 import { useState } from "react";
-import { Check, History, Play, X } from "lucide-react";
+import { Check, Play, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { DiffLines } from "@/components/DiffLines";
+import { Markdown } from "@/components/Markdown";
 import { useActions } from "@/lib/actions";
+import { cardRef } from "@/lib/engine";
+import { lineDiff } from "@/lib/lineDiff";
 import { cn } from "@/lib/utils";
-import type { CardPage, Proposal, ProposalTarget, Verdict } from "@/lib/engine";
+import type { CardPage, RetroChange, RetroFigures, RetroRecord, Verdict } from "@/lib/engine";
 
 const heading = "font-mono text-xs uppercase tracking-widest text-muted-foreground";
 
-const TARGET_LABEL: Record<ProposalTarget["type"], string> = {
-  rules_entry: "Rules-file entry",
-  project_setting: "Project setting",
-  check: "Check",
-  skill: "Skill",
-  follow_up_idea: "Follow-up Idea",
+const VERDICT: Record<Verdict, { label: string; text: string; tone: string }> = {
+  keep: { label: "Keep", text: "The mistake happens less, and nothing else got worse.", tone: "bg-status-success-muted text-status-success-fg" },
+  revert: {
+    label: "Revert",
+    text: "The mistake happens as often or more, or something else got worse. Taking the change back is proposed as a Retro of its own.",
+    tone: "bg-status-warning-muted text-status-warning-fg",
+  },
+  not_enough_data: { label: "Not enough data", text: "No card since could have met this mistake.", tone: "bg-muted text-muted-foreground" },
 };
 
-function targetText(t: ProposalTarget): string {
-  switch (t.type) {
-    case "rules_entry":
-      return `${t.entry} in ${t.file}`;
-    case "project_setting":
-      return t.setting;
-    case "check":
-    case "skill":
-      return t.name;
-    case "follow_up_idea":
-      return t.title;
-  }
-}
-
-const VERDICT_LABEL: Record<Verdict, string> = {
-  kept: "Kept",
-  revert_proposed: "Revert proposed",
-  inconclusive: "No revert could be proposed",
-};
-
-/** The "Run retro now" button. Starts the Retro in the background; it shows up under Needs you. */
+/** The "Run retro now" button. Starts the Retro in the background; a proposal shows up under Needs you. */
 export function RunRetroButton({ variant = "outline" }: { variant?: "outline" | "default" | "ghost" }) {
   const actions = useActions();
   const [busy, setBusy] = useState(false);
@@ -61,139 +45,116 @@ export function RunRetroButton({ variant = "outline" }: { variant?: "outline" | 
 
 function CardLink({ id, onOpenCard }: { id: number; onOpenCard: (card: number) => void }) {
   return (
-    <Button
-      variant="outline"
-      size="sm"
-      className="h-6 rounded-md px-1.5 font-mono text-xs underline underline-offset-2"
-      onClick={() => onOpenCard(id)}
-    >
+    <Button variant="outline" size="sm" className="h-6 rounded-md px-1.5 font-mono text-xs underline underline-offset-2" onClick={() => onOpenCard(id)}>
       {cardRef(id)}
     </Button>
   );
 }
 
-function ProposalRow({
-  retro,
-  rank,
-  proposal: p,
-  busy,
-  onDecide,
-  onOpenCard,
-}: {
-  retro: number;
-  rank: number;
-  proposal: Proposal;
-  busy: boolean;
-  onDecide: (action: () => Promise<boolean>) => void;
-  onOpenCard: (card: number) => void;
-}) {
-  const actions = useActions();
-  const tone =
-    p.state === "approved"
-      ? "bg-status-success-muted text-status-success-fg"
-      : p.state === "rejected"
-        ? "bg-muted text-muted-foreground"
-        : "bg-status-warning-muted text-status-warning-fg";
+/** The one file a Retro would change, and the step its skill goes to. */
+function ChangeShown({ change: c }: { change: RetroChange }) {
+  const diff = c.text === null ? null : lineDiff(c.before ?? "", c.text);
   return (
-    <li className="flex flex-col gap-2 py-3" aria-label={`Proposal ${rank}`}>
-      <div className="flex flex-wrap items-start gap-2">
-        <span className="font-mono text-xs text-muted-foreground">{rank}.</span>
-        <p className="min-w-0 flex-1 text-sm">
-          <Markdown inline text={p.summary} />
-        </p>
-        <Badge variant="outline" className={cn("border-transparent capitalize", tone)}>
-          {p.state}
-        </Badge>
-      </div>
-      <div className="flex flex-wrap items-center gap-2 pl-5 text-xs text-muted-foreground">
-        <Badge variant="outline">{TARGET_LABEL[p.target.type]}</Badge>
-        <span>{targetText(p.target)}</span>
-        <span className="font-mono">Severity {p.severity} of 5</span>
-        {p.revert_of && <span>Reverts proposal {p.revert_of.number} of Retro #{p.revert_of.retro}</span>}
-      </div>
-      <div className="flex flex-wrap items-center gap-1 pl-5 text-xs text-muted-foreground">
-        <span>{p.severe_incident ? "Severe incident:" : "Evidence:"}</span>
-        {p.evidence.map((id) => (
-          <CardLink key={id} id={id} onOpenCard={onOpenCard} />
-        ))}
-      </div>
-      {p.metric && (
-        <p className="pl-5 text-xs text-muted-foreground">
-          Measured as {p.metric.kind.replace(/_/g, " ")}
-          {p.metric.contains ? ` mentioning "${p.metric.contains}"` : ""} per 14 days
-          {p.baseline !== null ? `; ${p.baseline} per 14 days when accepted` : ""}.
+    <div className="flex flex-col gap-2">
+      <h3 className={heading}>The change</h3>
+      <p className="flex flex-wrap items-center gap-2 text-sm">
+        <span className="font-mono text-xs">{c.file}</span>
+        {diff && <Badge variant="outline">{c.before === null ? "New file" : `${diff.added} added, ${diff.removed} removed`}</Badge>}
+      </p>
+      {diff && <DiffLines lines={diff.lines} className="max-h-96" />}
+      {c.step && (
+        <p className="text-sm text-muted-foreground">
+          The skill is {c.take_out ? "taken out of" : "given to"} the step <span className="font-medium text-foreground">{c.step.step}</span> of the Blueprint {c.step.blueprint}
+          {!c.take_out && ", once it is in your folder"}.
         </p>
       )}
-      {p.measured && p.verdict && (
-        <p className="pl-5 text-xs">
-          <span className="font-medium">{VERDICT_LABEL[p.verdict]}:</span>{" "}
-          <span className="text-muted-foreground">
-            {p.measured.before} before, {p.measured.after.toFixed(1)} after, per 14 days.
-          </span>
-        </p>
-      )}
-      {p.change !== null && (
-        <p className="flex items-center gap-1 pl-5 text-xs text-muted-foreground">
-          The change is on card <CardLink id={p.change} onOpenCard={onOpenCard} />
-        </p>
-      )}
-      {p.idea !== null && (
-        <p className="flex items-center gap-1 pl-5 text-xs text-muted-foreground">
-          Captured as Idea <CardLink id={p.idea} onOpenCard={onOpenCard} />
-        </p>
-      )}
-      {p.state !== "proposed" && p.change === null && p.idea === null && (
-        <p className="flex flex-wrap items-center gap-2 pl-5 text-xs text-muted-foreground">
-          {p.state === "rejected" ? "It will not be proposed again." : "Not made yet."}
-          <Button size="sm" variant="ghost" disabled={busy} aria-label={`Undo the decision on proposal ${rank}`} onClick={() => onDecide(() => actions.reopenProposal(retro, p.number))}>
-            Undo
-          </Button>
-        </p>
-      )}
-      {p.state === "proposed" && (
-        <div className="flex gap-2 pl-5">
-          <Button size="sm" disabled={busy} onClick={() => onDecide(() => actions.approveProposal(retro, p.number))}>
-            <Check aria-hidden />
-            Approve
-          </Button>
-          <Button size="sm" variant="outline" disabled={busy} onClick={() => onDecide(() => actions.rejectProposal(retro, p.number))}>
-            <X aria-hidden />
-            Reject
-          </Button>
-        </div>
-      )}
-    </li>
+    </div>
   );
 }
 
-/**
- * The Retro report: the figures, the proposals (approve or reject each, with evidence links),
- * earlier changes measured again.
- */
+const of = (n: number, all: number) => (all === 0 ? "None" : `${n} of ${all}`);
+
+function Measured({ before, after }: { before: RetroFigures; after: RetroFigures }) {
+  const rows: [string, (f: RetroFigures) => string][] = [
+    ["Cards that met this mistake", (f) => of(f.met, f.could)],
+    ["Passed the Checks the first time", (f) => of(f.first_time, f.checked)],
+    ["Stops for you, per card", (f) => (f.cards === 0 ? "None" : (f.stops / f.cards).toFixed(1))],
+  ];
+  return (
+    <table className="w-full max-w-xl text-sm">
+      <thead>
+        <tr className="border-b text-left text-xs text-muted-foreground">
+          <th className="py-1.5 font-normal">Delivered cards</th>
+          <th className="py-1.5 text-right font-normal">{before.cards} before</th>
+          <th className="py-1.5 text-right font-normal">{after.cards} since</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map(([label, show]) => (
+          <tr key={label} className="border-b last:border-0">
+            <th scope="row" className="py-1.5 text-left font-normal">
+              {label}
+            </th>
+            <td className="py-1.5 text-right tabular-nums">{show(before)}</td>
+            <td className="py-1.5 text-right tabular-nums">{show(after)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+/** What became of an approved change: the card that carries it, then how it did. */
+function Outcome({ retro: r, onOpenCard }: { retro: RetroRecord; onOpenCard: (card: number) => void }) {
+  return (
+    <div className="flex flex-col gap-2">
+      <h3 className={heading}>Since you approved it</h3>
+      {r.carried_by !== null && (
+        <p className="flex flex-wrap items-center gap-1 text-sm">
+          The change is on card <CardLink id={r.carried_by} onOpenCard={onOpenCard} />
+        </p>
+      )}
+      {r.judged && r.shipped ? (
+        <>
+          <p className="flex flex-wrap items-center gap-2 text-sm">
+            <Badge variant="outline" className={cn("border-transparent", VERDICT[r.judged.verdict].tone)}>
+              {VERDICT[r.judged.verdict].label}
+            </Badge>
+            {VERDICT[r.judged.verdict].text}
+          </p>
+          <Measured before={r.shipped.before} after={r.judged.after} />
+        </>
+      ) : (
+        <p className="text-sm text-muted-foreground">
+          {!r.shipped
+            ? "It is in use once that card is merged and your folder has the merged version."
+            : r.revert_of !== null
+              ? "It is in use."
+              : "It is in use. After 10 more delivered cards the board says whether it helped."}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** One Retro: the mistake, the cards it happened on, the change to decide on, and how it did. */
 export function RetroPanel({ page, onOpenCard }: { page: CardPage; onOpenCard: (card: number) => void }) {
-  const { card, retro } = page;
+  const { card, retro: r } = page;
   const actions = useActions();
   const [busy, setBusy] = useState(false);
+  if (!r) return null;
 
-  if (!retro) return null;
-
-  const decide = async (action: () => Promise<boolean>) => {
+  const decide = async (action: (retro: number) => Promise<boolean>) => {
     setBusy(true);
-    await action();
+    await action(card.id);
     setBusy(false);
   };
 
-  const projects = Array.from(
-    new Set(
-      retro.proposals.filter((p) => p.state === "approved" && p.change === null && p.idea === null).map((p) => p.project),
-    ),
-  );
-
   return (
-    <section aria-label="Retro" className="flex flex-col gap-4">
+    <section aria-label="Retro" className="flex flex-col gap-5">
       {card.status === "running" && (
         <p role="status" className="text-sm text-muted-foreground">
-          The Retro agent is reading the board's records.
+          The Retro agent is looking for what would stop this.
         </p>
       )}
       {card.status === "failed" && (
@@ -201,81 +162,55 @@ export function RetroPanel({ page, onOpenCard }: { page: CardPage; onOpenCard: (
           This Retro did not finish. See the timeline, then run it again.
         </p>
       )}
-      {retro.report && <Markdown text={retro.report} />}
-      <dl className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3 lg:grid-cols-6" aria-label="Figures">
-        {retro.numbers.map((n) => (
-          <div key={n.label} className="rounded-lg border bg-card p-3 shadow-card">
-            <dt className={heading}>{n.label}</dt>
-            <dd className="mt-1 text-lg font-semibold tabular-nums">{n.value}</dd>
-          </div>
-        ))}
-      </dl>
-
-      {retro.remeasured.length > 0 && (
-        <div aria-label="Earlier changes measured again" className="flex flex-col gap-1">
-          <h3 className={heading}>Earlier changes, measured again</h3>
-          <ul className="flex flex-col gap-1 text-sm">
-            {retro.remeasured.map((r) => (
-              <li key={`${r.proposal.retro}-${r.proposal.number}`} className="flex flex-wrap items-center gap-2">
-                <History className="size-4 text-muted-foreground" aria-hidden />
-                <Markdown inline text={r.summary} className="flex-1" />
-                <span className="text-xs text-muted-foreground">
-                  {r.before} before, {r.after.toFixed(1)} after, per 14 days
-                </span>
-                <Badge
-                  variant="outline"
-                  className={cn(
-                    "border-transparent",
-                    r.verdict === "kept" ? "bg-status-success-muted text-status-success-fg" : "bg-status-warning-muted text-status-warning-fg",
-                  )}
-                >
-                  {VERDICT_LABEL[r.verdict]}
-                </Badge>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-
-      <div aria-label="Proposals">
-        <h3 className={heading}>Proposals, most severe first ({retro.proposals.length} of 5 at most)</h3>
-        {retro.proposals.length === 0 ? (
-          <p className="mt-1 text-sm text-muted-foreground">
-            No proposals this time. The records did not show a problem with the evidence a proposal needs.
+      <div className="flex flex-col gap-2">
+        {r.mistake && <Markdown text={r.mistake} className="text-base font-medium" />}
+        {r.cause && (
+          <p className="flex flex-wrap items-center gap-1 text-sm text-muted-foreground">
+            {r.cause}, on {r.cards.map((id) => <CardLink key={id} id={id} onOpenCard={onOpenCard} />)}
           </p>
-        ) : (
-          <ol className="divide-y">
-            {retro.proposals.map((p, i) => (
-              <ProposalRow key={p.number} retro={card.id} rank={i + 1} proposal={p} busy={busy} onDecide={(a) => void decide(a)} onOpenCard={onOpenCard} />
-            ))}
-          </ol>
         )}
+        {r.why && <Markdown text={r.why} />}
       </div>
 
-      {projects.map((project) => (
-        <div key={project} className="flex flex-wrap items-center gap-2 border-t pt-3">
-          <Button size="sm" disabled={busy} onClick={() => void decide(() => actions.shipRetro(card.id, project))}>
-            Make approved changes
-          </Button>
-          <span className="text-sm text-muted-foreground">
-            One pull request for {project}. An agent makes the changes in a worktree, then the card goes through Proving
-            and review like any other.
-          </span>
-        </div>
-      ))}
+      {r.change && <ChangeShown change={r.change} />}
 
-      {retro.refused.length > 0 && (
-        <div aria-label="Refused proposals">
-          <h3 className={heading}>Refused by the board ({retro.refused.length})</h3>
-          <ul className="mt-1 flex flex-col gap-1 text-sm text-muted-foreground">
-            {retro.refused.map((r, i) => (
-              <li key={i}>
-                {r.summary}: {r.reason}
-              </li>
+      {r.state === "proposed" && (
+        <div className="flex flex-col gap-2">
+          <div className="flex gap-2">
+            <Button size="sm" disabled={busy} onClick={() => void decide(actions.approveRetro)}>
+              <Check aria-hidden />
+              Approve
+            </Button>
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => void decide(actions.rejectRetro)}>
+              <X aria-hidden />
+              Reject
+            </Button>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Approving makes a card with exactly this text. It is checked and reviewed like any other, and nothing changes until it is merged. In a folder without Git the change is made at once.
+          </p>
+        </div>
+      )}
+      {r.state === "rejected" && (
+        <p className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+          You rejected this. It will not be proposed again.
+          <Button size="sm" variant="ghost" disabled={busy} onClick={() => void decide(actions.reopenRetro)}>
+            Undo
+          </Button>
+        </p>
+      )}
+      {r.state === "no_change" && <p className="text-sm text-muted-foreground">It found no change that would help, so there is nothing to decide. If this happens on two more cards, it is looked at again.</p>}
+      {r.state === "refused" && (
+        <div className="flex flex-col gap-1 text-sm">
+          <p>The board refused what was proposed, so there is nothing to decide:</p>
+          <ul className="list-disc pl-5 text-muted-foreground">
+            {r.problems.map((p) => (
+              <li key={p}>{p}</li>
             ))}
           </ul>
         </div>
       )}
+      {r.state === "approved" && <Outcome retro={r} onOpenCard={onOpenCard} />}
     </section>
   );
 }

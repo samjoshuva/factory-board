@@ -29,7 +29,7 @@ import { useFirstVisit } from "@/lib/useFactoryDraft";
 import { useTheme } from "@/lib/theme";
 import { UiProvider, useUi } from "@/lib/ui";
 
-/** The clock: every ten minutes, ask the engine to start the fortnightly Retro if one is due. */
+/** The clock: every ten minutes, ask the engine to start a Retro if a mistake was repeated or one is due. */
 function useRetroClock() {
   useEffect(() => {
     const tick = () => {

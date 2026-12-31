@@ -87,6 +87,7 @@ impl Engine {
         migrated.settle_origins();
         migrated.orchestrator.drop_switch();
         engine.migrate(&mut migrated);
+        engine.settle_old_retros(&mut migrated);
         engine.place_cards(&mut migrated);
         engine.state = migrated;
         engine.recover()?;
@@ -808,9 +809,7 @@ impl Engine {
                 return self.retro_blocking(&repo, true, emit);
             }
             Command::DraftSetup { repo, words } => return self.setup_blocking(&repo, &words, emit),
-            Command::ShipApprovedProposals { retro, repo } => {
-                return self.ship_blocking(retro, &repo, emit);
-            }
+            Command::ApproveRetro { retro } => return self.approve_blocking(retro, emit),
             Command::Sync => return self.sync_command(emit),
             Command::Exchange => return self.exchange_command(emit),
             Command::WakeOrchestrator { repo } => {
@@ -1084,7 +1083,7 @@ impl Engine {
             | Command::RunProving { .. }
             | Command::RunRetroNow { .. }
             | Command::Tick { .. }
-            | Command::ShipApprovedProposals { .. }
+            | Command::ApproveRetro { .. }
             | Command::Sync
             | Command::Exchange
             | Command::WakeOrchestrator { .. } => unreachable!("handled in dispatch_with"),
@@ -1101,10 +1100,8 @@ impl Engine {
             Command::SetOrchestratorModel { agent, model } => self.set_orchestrator_model(next, &agent, &model),
             Command::SetOrchestratorEffort { effort } => self.set_orchestrator_effort(next, effort),
             Command::ToolCall { actor, tool, input } => Ok(self.tool_call(next, actor, &tool, &input)),
-            Command::AddProposal { retro, proposal } => self.add_proposal(next, retro, proposal),
-            Command::ApproveProposal { retro, number } => self.approve_proposal(next, retro, number),
-            Command::RejectProposal { retro, number } => self.reject_proposal(next, retro, number),
-            Command::ReopenProposal { retro, number } => self.reopen_proposal(next, retro, number),
+            Command::RejectRetro { retro } => self.reject_retro(next, retro),
+            Command::ReopenRetro { retro } => self.reopen_retro(next, retro),
             Command::SendToReview { card, approve_unproved } => self.send_to_review(next, card, approve_unproved),
             Command::ChooseDestination { phase, folder } => self.choose_destination(next, &phase, &folder),
             Command::SaveToFolder { card, repo, folder, overwrite } => self.save_to_folder(next, card, &repo, folder, overwrite),

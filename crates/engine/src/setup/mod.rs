@@ -39,11 +39,11 @@ const MAX_TURNS: u32 = 80;
 const MAX_SKILL_TEXT: usize = 40_000;
 const GUIDE: &str = include_str!("guide.md");
 
-const START: &str = "=== factory setup ===";
-const END: &str = "=== end of setup ===";
+pub(crate) const START: &str = "=== factory setup ===";
+pub(crate) const END: &str = "=== end of setup ===";
 const FILE: &str = "=== file: ";
 const FILE_END: &str = " ===";
-const SUMMARY: &str = "summary.md";
+pub(crate) const SUMMARY: &str = "summary.md";
 
 /// Files by path inside the Project.
 pub type SetupFiles = BTreeMap<String, String>;
@@ -528,7 +528,7 @@ impl PreparedSetup {
     }
 }
 
-fn section(out: &mut String, path: &str, text: &str) {
+pub(crate) fn section(out: &mut String, path: &str, text: &str) {
     out.push_str(&format!("{FILE}{path}{FILE_END}\n{}\n", text.trim_end()));
 }
 

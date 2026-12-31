@@ -7,7 +7,6 @@ import { CardNumber, ErrorState, StatusDot } from "@/components/card-bits";
 import { RetroPanel, RunRetroButton } from "@/components/RetroPanel";
 import { useBoard } from "@/lib/board";
 import { openCard } from "@/lib/route";
-import { useActions } from "@/lib/actions";
 import { useCardPage } from "@/lib/useCardPage";
 import { cn } from "@/lib/utils";
 
@@ -16,7 +15,6 @@ const day = (at: number) => new Date(at * 1000).toLocaleDateString(undefined, { 
 /** The Retro as a full page: the latest report, and the history of every earlier one. */
 export function RetroView() {
   const { cards, kanban, error, refresh } = useBoard();
-  const actions = useActions();
   const retros = useMemo(() => cards.filter((c) => c.kind === "retro").sort((a, b) => b.id - a.id), [cards]);
   const [picked, setPicked] = useState<number | null>(null);
   const selected = picked !== null && retros.some((r) => r.id === picked) ? picked : (retros[0]?.id ?? null);
@@ -45,8 +43,8 @@ export function RetroView() {
           </div>
         ) : retros.length === 0 ? (
           <div className="mx-auto flex max-w-sm flex-col items-center gap-3 py-20 text-center">
-            <p className="text-base font-medium">No Retro yet. One runs every two weeks, or run it now.</p>
-            <Button onClick={() => void actions.runRetro()}>Run retro now</Button>
+            <p className="text-base font-medium">No Retro yet. One runs when the same mistake happens on two cards, and every two weeks if anything went wrong.</p>
+            <RunRetroButton variant="default" />
           </div>
         ) : (
           <div className="mx-auto flex max-w-[1200px] flex-col gap-6 lg:flex-row">

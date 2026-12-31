@@ -712,58 +712,49 @@ export interface PullRequest {
   on_github?: "open" | "merged" | "closed";
 }
 
-export type ProposalTarget =
-  | { type: "rules_entry"; file: string; entry: string }
-  | { type: "project_setting"; setting: string }
-  | { type: "check"; name: string }
-  | { type: "skill"; name: string }
-  | { type: "follow_up_idea"; title: string };
+export type RetroState = "looking" | "proposed" | "approved" | "rejected" | "no_change" | "refused";
+export type Verdict = "keep" | "revert" | "not_enough_data";
 
-export type ProposalState = "proposed" | "approved" | "rejected";
-export type Verdict = "kept" | "revert_proposed" | "inconclusive";
-
-export interface Metric {
-  kind: string;
-  contains: string | null;
+/** One change to how the project works, as the whole new text of one file. */
+export interface RetroChange {
+  file: string;
+  before: string | null;
+  /** Null leaves the file alone: only the step changes. */
+  text: string | null;
+  /** The step the skill is given to, or taken out of. */
+  step: { blueprint: string; step: string } | null;
+  take_out: boolean;
 }
 
-export interface Proposal {
-  /** Stable within its Retro. The list order is the ranking, most severe first. */
-  number: number;
-  summary: string;
-  target: ProposalTarget;
-  project: string;
-  severity: number;
-  /** Cards that show the problem: at least two, or one flagged as a severe incident. */
-  evidence: number[];
-  severe_incident: boolean;
-  metric: Metric | null;
-  state: ProposalState;
-  baseline: number | null;
-  /** The card carrying the change, once shipped. */
-  change: number | null;
-  idea: number | null;
-  revert_of: { retro: number; number: number } | null;
-  verdict: Verdict | null;
-  measured: { at: number; since: number; before: number; after: number } | null;
+/** What the board counts over some delivered cards. */
+export interface RetroFigures {
+  cards: number;
+  /** Cards that could have met the mistake, and those that did. */
+  could: number;
+  met: number;
+  /** Cards that went through the Checks, and those that passed the first time. */
+  checked: number;
+  first_time: number;
+  stops: number;
 }
 
 export interface RetroRecord {
   at: number;
   repo: string;
-  report: string;
-  numbers: { label: string; value: string }[];
-  digest: string;
-  proposals: Proposal[];
-  refused: { summary: string; reason: string }[];
-  remeasured: {
-    proposal: { retro: number; number: number };
-    summary: string;
-    metric: string;
-    before: number;
-    after: number;
-    verdict: Verdict;
-  }[];
+  /** The cause in plain words, set by the board, and the cards it happened on. Empty on an old Retro. */
+  cause: string;
+  cards: number[];
+  mistake: string;
+  why: string;
+  change: RetroChange | null;
+  state: RetroState;
+  /** Why the board refused what was proposed. */
+  problems: string[];
+  /** The card carrying the approved change. */
+  carried_by: number | null;
+  revert_of: number | null;
+  shipped: { at: number; before: RetroFigures } | null;
+  judged: { at: number; verdict: Verdict; after: RetroFigures } | null;
 }
 
 export interface MoveOption {
@@ -852,7 +843,7 @@ export interface CardPage {
   pull_request: PullRequest | null;
   /** Review card: every gated path has your approval for merging (true when nothing is gated). */
   merge_gate_approved: boolean;
-  /** Retro card: the report, figures, ranked proposals and re-measures. */
+  /** Retro card: the cause, the change proposed, and what became of it. */
   retro: RetroRecord | null;
   /** A newer version of the card's Blueprint exists than the one it started with. */
   blueprint_update: BlueprintUpdate | null;
@@ -928,18 +919,16 @@ export interface RepoInspection {
 
 const tauriEngine = {
   /**
-   * Run the Retro over the board's records (background). With `onlyIfDue` it is the clock tick:
-   * nothing starts unless two weeks have passed. Resolves with whether a Retro started.
+   * Look at what went wrong and propose one change (background). With `onlyIfDue` it is the clock
+   * tick: nothing starts unless the same mistake is on two cards or two weeks have passed. Resolves
+   * with whether a Retro started.
    */
   runRetro: (repo: string, onlyIfDue: boolean) => invoke<boolean>("run_retro", { repo, onlyIfDue }),
-  approveProposal: (retro: number, number: number) =>
-    invoke("dispatch", { command: { type: "approve_proposal", retro, number } }),
-  rejectProposal: (retro: number, number: number) =>
-    invoke("dispatch", { command: { type: "reject_proposal", retro, number } }),
-  /** Take back a decision on a proposal, while nothing has been made from it. */
-  reopenProposal: (retro: number, number: number) => invoke("dispatch", { command: { type: "reopen_proposal", retro, number } }),
-  /** Make the approved changes for one project (background): one card, one pull request. */
-  shipRetroChanges: (retro: number, repo: string) => invoke("ship_retro_changes", { retro, repo }),
+  /** Approve the change a Retro proposes; the board writes it on a card of its own (background). */
+  approveRetro: (retro: number) => invoke("approve_retro", { retro }),
+  rejectRetro: (retro: number) => invoke("dispatch", { command: { type: "reject_retro", retro } }),
+  /** Take back a rejection. */
+  reopenRetro: (retro: number) => invoke("dispatch", { command: { type: "reopen_retro", retro } }),
   /**
    * Start (or resume) a card's agent run in the background. `resume` continues the stored session
    * (after a crash or a stop); without it the run starts fresh. Progress arrives on `run-event`.

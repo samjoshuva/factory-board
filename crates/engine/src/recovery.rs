@@ -75,7 +75,7 @@ pub(crate) fn needs_you_reason(state: &BoardState, card: &Card) -> String {
                 "The Checks need you.".into()
             }
         }
-        (_, _) if card.kind == CardKind::Retro => "A Retro report is waiting for your decisions.".into(),
+        (_, _) if card.kind == CardKind::Retro => "A Retro proposes a change for you to approve or reject.".into(),
         _ => run_reason.unwrap_or_else(|| NOT_STARTED.into()),
     }
 }

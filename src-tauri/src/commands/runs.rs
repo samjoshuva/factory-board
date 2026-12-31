@@ -36,7 +36,7 @@ pub fn plan_card(app: AppHandle, engine: State<AppEngine>, card: u64, repo: Stri
 }
 
 /// Run the Retro in the background. `only_if_due` is the clock-driven tick: nothing happens
-/// unless two weeks have passed since the last Retro. Otherwise it is "Run retro now". The
+/// unless the same mistake is on two cards, or two weeks have passed. Otherwise it is "Run retro now". The
 /// result arrives on `run-event` as `retro_finished`. Returns whether a Retro started.
 #[tauri::command(async)]
 pub fn run_retro(app: AppHandle, engine: State<AppEngine>, repo: String, only_if_due: bool) -> Result<bool, String> {
@@ -47,13 +47,13 @@ pub fn run_retro(app: AppHandle, engine: State<AppEngine>, repo: String, only_if
     Ok(true)
 }
 
-/// Make the changes of a Retro's approved proposals for one project, in the background (an
-/// agent run in a worktree). The card that carries them is then an ordinary card: the run's
-/// events arrive on `run-event`, and it goes through Proving, review and one pull request.
+/// Approve what a Retro proposes, and make the change in the background on a card of its own. That
+/// is then an ordinary card: the run's events arrive on `run-event`.
 #[tauri::command(async)]
-pub fn ship_retro_changes(app: AppHandle, engine: State<AppEngine>, retro: u64, repo: String) -> Result<(), String> {
-    let (_ticket, job) = engine.lock().start_ship(retro, &repo).map_err(|e| e.to_string())?;
-    jobs::spawn(app, job);
+pub fn approve_retro(app: AppHandle, engine: State<AppEngine>, retro: u64) -> Result<(), String> {
+    if let Some(job) = engine.lock().start_approval(retro).map_err(|e| e.to_string())? {
+        jobs::spawn(app, job);
+    }
     Ok(())
 }
 

@@ -5,7 +5,7 @@ use factory_board_engine::fakes::{Attempt, Fakes, ScriptedRun};
 use factory_board_engine::ports::{AgentMessage, RunOutcome};
 use factory_board_engine::{
     says_usage_limit, Card, CardKind, Command, Engine, Event, Phase, Plan, PlanDraft, PlanState, ProofKind, RunState,
-    Status, StatusKind, TimelineKind,
+    Status, StatusKind, TimelineEntry, TimelineKind,
 };
 use serde_json::json;
 
@@ -349,6 +349,8 @@ fn a_retro_at_the_limit_runs_again_on_the_same_card() {
     let fakes = Fakes::new();
     project(&fakes, 1);
     put(&fakes, 7, "Build", true);
+    let denied = TimelineEntry { at: NOW - 60, kind: TimelineKind::PlanDenied, text: "You sent the plan back: too much".into(), delivered: true };
+    fakes.store.saved.lock().unwrap().timelines.entry(7).or_default().push(denied);
     let mut engine = open(&fakes, NOW);
     engine.dispatch(Command::ConnectRepo { repo: "me/board".into() }).unwrap();
     script(&fakes, [limited("r")]);
@@ -357,6 +359,8 @@ fn a_retro_at_the_limit_runs_again_on_the_same_card() {
     let before = retros(&engine);
     assert_eq!(engine.kanban().usage.held, before);
 
+    let none = "=== factory setup ===\n=== file: summary.md ===\nPlans are too big.\n=== file: why.md ===\nNothing to change.\n=== end of setup ===\n";
+    script(&fakes, [ScriptedRun::setting_up("r", none, 0.1)]);
     let mut engine = open(&fakes, AFTER);
     assert_eq!(carry_on(&mut engine), before);
     assert_eq!(retros(&engine), before);

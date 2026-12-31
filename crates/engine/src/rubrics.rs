@@ -7,7 +7,7 @@
 //! cannot change it, a change a person makes reaches a Card only when the Card moves to the newer
 //! version (it is kept with the Card's skills, under `rubrics/<kind>`), and nothing that looks like
 //! a credential is accepted. Only what is looked for lives here. What the engine acts on stays in
-//! the engine: the answer's format, the read-only guard, and the Retro's evidence rules.
+//! the engine: the answer's format, the read-only guard, and what the Retro may change.
 
 use std::collections::BTreeMap;
 

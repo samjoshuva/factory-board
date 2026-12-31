@@ -215,7 +215,7 @@ export function useActions() {
       runRetro: async () => {
         const repo = needRepo();
         if (!repo) return false;
-        return attempt(null, () => engine.runRetro(repo, false), { title: "Retro started", description: "Its card appears under Needs you when the report is ready." }, "Could not start the Retro", "Check the repo folder and try again.");
+        return attempt(null, () => engine.runRetro(repo, false), { title: "Retro started", description: "If it finds a change, its card appears under Needs you." }, "The Retro did not start", "");
       },
       planCard: async (card: number) => {
         const repo = needRepo();
@@ -287,14 +287,10 @@ export function useActions() {
         attempt(card, () => engine.overrideReview(card, run, note), { title: "Review overridden" }, "Could not override the review", "Your note is still in the box; try again."),
       setCriterion: (card: number, number: number, state: CriterionState, evidence: string | null) =>
         attempt(card, () => engine.setCriterion(card, number, state, evidence), { title: `Criterion ${number} saved` }, `Could not update criterion ${number}`, "Try again."),
-      approveProposal: (retro: number, number: number) =>
-        attempt(retro, () => engine.approveProposal(retro, number), { title: `Proposal ${number} approved` }, `Could not approve proposal ${number}`, "Try again."),
-      rejectProposal: (retro: number, number: number) =>
-        attempt(retro, () => engine.rejectProposal(retro, number), { title: `Proposal ${number} rejected` }, `Could not reject proposal ${number}`, "Try again."),
-      reopenProposal: (retro: number, number: number) =>
-        attempt(retro, () => engine.reopenProposal(retro, number), { title: `Proposal ${number} is open again` }, `Could not undo the decision on proposal ${number}`, "Nothing changed; try again."),
-      shipRetro: (retro: number, project: string) =>
-        attempt(retro, () => engine.shipRetroChanges(retro, project), { title: "Making the approved changes", description: "One card, one pull request." }, "Could not make the changes", "Try again."),
+      approveRetro: (retro: number) =>
+        attempt(retro, () => engine.approveRetro(retro), { title: "Approved", description: "The board is making the change." }, "Could not approve the change", "Nothing was changed."),
+      rejectRetro: (retro: number) => attempt(retro, () => engine.rejectRetro(retro), { title: "Rejected" }, "Could not reject the change", "Try again."),
+      reopenRetro: (retro: number) => attempt(retro, () => engine.reopenRetro(retro), { title: "The change waits for you again" }, "Could not take back the rejection", "Nothing changed; try again."),
     }),
     [attempt, needsPath, needRepo, refresh],
   );

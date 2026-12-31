@@ -211,7 +211,7 @@ pub fn run() {
             commands::runs::start_run,
             commands::runs::plan_card,
             commands::runs::run_retro,
-            commands::runs::ship_retro_changes,
+            commands::runs::approve_retro,
             commands::runs::run_proving,
             commands::runs::decide_gate,
             commands::runs::stop_run,
