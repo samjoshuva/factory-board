@@ -1,7 +1,7 @@
 import { Badge } from "@/components/ui/badge";
 import { pickSentence } from "@/components/AgentFields";
 import type { AgentPick, Deliver, Step } from "@/lib/engine";
-import { CHECKS_SENTENCE, REVIEW_SENTENCE, checksAfter, commandsOf, conditionsOf, deliverSentence, stepSentence, stopFor } from "@/lib/steps";
+import { CHECKS_SENTENCE, REVIEW_SENTENCE, checksAfter, conditionsOf, deliverSentence, stepSentence, stopFor } from "@/lib/steps";
 
 const row = "rounded-md border bg-card px-3 py-2";
 
@@ -42,12 +42,6 @@ export function PlainSteps({ steps, deliver, checker }: { steps: Step[]; deliver
         <Added name="Review" text={REVIEW_SENTENCE} />
         <div className={row}>
           <p className="text-sm">{deliverSentence(deliver)}</p>
-          {commandsOf(deliver).map((c) => (
-            <div key={c} className="mt-1.5 flex items-center gap-2">
-              <code className="min-w-0 flex-1 break-all rounded-md bg-muted px-2 py-1 font-mono text-xs">{c}</code>
-              <Badge variant="outline">Not approved</Badge>
-            </div>
-          ))}
         </div>
       </li>
     </ol>

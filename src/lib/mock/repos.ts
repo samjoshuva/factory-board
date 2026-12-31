@@ -4,7 +4,7 @@ const delay = <T>(value: T, ms = 90): Promise<T> => new Promise((resolve) => set
 const daysAgo = (d: number) => new Date(Date.now() - d * 86400_000).toISOString();
 
 const NOT_SIGNED_IN =
-  "Not signed in to GitHub. Use Sign in with GitHub in the connect dialog, or run `gh auth login` in a terminal, then connect again.";
+  "Not signed in to GitHub. Run `gh auth login` in a terminal, then connect again.";
 const READ_ONLY =
   "You only have read access to this repo. The board pushes branches and opens pull requests as you, so it needs write access.";
 

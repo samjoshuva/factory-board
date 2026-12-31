@@ -24,16 +24,9 @@ _Avoid_: Story, task
 The card for one pull request. Lists the tickets the pull request carries; they ship together when it merges.
 _Avoid_: PR card
 
-**Spec**:
-A parent issue whose child issues are Tickets. Shown as a progress rollup, not as a card in a column.
+**Parent**:
+A card whose smaller parts (sub-issues or subtasks) are Cards of their own. It is not built itself, is not shown in a column, and is done when its last part is. The code calls it a Spec.
 _Avoid_: Epic, project
-
-**Spec run**:
-Building a Spec's Tickets as one piece of work, in the order their blockers give, each on the ones before it, ending in one review and one pull request. Each Ticket is a Card of its own.
-
-**Landed**:
-A Ticket of a Spec run that finished its steps and was merged into the Spec's shared branch. It frees the Tickets it blocked; nothing has reached the base branch.
-_Avoid_: Batch, sprint
 
 **Blueprint**:
 The shareable description of how a Card gets from captured to shipped: the Steps it goes through, in order, and how the work is delivered.
@@ -60,9 +53,6 @@ _Avoid_: Preset, boilerplate
 **Skill**:
 A folder in a Codebase with a SKILL.md, in the format Claude Code uses: a name, a description and the instructions that say how one kind of work is done. Kept in the Codebase (`.claude/skills`), with or without Git, so what an agent is told is a file anyone can read. A skill only says how to work; it never grants permission. A skill installed on the machine can be copied into a Codebase; the copy never replaces a Codebase skill of the same name and is not kept in step with the original.
 _Avoid_: Prompt, plugin, slash command
-
-**Bundle**:
-One text file that shares a Blueprint whole, or a whole Factory: the Blueprint file, the skills its steps name with their supporting files, and its Orchestrator instructions, and for a Factory also its name, description, Codebases and Source. Importing it shows every step, command, skill and instruction first and adds nothing until the founder accepts. A skill or instruction already in the Factory or a Codebase is never replaced. A Blueprint file shared on its own still imports.
 
 **Source**:
 A system Cards come from and report back to, such as GitHub issues or dpaperwork. Separate from the code host, which holds branches and pull requests; a Factory can have either without the other.

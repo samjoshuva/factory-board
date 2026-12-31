@@ -57,7 +57,7 @@ function OrchestratorChip() {
  * left end (`titleBarStyle` in tauri.conf.json). Anything that is not a control drags the window.
  */
 export function TitleBar() {
-  const { sidebarCollapsed: collapsed, toggleSidebar, setPaletteOpen, activityOpen, toggleActivity } = useUi();
+  const { sidebarCollapsed: collapsed, toggleSidebar, setAddOpen, activityOpen, toggleActivity } = useUi();
   const folder = useRepoFolder();
   const slug = useRepoSlug();
   const buttons = useWindowButtons();
@@ -84,9 +84,9 @@ export function TitleBar() {
           </span>
           <FactorySwitcher fallback={project} folder={folder} />
         </div>
-        <Button variant="outline" onClick={() => setPaletteOpen(true)} className="h-7 w-full justify-start gap-2 px-2.5 text-xs font-normal text-muted-foreground">
+        <Button variant="outline" onClick={() => setAddOpen(true)} className="h-7 w-full justify-start gap-2 px-2.5 text-xs font-normal text-muted-foreground">
           <Search aria-hidden className="!size-3.5" />
-          <span className="flex-1 truncate text-left">Say what needs doing, search or jump to</span>
+          <span className="flex-1 truncate text-left">Say what needs doing, or find a card</span>
           <Kbd>{withMod("K")}</Kbd>
         </Button>
         <div className="flex min-w-0 items-center justify-end gap-1">

@@ -13,7 +13,7 @@
 //! - Saying what to change drafts again from the draft. The files as they are on disk are the
 //!   starting point when there is no draft, so the same path changes a Project already set up.
 //! - Accepting names the draft's number, so it is the draft that was shown, and is refused when a
-//!   file it replaces changed on disk since. It approves the delivery commands shown.
+//!   file it replaces changed on disk since.
 //! - [`Command::StandardSetup`] makes the draft from a Template, with no agent.
 
 use std::collections::BTreeMap;
@@ -21,7 +21,6 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::phase_commands::CommandApproval;
 use crate::ports::{AgentMessage, AgentRunner, RepoFiles, RunOutcome, RunRequest, UsageLimit, Worktrees};
 use crate::runs::gate_policy;
 use crate::blueprint::{self, BlueprintFile};
@@ -612,7 +611,7 @@ impl Engine {
             return Err(EngineError::Invalid("there is nothing to go on. Fix: write a few sentences on how you work.".into()));
         }
         if skills::credential_problems(words).first().is_some() {
-            return Err(EngineError::Invalid("what you wrote holds something that looks like a credential. Fix: take it out; a delivery asks for its secrets later and keeps them in your system's password store.".into()));
+            return Err(EngineError::Invalid("what you wrote holds something that looks like a credential. Fix: take it out, and keep it in your system's password store.".into()));
         }
         self.refuse_if_paused("Try again after that.")?;
         let mut draft = self.open_draft(repo)?;
@@ -704,7 +703,7 @@ Turn that into the files the board runs on, so that work goes the way they descr
 2. Follow what the person said. Where they left something open, take the simplest thing that works, and say so in the summary. Do not add a step, check, skill or stop they have no use for: one to three steps are usually plenty.\n\
 3. They want work finished without being asked along the way. The board already stops for them before anything is delivered. Stop for them elsewhere only where they said so, and where a real question cannot be settled from the project.\n\
 4. Name steps with the person's own words. Write each `do` and each skill for an agent that knows nothing of this conversation, in short plain sentences.\n\
-5. Never write a credential, password or token in any file. If a delivery needs one, name it in `secrets`.\n\n",
+5. Never write a credential, password or token in any file.\n\n",
         );
         out.push_str(GUIDE);
         out.push_str("\n# A complete example\n\n");
@@ -852,12 +851,6 @@ Turn that into the files the board runs on, so that work goes the way they descr
             self.ports.repo.write(repo, path, text)?;
         }
         let file = self.project_blueprints(repo)?;
-        let at = self.ports.clock.now_unix();
-        for (name, w) in &file.blueprints {
-            for command in next.unapproved_commands(name, w) {
-                next.command_approvals.push(CommandApproval { blueprint: name.clone(), phase: blueprint::DELIVERY.into(), command, at });
-            }
-        }
         next.blueprints = file.blueprints;
         if !draft.words.is_empty() {
             next.described.entry(repo.to_string()).or_default().extend(draft.words);

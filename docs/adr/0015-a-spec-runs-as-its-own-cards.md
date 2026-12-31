@@ -1,6 +1,6 @@
 # A Spec runs as its own Cards on a shared branch
 
-Status: accepted. Replaces how ADR 0003 runs a Spec; one start, one review and one pull request stand.
+Status: no longer used. Every part of a parent is now an ordinary Card with its own review and pull request, and the parent is done when they are. In use it was one more way to run work, with its own page, branches and rules, for something blocked-by links already order.
 
 ADR 0003 gave a whole Spec to one agent run using the `implement-spec` skill. Since then the board has gained an Orchestrator with a Worker per Card. We decided the board runs a Spec's Tickets as Cards. Each has its own proof, retries and spending limit; it works without Git; and it depends on no skill the user may not have.
 

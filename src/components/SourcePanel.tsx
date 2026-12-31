@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Ban, Loader2 } from "lucide-react";
+import { Ban } from "lucide-react";
 import { toast } from "sonner";
 import { DpaperworkMark, GithubMark } from "@/components/BrandMarks";
 import { DpaperworkSignIn, SourceTile } from "@/components/SourceGuide";
@@ -123,7 +123,7 @@ export function SourcePanel() {
 
         {kind === "github" && snap && !snap.repo && (
           <p className="rounded-md border bg-muted p-3 text-sm text-muted-foreground">
-            No repo is connected yet. Sign in with GitHub and connect one in Settings, under Project and GitHub.
+            No repo is connected yet. Connect one in Settings, under Project and GitHub.
           </p>
         )}
 

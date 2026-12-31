@@ -109,7 +109,7 @@ fn plain_error(e: &EngineError) -> String {
     let text = e.to_string();
     let lower = text.to_lowercase();
     if sign_in_refused(&text) {
-        "GitHub sign-in is not working. Sign in again, then retry.".to_string()
+        "GitHub sign-in is not working. Run `gh auth login` in a terminal, then retry.".to_string()
     } else if lower.contains("rate limit") {
         format!("GitHub is rate limiting the board. Wait a few minutes, then retry. ({text})")
     } else if lower.contains("404") || lower.contains("not found") {
@@ -974,15 +974,6 @@ fn remap_card(next: &mut BoardState, old: CardId, new: CardId) {
     rekey(&mut next.orchestrator.sent_back, old, new);
     rekey(&mut next.merge_approvals, old, new);
     rekey(&mut next.carries, old, new);
-    rekey(&mut next.spec_runs, old, new);
-    for run in next.spec_runs.values_mut() {
-        run.landed.iter_mut().for_each(swap);
-        for set in [&mut run.members, &mut run.left_out, &mut run.paused_children] {
-            if set.remove(&old) {
-                set.insert(new);
-            }
-        }
-    }
     rekey(&mut next.github.issues, old, new);
     next.carries.values_mut().for_each(|v| v.iter_mut().for_each(swap));
     next.waiting_order.iter_mut().for_each(swap);

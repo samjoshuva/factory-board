@@ -135,7 +135,7 @@ export function useNow(intervalMs = 30_000): number {
   return now;
 }
 
-// The import filter panel opens from the sync popover, the palette and the empty-board hint.
+// The import filter panel opens from the sync popover, Settings and the empty-board hint.
 let panelOpen = false;
 const panelListeners = new Set<(open: boolean) => void>();
 
@@ -153,7 +153,7 @@ export function useImportPanel(): [boolean, (open: boolean) => void] {
   return [open, useCallback((o: boolean) => setImportPanelOpen(o), [])];
 }
 
-// Where work comes from opens from the sync popover and the palette.
+// Where work comes from opens from the sync popover and Settings.
 let sourceOpen = false;
 const sourceListeners = new Set<(open: boolean) => void>();
 

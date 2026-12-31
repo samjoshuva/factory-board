@@ -6,7 +6,6 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Missing } from "@/components/activity-bits";
 import { StopRunButton } from "@/components/RunRecovery";
 import { CardNumber } from "@/components/card-bits";
-import { useActions } from "@/lib/actions";
 import { spanOf, usd } from "@/lib/age";
 import { phaseLabel, useBoard } from "@/lib/board";
 import { navigate, openCard } from "@/lib/route";
@@ -73,7 +72,6 @@ function RunItem({ card, running, spent }: { card: Card; running: RunningCard | 
 export function RunActivity() {
   const { cards, kanban } = useBoard();
   const { toggleActivity } = useUi();
-  const actions = useActions();
   const { data } = useActivity();
   const running = cards.filter((c) => c.status === "running");
   const ready = kanban?.columns.reduce((n, c) => n + c.waiting.length, 0) ?? 0;

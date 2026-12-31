@@ -55,20 +55,14 @@
 <li><strong>Resume</strong> carries on from where it stopped.</li>
 <li><strong>Restart the build</strong> throws away that copy and starts again. Commits already made are kept on the branch.</li>
 </ul>
-<h2 id="build-a-whole-piece-of-work">Build a whole piece of work</h2>
-<p>A card with smaller tickets under it can be started once. Open <strong>Specs</strong>, pick it, and press <strong>Start the Spec</strong>.</p>
+<h2 id="bigger-work">Bigger work</h2>
+<p>A card with smaller parts under it is not built itself. Each part is a card of its own, with its own review.</p>
 <ul>
-<li>The tickets run in the order their <strong>blocked by</strong> links give. Each one starts with the work of those finished before it.</li>
-<li>Tickets with no order between them run at the same time, up to the limit of cards that may run at once. That limit is shared with the rest of your board.</li>
-<li>A finished ticket shows <strong>Landed</strong>. Its work is on the parent&#x27;s own branch, and nothing has reached your main branch.</li>
-<li>If one fails or waits for you, only the tickets that depend on it wait. The rest carry on.</li>
-<li>If a finished ticket clashes with the ones already landed, it goes back to its agent with the clash to settle, then lands again. That does not use up a retry.</li>
-<li><strong>Leave out</strong> drops a ticket from this round. The parent then stays open after delivery.</li>
-<li><strong>Pause the Spec</strong> stops anything new from starting. Work already running carries on. <strong>Pause</strong> on one ticket holds just that one. <strong>Go on</strong> lets it start again.</li>
+<li>Parts run at the same time, up to the limit of cards that may run at once.</li>
+<li>A part that is <strong>blocked by</strong> another starts once that one is delivered, so it builds on the finished work.</li>
+<li>A part assigned to someone else is left to them.</li>
 </ul>
-<p>The Spec&#x27;s page lists its tickets in the order they run. Each one says where it is: waiting (and for which ticket), ready, running, needs you, failed, paused, landed, left out (and why) or done. Under the list, the parent&#x27;s own criteria show their result once the whole has been judged.</p>
-<p>When every ticket has landed, the whole is checked once and comes to you as one review.</p>
-<p>Without GitHub the same holds. In a project with Git, your one approval merges the Spec&#x27;s branch into your main branch on your computer and sends nothing anywhere. In a folder without Git, the tickets share one folder and run one at a time, whatever the limit. Factory keeps a version of the folder after each ticket, named for it, and you can restore any of them. The finished folder is saved once, as the Blueprint says, and every ticket is done with it.</p>
+<p>Open the parent, or press <strong>Part of</strong> on any of its cards, to see the parts and how many are done. The parent is done when all of them are.</p>
 <h2 id="permission">Permission</h2>
 <p>Factory checks each command before the agent runs it. Some things stop and wait for you, such as changing a database that is not the card&#x27;s own, publishing a release, or reaching a site you have not allowed.</p>
 <table><thead><tr><th>Press</th><th>What it allows</th></tr></thead><tbody><tr><td><strong>Approve once</strong></td><td>This one action, for the next run</td></tr><tr><td><strong>For this card</strong></td><td>The same kind of action, for this card only</td></tr><tr><td><strong>Deny with a note</strong></td><td>Nothing. The agent reads your note and finds another way</td></tr></tbody></table>
@@ -86,7 +80,7 @@
 <a class="next" href="/docs/prove"><span>Next</span>Prove</a>
 </nav>
 </main>
-<nav class="toc" aria-label="On this page"><p class="cat">On this page</p><a href="#start-and-stop">Start and stop</a><a href="#build-a-whole-piece-of-work">Build a whole piece of work</a><a href="#permission">Permission</a><a href="#questions">Questions</a><a href="#limits">Limits</a></nav>
+<nav class="toc" aria-label="On this page"><p class="cat">On this page</p><a href="#start-and-stop">Start and stop</a><a href="#bigger-work">Bigger work</a><a href="#permission">Permission</a><a href="#questions">Questions</a><a href="#limits">Limits</a></nav>
 </div>
 <footer>
 <div class="wrap">

@@ -273,7 +273,7 @@ impl Engine {
             return Err(EngineError::Invalid("there is nothing to go on. Fix: write a few sentences on how you work.".into()));
         }
         if skills::credential_problems(words).first().is_some() {
-            return Err(EngineError::Invalid("what you wrote holds something that looks like a credential. Fix: take it out; a delivery asks for its secrets later and keeps them in your system's password store.".into()));
+            return Err(EngineError::Invalid("what you wrote holds something that looks like a credential. Fix: take it out, and keep it in your system's password store.".into()));
         }
         if ctx.codebases.is_empty() {
             return Err(EngineError::Invalid("the Factory has no Codebase to read yet. Fix: add the folders it builds in first.".into()));
@@ -394,7 +394,7 @@ Turn that into the files the board runs on, so that work goes the way they descr
 2. Follow what the person said. Where they left something open, take the simplest thing that works, and say so in the summary. Do not add a step, check, skill or stop they have no use for: one to three steps are usually plenty.\n\
 3. They want work finished without being asked along the way. The board already stops for them before anything is delivered. Stop for them elsewhere only where they said so, and where a real question cannot be settled from the Codebases.\n\
 4. Name steps with the person's own words. Write each `do` and each skill for an agent that knows nothing of this conversation, in short plain sentences.\n\
-5. Never write a credential, password or token in any file. If a delivery needs one, name it in `secrets`.\n\
+5. Never write a credential, password or token in any file.\n\
 6. Checks, services and proof are per Codebase: each Codebase's file holds the commands that build and test that Codebase, not another one's.\n\n\
 # Where the files go in a Factory\n\nThe guide below speaks of one project. In a Factory:\n\
 - `blueprint.toml` is written as `.factory/blueprint.toml`, and `.claude/orchestrator/<blueprint>.md` as `.factory/orchestrator/<blueprint>.md`. One Blueprint file serves every Codebase.\n\

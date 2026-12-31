@@ -44,8 +44,9 @@ pub struct FactoryFile {
     pub issues_repo: Option<String>,
     #[serde(default, rename = "codebase")]
     pub codebases: Vec<FactoryCodebase>,
-    /// Each part of a Spec is reviewed and delivered on its own, not one review for the whole.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    /// No longer used: every part of a bigger piece of work is reviewed on its own. Read so that
+    /// a file that has it still opens, and left out when the file is written again.
+    #[serde(default, skip_serializing)]
     pub review_children: bool,
     /// Unset: the board's own choice stays.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -68,7 +69,7 @@ pub fn parse(text: &str) -> Result<FactoryFile, String> {
             .filter(|k| !k.is_empty() && !k.starts_with('[') && !k.starts_with('#'));
         let key = key.map(|k| format!(" (setting `{k}`)")).unwrap_or_default();
         format!(
-            "{FACTORY_FILE}, {at}{}{key}. Fix: check the spelling and type of this entry; the Factory file holds name, description, default_blueprint, issues_repo, review_children, [[codebase]], [source] and [orchestrator].",
+            "{FACTORY_FILE}, {at}{}{key}. Fix: check the spelling and type of this entry; the Factory file holds name, description, default_blueprint, issues_repo, [[codebase]], [source] and [orchestrator].",
             e.message().trim_end_matches('.')
         )
     })?;

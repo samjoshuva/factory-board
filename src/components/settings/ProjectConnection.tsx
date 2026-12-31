@@ -3,7 +3,6 @@ import { CircleCheck, Folder, Loader2, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConnectProject } from "@/components/ConnectProject";
 import { GithubSignIn } from "@/components/GithubSignIn";
-import { ExportFactory } from "@/components/settings/ExportFactory";
 import { SettingsGroup, SettingsSection } from "@/components/settings/SettingsSection";
 import { engine, type ImportFilter } from "@/lib/engine";
 import { repoName, useRepoFolder, useRepoSlug } from "@/lib/repoFolder";
@@ -78,12 +77,6 @@ export function ProjectConnection() {
             </p>
           )}
         </section>
-      )}
-
-      {folder && !changing && (
-        <SettingsGroup title="Share this Factory" id="set-share-factory">
-          <ExportFactory />
-        </SettingsGroup>
       )}
 
       {folder && !changing && source && (

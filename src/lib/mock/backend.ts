@@ -1,12 +1,10 @@
 import softwareToml from "../../../crates/engine/src/software.toml?raw";
 import { applyChecker, applyStep, reshapeStep } from "@/lib/mock/stepEdit";
-import { OLD_FORMAT, outlineFlows, readFlows, writeFlows } from "@/lib/mock/blueprintFile";
+import { outlineFlows, readFlows, writeFlows } from "@/lib/mock/blueprintFile";
 import planTicket from "../../../crates/engine/src/template_skills/software/plan-ticket/SKILL.md?raw";
 import triageBug from "../../../crates/engine/src/template_skills/software/triage-bug/SKILL.md?raw";
 import buildTicket from "../../../crates/engine/src/template_skills/software/build-ticket/SKILL.md?raw";
 import type {
-  DeliveryFigures,
-  StopKind,
   Codebase,
   Activity,
   Question,
@@ -21,29 +19,18 @@ import type {
   Lapse,
   LapseChoice,
   SentResult,
-  FeedbackIssue,
-  FeedbackKind,
   SignInStart,
   SignInState,
   SourceAccount,
   SourceChoice,
   Kanban,
-  LoginPoll,
-  LoginStart,
   MorningReview,
   NeedsYou,
-  PhaseCommands,
-  SecretStatus,
   Skill,
-  InstalledSkill,
   BlueprintOutline,
-  BlueprintImportPreview,
   CheckResult,
   BlueprintTemplate,
-  BlueprintSummary,
   RepoLabel,
-  SpecChild,
-  ChildStage,
   SpecProgress,
   SyncSnapshot,
   UpdateView,
@@ -61,7 +48,7 @@ import { readRepoFolder } from "@/lib/repoFolder";
 import { createOrchestrator } from "./orchestrator";
 import { createReadiness } from "./readiness";
 import { createRepos, demoFolderSlug } from "./repos";
-import { issueOrigin, pageOf, seedBoard, sinceOf, stopsOf, type Rec } from "./seed";
+import { issueOrigin, pageOf, seedBoard, sinceOf, type Rec } from "./seed";
 
 /** A stand-in screenshot, drawn from its file name: side and theme change what it shows. */
 async function demoShot(name: string): Promise<number[] | null> {
@@ -147,9 +134,6 @@ export function createMock() {
   let statusWrites = true;
   let resultWrites = true;
   const lapses = new Map<number, Lapse>();
-  const specsRunning = new Map<number, { landed: Set<number>; out: Set<number>; paused: boolean; pausedKids: Set<number> }>();
-  // The demo opens with a Spec half way: its first Ticket is done, the next has landed, one is being built.
-  specsRunning.set(3, { landed: new Set([13]), out: new Set(), paused: false, pausedKids: new Set() });
   const results = new Map<number, SentResult>();
   const taskOrigin = (id: number) => ({ source: "dpaperwork", key: `task-${id}`, label: `ACME-${id}`, url: `https://tasks.example/tasks/${id}` });
   if (demoTasks) {
@@ -230,78 +214,12 @@ export function createMock() {
       out.push(`line ${at + 1} looks like a credential. Fix: remove it; keep secrets in the keychain or an environment variable, never in a file an agent reads.`);
     return out;
   };
-  const BUNDLE_HEADER = "# factory-board blueprint bundle 1";
-  const BUNDLE_MARK = "=== file: ";
-  /** Reads a bundle like the engine does; a plain Blueprint file is a bundle of one file. */
-  const parseBundle = (
-    text: string,
-  ): { blueprint: string; skills: Map<string, { content: string; files: Map<string, string> }>; instructions: string | null; factory: string | null } | { problems: string[] } => {
-    const out = { blueprint: text, skills: new Map<string, { content: string; files: Map<string, string> }>(), instructions: null as string | null, factory: null as string | null };
-    if (!text.replace(/^\uFEFF/, "").trimStart().startsWith(BUNDLE_HEADER)) return out;
-    const files: [string, string][] = [];
-    for (const line of text.split("\n")) {
-      if (line.startsWith(BUNDLE_MARK) && line.endsWith(" ===")) files.push([line.slice(BUNDLE_MARK.length, -4).trim(), ""]);
-      else if (files.length) files[files.length - 1][1] += `${line}\n`;
-    }
-    const problems: string[] = [];
-    let haveBlueprint = false;
-    out.blueprint = "";
-    const seen = new Set<string>();
-    for (const [path, body] of files) {
-      if (seen.has(path)) {
-        problems.push(`the bundle holds "${path}" twice. Fix: ask whoever shared it for a fresh export.`);
-        continue;
-      }
-      seen.add(path);
-      const parts = path.split("/");
-      if (path === "blueprint.toml") {
-        out.blueprint = body;
-        haveBlueprint = true;
-      } else if (path === "instructions.md") out.instructions = body;
-      else if (path === "factory.toml") out.factory = body;
-      else if (parts.length === 3 && parts[0] === "skills" && skillName.test(parts[1]) && parts[2] && !parts[2].startsWith(".") && !parts[2].includes("\\")) {
-        const k = out.skills.get(parts[1]) ?? { content: "", files: new Map<string, string>() };
-        if (parts[2] === "SKILL.md") k.content = body;
-        else k.files.set(parts[2], body);
-        out.skills.set(parts[1], k);
-      } else
-        problems.push(
-          `the bundle holds a file "${path}" it may not. Fix: a bundle holds blueprint.toml, instructions.md, factory.toml and skills/<name>/<file>; ask whoever shared it for a fresh export.`,
-        );
-    }
-    if (!haveBlueprint) problems.push("the bundle has no blueprint.toml. Fix: ask whoever shared it for a fresh export.");
-    for (const [name, k] of out.skills)
-      if (!k.content) problems.push(`the skill "${name}" in the bundle has no SKILL.md. Fix: ask whoever shared it for a fresh export.`);
-    return problems.length ? { problems } : out;
-  };
-  /** A credential in any file of the bundle, by file and line, never repeating it. */
-  const bundleCredentials = (b: { blueprint: string; skills: Map<string, { content: string; files: Map<string, string> }>; instructions: string | null }): string[] => {
-    const out: string[] = [];
-    const scan = (path: string, text: string) => {
-      for (const p of skillProblems(text).filter((x) => x.includes("credential"))) out.push(`${path}: ${p}`);
-    };
-    scan("blueprint.toml", b.blueprint);
-    for (const [n, k] of b.skills) {
-      scan(`skills/${n}/SKILL.md`, k.content);
-      for (const [f, c] of k.files) scan(`skills/${n}/${f}`, c);
-    }
-    if (b.instructions !== null) scan("instructions.md", b.instructions);
-    return out;
-  };
   /** `blueprint / phase` for each phase of the default file naming `skill = "..."`. */
   const skillUsers = (name: string): string[] =>
     outlineFlows(blueprintFile ?? defaultBlueprintFull()).blueprints.flatMap((w) =>
       w.steps.filter((s) => s.step.skills?.includes(name)).map((s) => `${w.name} / ${s.step.name}`),
     );
 
-  // --- Skills installed on this machine, which can be copied into the Project ---
-  type Installed = { name: string; invoked_as: string; source: string; content: string; files: string[] };
-  const installedSkills: Installed[] = [
-    { name: "review-diff", invoked_as: "review-diff", source: "~/.claude/skills", content: "---\nname: review-diff\ndescription: Review a change against the card's acceptance criteria before it ships\n---\n\nInstalled copy, differs from the Project's.\n", files: [] },
-    { name: "brandkit", invoked_as: "brandkit", source: "~/.claude/skills", content: "---\nname: brandkit\ndescription: Make a brand kit from a short brief\n---\n\n# Brand kit\n\nStart from the brief.\n", files: ["palette.md", "refs/fonts.md"] },
-    { name: "tdd", invoked_as: "mattpocock-skills:tdd", source: "plugin mattpocock-skills", content: "---\nname: tdd\ndescription: Test-driven development, one failing test at a time\n---\n\n# TDD\n\nRed, then green.\n", files: ["tests.md"] },
-    { name: "find-skills", invoked_as: "find-skills", source: "~/.agents/skills", content: "---\nname: find-skills\ndescription: Help find an installable skill\n---\n\nSearch first.\n", files: [] },
-  ];
   /** The names of the two agent places, from the default Blueprint when it has two steps. */
   const agentSteps = (): [string, string] => {
     const found = outlineOf(blueprintFile ?? defaultBlueprintFull()).blueprints.find((w) => w.is_default)?.steps;
@@ -333,7 +251,7 @@ export function createMock() {
     if (new URLSearchParams(window.location.search).get("demo") === "blueprints") {
       file.blueprints.docs = {
         labels: ["docs"],
-        deliver: { commands: ["./scripts/publish.sh docs"], secrets: ["DOCS_PUBLISH_TOKEN"] },
+        deliver: "folder",
         checker: null,
         steps: [
           { name: "Draft", do: "Write the first draft from the brief.", skills: ["write-article"] },
@@ -357,17 +275,6 @@ export function createMock() {
       }),
     ),
   });
-  /** Commands a person approved, by Blueprint, phase and exact text: a changed command is a new one. */
-  const approvedCommands = new Set<string>();
-  /** Names of secrets a person stored; the mock keeps no values at all. */
-  const storedSecrets = new Set<string>();
-  /** A file's delivery commands, by Blueprint, with whether a person allowed each. */
-  const commandsOf = (text: string): PhaseCommands[] =>
-    outlineOf(text).blueprints.flatMap((w) => {
-      const commands = typeof w.deliver === "object" && w.deliver ? w.deliver.commands : [];
-      if (!commands.length) return [];
-      return [{ blueprint: w.name, phase: "Delivery", commands: commands.map((command) => ({ command, approved: approvedCommands.has(`${w.name}\nDelivery\n${command}`) })) }];
-    });
   const columnDefs = (): { name: string; step: StepType | null; plan: boolean; phase: string; place: Place }[] => {
     const [plan, build] = agentSteps();
     const column = (name: string, step: StepType | null, place: Place, first = false) => ({ name, step, plan: first, phase: name, place });
@@ -552,10 +459,6 @@ export function createMock() {
   const unprovedOf = (r: Rec) => r.criteria.filter((c) => c.state === "pending" || c.state === "unproved");
 
   // --- The Orchestrator (simulated) ---
-  const notice = (r: Rec, reason: string) => needsListeners.forEach((l) => l({ card: r.card.id, reason }));
-  /** What the Orchestrator decided on a card, on that card's timeline. */
-  const did = (r: Rec, text: string) => log(r, { type: "decision" }, text);
-
   /** What stands in the way of overriding a run's failed review, as the engine decides it. */
   const reviewOverrideBar = (r: Rec, run: number): { why: string } | { moveTo: string } | null => {
     const found = r.proving?.runs.find((x) => x.number === run);
@@ -627,36 +530,6 @@ export function createMock() {
   };
 
   // --- Activity, derived from the demo board and its ledger ---
-  const deliveryNow = (days: number | null): DeliveryFigures => {
-    const from = days === null ? 0 : (Math.floor(nowSec() / DAY) - (days - 1)) * DAY;
-    const all = [...recs.values()];
-    const done = all.flatMap((r) => {
-      if (r.card.kind !== "idea" && r.card.kind !== "ticket") return [];
-      const move = [...r.timeline].reverse().find((e) => e.kind.type === "moved");
-      const at = move?.at ?? sinceOf(r);
-      return ph(r.card) === "shipped" && at >= from ? [{ r, at }] : [];
-    });
-    const kinds = new Map<StopKind, { kind: StopKind; count: number; waited_secs: number }>();
-    let stops = 0;
-    for (const s of all.flatMap(stopsOf).filter((s) => s.started >= from)) {
-      const k = kinds.get(s.kind) ?? { kind: s.kind, count: 0, waited_secs: 0 };
-      kinds.set(s.kind, { ...k, count: k.count + 1, waited_secs: k.waited_secs + s.waited_secs });
-      stops += 1;
-    }
-    const cost = ledger.filter((e) => e.at >= from).reduce((n, e) => n + e.cost, 0);
-    const per = (n: number) => (done.length === 0 ? null : n / done.length);
-    return {
-      delivered: done.length,
-      cost_usd: cost,
-      cost_per_delivered_usd: per(cost),
-      avg_secs_to_delivered: per(done.reduce((n, d) => n + (d.at - d.r.card.created_at), 0)),
-      stops_since: Math.min(...all.map((r) => r.card.created_at)),
-      stops,
-      stops_per_delivered: per(stops),
-      kinds: [...kinds.values()].sort((a, b) => b.count - a.count || b.waited_secs - a.waited_secs),
-    };
-  };
-
   const activityNow = (): Activity => {
     const now = nowSec();
     const dayStart = (t: number) => Math.floor(t / DAY) * DAY;
@@ -667,19 +540,9 @@ export function createMock() {
     const mine = new Set(all.map((r) => r.card.id));
     const led = ledger.filter((e) => mine.has(e.card));
     const week = led.filter((e) => e.at >= today0 - 6 * DAY);
-    type Moved = Extract<TimelineKind, { type: "moved" }>;
-
     const cardsAct = all
       .map((r) => {
         const mine = led.filter((e) => e.card === r.card.id);
-        const moves = r.timeline.filter((e) => e.kind.type === "moved");
-        const trail: { phase: string; from: number }[] = [];
-        if (moves.length === 0) trail.push({ phase: r.card.phase, from: r.card.created_at });
-        else {
-          trail.push({ phase: (moves[0].kind as Moved).from, from: r.card.created_at });
-          for (const m of moves) trail.push({ phase: (m.kind as Moved).to, from: m.at });
-        }
-        const phase_secs = trail.map((t, i) => ({ phase: t.phase, secs: Math.max(0, (trail[i + 1]?.from ?? now) - t.from) }));
         return {
           card: r.card.id,
           title: r.card.title,
@@ -688,46 +551,20 @@ export function createMock() {
           turns: mine.reduce((n, e) => n + e.turns, 0),
           agent_runs: mine.length,
           proving_runs: r.proving?.runs.length ?? 0,
-          phase_secs,
         };
       })
       .filter((c) => c.agent_runs > 0 || c.proving_runs > 0)
       .sort((a, b) => b.cost_usd - a.cost_usd);
-
-    const runs_per_day = Array.from({ length: 14 }, (_, i) => {
-      const start = today0 - (13 - i) * DAY;
-      const inDay = (t: number) => t >= start && t < start + DAY;
-      return {
-        day: new Date(start * 1000).toISOString().slice(0, 10),
-        agent_runs: led.filter((e) => inDay(e.at)).length,
-        proving_runs: all.reduce((n, r) => n + (r.proving?.runs.filter((x) => inDay(x.at)).length ?? 0), 0),
-      };
-    });
-
-    const results = all.flatMap((r) => r.proving?.runs.flatMap((x) => x.checks) ?? []).filter((c) => c.status !== "skipped");
-    const shipped = all.filter((r) => ph(r.card) === "shipped" && (r.card.kind === "idea" || r.card.kind === "ticket"));
-    const spans = shipped.flatMap((r) => {
-      const end = [...r.timeline].reverse().find((e) => e.kind.type === "pull_request_merged")?.at;
-      return end ? [end - r.card.created_at] : [];
-    });
 
     return clone({
       running: all
         .filter((r) => r.card.status === "running")
         .map((r) => ({
           card: r.card.id,
-          title: r.card.title,
-          phase: r.card.phase,
           started_at: [...r.timeline].reverse().find((e) => e.kind.type === "run_started" || e.kind.type === "proving_started")?.at ?? null,
-          progress: r.timeline.filter((e) => e.kind.type === "run_progress").slice(-3).map((e) => e.text),
         })),
       spend: { today: sum(led.filter((e) => e.at >= today0)), this_week: sum(week), total: sum(led) },
       cards: cardsAct,
-      runs_per_day,
-      checks_passed: results.filter((c) => c.status === "passed").length,
-      checks_run: results.length,
-      check_pass_rate: results.length === 0 ? null : results.filter((c) => c.status === "passed").length / results.length,
-      avg_inbox_to_shipped_secs: spans.length === 0 ? null : spans.reduce((n, x) => n + x, 0) / spans.length,
     });
   };
 
@@ -740,21 +577,17 @@ export function createMock() {
       if (name) skillFiles.set(name, { content: text, files: skillFiles.get(name)?.files ?? [] });
     }
   };
-  const approveCommandList = (list: PhaseCommands[]) =>
-    list.forEach((p) => p.commands.forEach((c) => approvedCommands.add(`${p.blueprint}\n${p.phase}\n${c.command}`)));
 
   // --- Setup: say how you work, read the draft, accept it ---
   const setup = createSetup({
     templates: TEMPLATES.map((x) => ({ id: x.id, text: x.text, skills: x.skills.map(([name, text]) => ({ name, text })) })),
     outlineOf,
-    commandsOf,
     read: (path) => {
       if (path === "blueprint.toml") return blueprintFile;
       if (path === "project.toml") return projectFile;
       return skillFiles.get(/^\.claude\/skills\/([^/]+)\/SKILL\.md$/.exec(path)?.[1] ?? "")?.content ?? null;
     },
     write: writeProjectFile,
-    approve: approveCommandList,
     defaultBlueprint: defaultBlueprintFull,
     hasGit: () => demoFolderSlug(readRepoFolder()) !== null || !empty,
     defaultConfig: demoConfig,
@@ -794,20 +627,9 @@ export function createMock() {
     templates: TEMPLATES.map((x) => ({ id: x.id, text: x.text, skills: x.skills.map(([name, text]) => ({ name, text })) })),
     way: setup.way,
     defaultConfig: demoConfig,
-    // Bundles: the same reading the Blueprint import uses, and the open Blueprint as a bundle to export.
-    bundle: {
-      preview: (text) => engine.previewBlueprintImport("", text),
-      parse: parseBundle,
-      exportBlueprint: () => {
-        const text = blueprintFile ?? defaultBlueprintFull();
-        const name = /^default\s*=\s*"(.+)"/m.exec(text)?.[1] ?? outlineOf(text).blueprints[0]?.name ?? "";
-        return engine.exportBlueprint("", name);
-      },
-    },
     empty,
     // Creating writes the first Codebase's files into the demo board and approves what was shown.
     write: writeProjectFile,
-    approve: approveCommandList,
     // Read when asked: the repo list is made further down, and follows the demo's sign-in.
     repos: () => repos.list(),
     login: "samjoshuva",
@@ -1276,7 +1098,6 @@ export function createMock() {
         const hits = codebaseList.filter((c) => words.includes(c.name.toLowerCase()));
         if (hits.length === 1) planCodebase.set(q.card, { folder: hits[0].folder, reason: `You answered: ${q.answer}`, question: q.id });
       }
-      const r = get(q.card);
       orchestrator.hear();
       return delay(undefined);
     },
@@ -1394,155 +1215,6 @@ export function createMock() {
         80,
       );
     },
-    commandApprovals: async () => delay(commandsOf(blueprintFile ?? defaultBlueprintFull()), 60),
-    approveCommands: async (_repo, blueprint, phase, commands) => {
-      const shown = commandsOf(blueprintFile ?? defaultBlueprintFull()).find((p) => p.blueprint === blueprint && p.phase === phase);
-      if (!shown || shown.commands.map((c) => c.command).join("\n") !== commands.join("\n")) {
-        throw new Error(`the commands of step "${phase}" are not what you were shown: blueprint.toml changed. Fix: reload and read them again.`);
-      }
-      for (const c of commands) approvedCommands.add(`${blueprint}\n${phase}\n${c}`);
-      return delay([{ type: "commands_approved", blueprint, phase, commands }], 60);
-    },
-    secrets: async () => {
-      const found = new Map<string, SecretStatus>();
-      for (const w of outlineFlows(blueprintFile ?? defaultBlueprintFull()).blueprints) {
-        for (const name of (typeof w.deliver === "object" && w.deliver?.secrets) || []) {
-          const own = found.get(name) ?? { name, stored: storedSecrets.has(name), used_by: [] };
-          own.used_by.push(`${w.name} / Delivery`);
-          found.set(name, own);
-        }
-      }
-      return delay([...found.values()], 40);
-    },
-    setSecret: async (_repo, name, value) => {
-      if (!value.trim()) throw new Error(`the secret "${name}" is empty. Fix: enter its value.`);
-      storedSecrets.add(name);
-      return delay([{ type: "secret_stored", name }], 40);
-    },
-    removeSecret: async (_repo, name) => {
-      storedSecrets.delete(name);
-      return delay([{ type: "secret_removed", name }], 40);
-    },
-    exportBlueprint: async (_folder, blueprint) => {
-      const text = blueprintFile ?? defaultBlueprintFull();
-      const file = readFlows(text);
-      const own = file.blueprints[blueprint];
-      if (!own) throw new Error(`this Project has no blueprint "${blueprint}". Fix: pick one from the Blueprint view.`);
-      const named = own.steps.flatMap((s) => s.skills ?? []);
-      const parts = [
-        BUNDLE_HEADER,
-        "# Read every file below before you import it: the skills and instructions steer an agent.",
-        "# Importing adds nothing until you accept it, and no command runs until you approve it.",
-        `${BUNDLE_MARK}blueprint.toml ===`,
-        writeFlows({ default: blueprint, blueprints: { [blueprint]: own } }).trim(),
-      ];
-      for (const name of new Set(named)) {
-        const have = skillFiles.get(name);
-        if (!have) continue;
-        parts.push(`${BUNDLE_MARK}skills/${name}/SKILL.md ===`, have.content.trimEnd());
-        for (const f of have.files) parts.push(`${BUNDLE_MARK}skills/${name}/${f} ===`, `(${f}, a supporting file of ${name})`);
-      }
-      const ins = instructionFiles.get(blueprint);
-      if (ins?.trim()) parts.push(`${BUNDLE_MARK}instructions.md ===`, ins.trimEnd());
-      return delay(`${parts.join("\n")}\n`, 40);
-    },
-    previewBlueprintImport: async (_folder, text): Promise<BlueprintImportPreview> => {
-      const mineText = blueprintFile ?? defaultBlueprintFull();
-      const mine = outlineOf(mineText).blueprints;
-      const empty = { blueprint: null, labels: [], steps: [], deliver: null, name_taken: false, label_conflicts: [], skills: [], instructions: null };
-      const bundle = parseBundle(text);
-      if ("problems" in bundle) return delay({ ...empty, problems: bundle.problems }, 30);
-      const leaked = bundleCredentials(bundle);
-      if (leaked.length) return delay({ ...empty, problems: leaked.map((m) => `${m} The bundle was not read further.`) }, 30);
-      const read = outlineFlows(bundle.blueprint);
-      const theirs = read.blueprints;
-      if (theirs.length > 1) {
-        return delay({ ...empty, problems: [`the file holds ${theirs.length} blueprints. Fix: a shared file holds one Blueprint; share them one at a time.`] }, 30);
-      }
-      if (!theirs.length) {
-        const why = read.problems.includes(OLD_FORMAT) ? read.problems : ["this is not a blueprint file. Fix: choose a file saved with Share."];
-        return delay({ ...empty, problems: why }, 30);
-      }
-      const w = theirs[0];
-      const problems = [...read.problems];
-      const skills = [...bundle.skills.entries()].map(([name, k]) => {
-        const here = skillFiles.get(name);
-        const same = !!here && here.content.trimEnd() === k.content.trimEnd() && [...k.files.keys()].every((f) => here.files.includes(f));
-        const fm = frontMatter(k.content);
-        const own = skillProblems(k.content);
-        for (const p of own.filter((x) => x.includes("empty"))) problems.push(`the skill "${name}" in the bundle: ${p}`);
-        return {
-          name,
-          description: fm.description,
-          content: k.content,
-          files: [...k.files.entries()].map(([n, c]) => ({ name: n, content: c })),
-          problems: own,
-          taken: !!here && !same,
-          same,
-        };
-      });
-      const hereIns = instructionFiles.get(w.name);
-      const instructions =
-        bundle.instructions === null
-          ? null
-          : {
-              content: bundle.instructions,
-              same: hereIns !== undefined && hereIns.trimEnd() === bundle.instructions.trimEnd(),
-              taken: hereIns !== undefined && hereIns.trimEnd() !== bundle.instructions.trimEnd(),
-            };
-      return delay(
-        {
-          blueprint: w.name,
-          labels: w.labels,
-          steps: w.steps.map((s) => s.step),
-          deliver: w.deliver,
-          checker: w.checker,
-          name_taken: mine.some((m) => m.name === w.name),
-          label_conflicts: w.labels.flatMap((label) => {
-            const owner = mine.find((m) => m.labels.some((l) => l.toLowerCase() === label.toLowerCase()));
-            return owner ? [{ label, blueprint: owner.name }] : [];
-          }),
-          skills,
-          instructions,
-          problems,
-        },
-        40,
-      );
-    },
-    importBlueprint: async (_repo, text, name, withoutLabels) => {
-      const preview = await engine.previewBlueprintImport("", text);
-      if (preview.problems.length) throw new Error(preview.problems.join("\n"));
-      const target = name?.trim() || preview.blueprint!;
-      if (outlineOf(blueprintFile ?? defaultBlueprintFull()).blueprints.some((w) => w.name === target))
-        throw new Error(`a blueprint named "${target}" already exists in this Project. Fix: import it under another name; nothing was changed.`);
-      if (!withoutLabels && preview.label_conflicts.length)
-        throw new Error(
-          `${preview.label_conflicts.map((c) => `label "${c.label}" is already used by blueprint "${c.blueprint}"`).join("; ")}. Fix: import it without its labels; nothing was changed.`,
-        );
-      const clashes = [
-        ...preview.skills.filter((k) => k.taken).map((k) => `a skill named "${k.name}" already exists in this Project with other text`),
-        ...(preview.instructions && instructionFiles.has(target) && instructionFiles.get(target)!.trimEnd() !== preview.instructions.content.trimEnd()
-          ? [`the blueprint "${target}" already has instructions in this Project with other text`]
-          : []),
-      ];
-      if (clashes.length)
-        throw new Error(`${clashes.join("; ")}. Fix: rename or remove yours first, or import without this bundle's version; nothing was changed.`);
-      const bundle = parseBundle(text) as { blueprint: string; skills: Map<string, { content: string; files: Map<string, string> }>; instructions: string | null };
-      let body = bundle.blueprint.replace(/^version\s*=.*\n|^default\s*=.*\n/gm, "").replaceAll(`blueprints.${preview.blueprint}`, `blueprints.${target}`);
-      if (withoutLabels) body = body.replace(/^labels\s*=.*\n/m, "");
-      const added: string[] = [];
-      for (const k of preview.skills.filter((x) => !x.same)) {
-        skillFiles.set(k.name, { content: k.content, files: k.files.map((f) => f.name) });
-        added.push(k.name);
-      }
-      let instructionsAdded = false;
-      if (bundle.instructions !== null && !instructionFiles.has(target)) {
-        instructionFiles.set(target, bundle.instructions);
-        instructionsAdded = true;
-      }
-      blueprintFile = `${(blueprintFile ?? defaultBlueprintFull()).trimEnd()}\n\n${body.trim()}\n`;
-      return delay([{ type: "blueprint_imported", repo: _repo, blueprint: target, skills: added, instructions: instructionsAdded }], 60);
-    },
     skills: async () =>
       delay(
         [...skillFiles.entries()]
@@ -1625,31 +1297,6 @@ export function createMock() {
         };
       }
       return delay([{ type: "orchestrator_instructions_saved", repo: _repo, blueprint }], 60);
-    },
-    installedSkills: async () =>
-      delay(
-        installedSkills
-          .map((i): InstalledSkill => ({
-            name: i.name,
-            invoked_as: i.invoked_as,
-            source: i.source,
-            description: frontMatter(i.content).description,
-            files: i.files,
-            in_project: skillFiles.has(i.name),
-          }))
-          .sort((a, b) => a.name.localeCompare(b.name)),
-        70,
-      ),
-    copySkill: async (_repo, name, source) => {
-      const wanted = name.trim().replace(/^\//, "");
-      const found = installedSkills.find((i) => (i.name === wanted || i.invoked_as === wanted) && (!source || i.source === source));
-      if (!found) throw new Error(`no skill "${wanted}" is installed on this machine. Fix: pick one from the list; nothing was copied.`);
-      if (skillFiles.has(found.name))
-        throw new Error(`this Project already has a skill named "${found.name}", so the installed one was not copied over it. Fix: keep the Project's, or delete or rename it first; nothing was changed.`);
-      const refused = skillProblems(found.content).filter((p) => p.includes("credential") || p.includes("empty"));
-      if (refused.length) throw new Error(`the skill "${found.name}" was not copied: ${refused.join(" ")}`);
-      skillFiles.set(found.name, { content: found.content, files: found.files.filter((f) => !f.includes("/")) });
-      return delay([{ type: "skill_copied", repo: _repo, name: found.name, files: found.files, skipped: [] }], 80);
     },
     openSkillFolder: async () => delay(undefined, 40),
     stepChange: async (_folder, edit) => {
@@ -1793,39 +1440,6 @@ export function createMock() {
         .filter((r) => r.card.kind === "spec")
         .map((spec) => {
           const kids = [...recs.values()].filter((r) => r.parent === spec.card.id).map((r) => r.card);
-          const run = specsRunning.get(spec.card.id);
-          const held: Record<number, string> = {};
-          if (run) for (const k of kids) if (run.out.has(k.id)) held[k.id] = "Not built: you left it out";
-          const blockers = (id: number) => recs.get(id)?.blockedBy ?? [];
-          const placed: number[] = [];
-          while (placed.length < kids.length) {
-            const next = kids.find((k) => !placed.includes(k.id) && blockers(k.id).every((b) => !kids.some((x) => x.id === b) || placed.includes(b)));
-            placed.push((next ?? kids.find((k) => !placed.includes(k.id))!).id);
-          }
-          const order: SpecChild[] = placed.map((id) => {
-            const c = kids.find((k) => k.id === id)!;
-            const met = (b: number) => (recs.get(b) ? ph(recs.get(b)!.card) === "shipped" : true) || !!run?.landed.has(b);
-            const waits_for = blockers(id).filter((b) => !met(b));
-            const left = !!run?.out.has(id);
-            const stage: ChildStage = run?.landed.has(id)
-              ? "landed"
-              : ph(c) === "shipped"
-                ? "done"
-                : left
-                  ? "left_out"
-                  : run && (run.paused || run.pausedKids.has(id))
-                    ? "paused"
-                    : c.status === "failed"
-                      ? "failed"
-                      : c.status === "needs_you"
-                        ? "needs_you"
-                        : c.status === "running"
-                          ? "running"
-                          : waits_for.length
-                            ? "waiting"
-                            : "ready";
-            return { id, stage, waits_for, why: left ? "you left it out" : null, blockers: blockers(id) };
-          });
           return {
             id: spec.card.id,
             title: spec.card.title,
@@ -1833,11 +1447,6 @@ export function createMock() {
             total: kids.length,
             children: kids,
             parent: spec.card,
-            running: !!run,
-            landed: run ? kids.filter((c) => !run.out.has(c.id) && run.landed.has(c.id)).map((c) => c.id) : [],
-            held,
-            order,
-            paused: !!run?.paused,
           };
         });
       return delay(clone(out), 100);
@@ -1908,67 +1517,15 @@ export function createMock() {
     }
   }
 
-  // Sign in with GitHub, simulated: the code stays pending for about five seconds, then succeeds.
-  // `?demo=noclient` has no OAuth App client id, `?demo=denied` and `?demo=expired` end the
-  // sign-in that way, `?demo=signedout` starts with no gh login.
+  // `?demo=signedout` and `?demo=noagent` start with no gh login; it turns up after some seconds.
   const flag = new URLSearchParams(location.search).get("demo");
-  let authVia: GithubAuthStatus["via"] = flag === "signedout" || flag === "noagent" ? "signed_out" : "gh_cli";
-  let authLogin: string | null = flag === "signedout" || flag === "noagent" ? null : "samjoshuva";
-  let clientId = flag === "noclient" ? "" : "demo-client-id";
-  let loginStartedAt: number | null = null;
-  const authStatus = (): GithubAuthStatus => ({
-    via: authVia,
-    login: authLogin,
-    client_id_set: clientId !== "",
-    summary:
-      authVia === "oauth"
-        ? `Signed in as @${authLogin} via OAuth`
-        : authVia === "gh_cli"
-          ? `Signed in as @${authLogin} via the gh CLI`
-          : "Not signed in to GitHub",
-  });
+  const loginAt = flag === "signedout" || flag === "noagent" ? Date.now() + 12_000 : 0;
+  const authStatus = (): GithubAuthStatus =>
+    Date.now() < loginAt
+      ? { via: "signed_out", login: null, summary: "Not signed in to GitHub" }
+      : { via: "gh_cli", login: "samjoshuva", summary: "Signed in as @samjoshuva via the gh CLI" };
   const githubAuth = {
     status: async () => delay(authStatus(), 120),
-    start: async (): Promise<LoginStart> => {
-      if (!clientId) {
-        throw new Error(
-          "Sign in with GitHub needs an OAuth App client id, and none is set. Register an OAuth App with Device Flow enabled (steps in the README, \"Sign in with GitHub\"), then set FACTORY_BOARD_GITHUB_CLIENT_ID or paste the client id here. Connecting with your gh login still works.",
-        );
-      }
-      loginStartedAt = Date.now();
-      return delay({ user_code: "WDJB-MJHT", verification_uri: "https://github.com/login/device", interval: 2, expires_in: flag === "expired" ? 6 : 900 });
-    },
-    poll: async (): Promise<LoginPoll> => {
-      if (loginStartedAt === null) throw new Error("There is no sign-in under way. Start Sign in with GitHub first.");
-      const waited = Date.now() - loginStartedAt;
-      if (flag === "denied" && waited > 4000) {
-        loginStartedAt = null;
-        return delay({ status: "denied", message: "You declined the sign-in on GitHub, so nothing was connected. Try again when you are ready." });
-      }
-      if (flag === "expired" && waited > 5500) {
-        loginStartedAt = null;
-        return delay({ status: "expired", message: "The code ran out before it was approved. Start again to get a new one." });
-      }
-      if (waited > 5000 && flag !== "denied" && flag !== "expired") {
-        loginStartedAt = null;
-        authVia = "oauth";
-        authLogin = "samjoshuva";
-        return delay({ status: "signed_in", login: "samjoshuva" });
-      }
-      return delay({ status: "pending", interval: 2 }, 60);
-    },
-    cancel: async () => {
-      loginStartedAt = null;
-    },
-    signOut: async (): Promise<GithubAuthStatus> => {
-      authVia = flag === "signedout" || flag === "noagent" ? "signed_out" : "gh_cli";
-      authLogin = flag === "signedout" || flag === "noagent" ? null : "samjoshuva";
-      return delay(authStatus());
-    },
-    setClientId: async (id: string) => {
-      clientId = id.trim();
-      return delay(undefined);
-    },
     openInBrowser: async (url: string) => {
       window.open(url, "_blank", "noopener,noreferrer");
     },
@@ -2074,21 +1631,6 @@ export function createMock() {
       return () => void syncListeners.delete(cb);
     },
   };
-  /** Feedback about Factory: what would be filed, and sending it (the demo files nothing). */
-  const feedback = {
-    preview: async (kind: FeedbackKind, message: string): Promise<FeedbackIssue> => {
-      const text = message.trim();
-      if (text.length < 10) throw new Error("say a little more: at least 10 characters. Fix: describe what you saw or want.");
-      if (text.length > 2000) throw new Error(`that is too long: 2000 characters at most (${text.length} now). Fix: shorten it.`);
-      const name = { bug: "Bug", idea: "Idea", other: "Feedback" }[kind];
-      const first = text.split("\n").find((l) => l.trim())?.trim().slice(0, 60) ?? "";
-      return { repo: "samjoshuva/factory-board", title: `[${name}] ${first}`, body: `${text}\n\n---\nFiled from Factory demo.` };
-    },
-    send: async (kind: FeedbackKind, message: string): Promise<string> => {
-      await feedback.preview(kind, message);
-      return delay("https://github.com/samjoshuva/factory-board/issues/1", 700);
-    },
-  };
   let signInPolls = 0;
   const source = {
     // `?demo=signindenied` and `?demo=signinexpired`: the person says no, or the code runs out.
@@ -2155,46 +1697,13 @@ export function createMock() {
       return delay(undefined, 150);
     },
   };
-  const specRuns = {
-    start: async (card: number) => {
-      const kids = [...recs.values()].filter((r) => r.parent === card).map((r) => r.card);
-      // The demo shows a run half way: the first Ticket has landed.
-      specsRunning.set(card, { landed: new Set(kids.slice(0, 1).map((c) => c.id)), out: new Set(), paused: false, pausedKids: new Set() });
-      return delay(undefined, 200);
-    },
-    pause: async (card: number, paused: boolean) => {
-      const whole = specsRunning.get(card);
-      const parent = recs.get(card)?.parent;
-      const run = whole ?? (parent == null ? undefined : specsRunning.get(parent));
-      if (!run) throw new Error("that card is not part of a Spec that is running.");
-      if (whole) whole.paused = paused;
-      else if (paused) run.pausedKids.add(card);
-      else run.pausedKids.delete(card);
-      return delay(undefined, 100);
-    },
-    leaveOut: async (card: number, out: boolean) => {
-      const spec = recs.get(card)?.parent;
-      const run = spec === undefined || spec === null ? undefined : specsRunning.get(spec);
-      if (out) run?.out.add(card);
-      else run?.out.delete(card);
-      return delay(undefined, 100);
-    },
-    sendBack: async (card: number, children: number[]) => {
-      for (const c of children) specsRunning.get(card)?.landed.delete(c);
-      return delay(undefined, 100);
-    },
-    waitsOn: async (card: number) => {
-      const spec = recs.get(card)?.parent;
-      return delay([...recs.values()].filter((r) => r.parent === spec && r.card.id > card && r.card.status === "blocked").map((r) => r.card.id), 60);
-    },
-  };
   const connect = engine.connectRepo;
   engine.connectRepo = async (repo: string) => {
     await connect(repo);
     syncRepo = repo;
     pushSync();
   };
-  const repos = createRepos(flag, () => authVia !== "signed_out");
+  const repos = createRepos(flag, () => authStatus().via !== "signed_out");
 
   const orchestrator = createOrchestrator(() => {
     const r = [...recs.values()].find((c) => c.card.phase === "Inbox" && c.card.kind === "ticket") ?? [...recs.values()][0];
@@ -2320,13 +1829,10 @@ export function createMock() {
     readiness: readinessDemo,
     sync,
     source,
-    feedback,
-    specRuns,
     githubAuth,
     repos,
     orchestrator,
     activity: async () => (broken ? fail() : delay(activityNow(), 80)),
-    deliveryFigures: async (days: number | null) => (broken ? fail() : delay(deliveryNow(days), 80)),
     onNeedsYou: (cb: (n: NeedsYou) => void) => {
       needsListeners.add(cb);
       return () => void needsListeners.delete(cb);

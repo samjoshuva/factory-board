@@ -67,9 +67,9 @@ After the next sync Factory starts it as written, with no plan to approve. A Tas
 
 ## Bigger work
 
-Give a Task subtasks and it shows up in **Specs**. You only label the parent: its subtasks come with it. A subtask assigned to nobody or to you is built. One assigned to someone else is left to them.
+Give a Task subtasks and each one becomes a card of its own. You only label the parent: its subtasks come with it. A subtask assigned to nobody or to you is built. One assigned to someone else is left to them.
 
-Mark one Task as blocked by another, and Factory keeps that order. You can then [build the whole piece of work](/docs/build#build-a-whole-piece-of-work) with one start and one review.
+Mark one Task as blocked by another, and Factory keeps that order. The parent Task is marked done when [every part is](/docs/build#bigger-work).
 
 ## Your first card
 

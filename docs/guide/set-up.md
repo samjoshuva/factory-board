@@ -16,7 +16,7 @@ Then it asks for one thing: your project folder.
 
 The Factory is named after the folder, keeps its files in it, and uses the **Software** Template. If the folder is a copy of a GitHub repo and you are signed in, work comes from that repo's issues; otherwise you write work in on the board. A folder that already holds a Factory is opened instead, as described below.
 
-Under **Other ways to start** you can start with several folders or a GitHub repo that is not on your computer yet (the Template and the Source are still filled in), open a Factory someone already made, or import a Bundle.
+Under **Other ways to start** you can start with several folders or a GitHub repo that is not on your computer yet (the Template and the Source are still filled in), or open a Factory someone already made.
 
 A Factory is one board for one scope of work, named after it, such as "Issue tracker factory". The steps are listed on the left. You can go back to an earlier step without losing what you entered.
 
@@ -55,28 +55,12 @@ The name, description, Codebases, Blueprint and Source fill in from the Factory'
 
 The review shows the Blueprint's commands, as always. **Create the Factory** opens it and writes only what the home does not have yet: the Factory file and Blueprint file already there are never replaced.
 
-## Start from a Bundle
-
-A Bundle is one text file. It can carry a whole Factory (its name, description, Codebases with what each owns, Source, Blueprint, skills and instructions) or only a Blueprint, as files shared before this did.
-
-1. On the first screen, open **Other ways to start** and press **Choose a Bundle**, then choose the file or paste its text.
-2. Read what is in it. Factory shows the Factory, every step, every command, every skill and every instruction before anything is added. Commands show as not approved.
-3. If it has skills or instructions, tick that you have read them, then press **Start from this Factory**.
-
-Reading a Bundle writes nothing. It fills in your draft: the name, description, what each Codebase owns and the Source. A Bundle does not carry folders, because folders belong to one computer, so press **Choose its folder** on each Codebase. You can still change anything, or pick a Template instead of the Bundle's Blueprint.
-
-A skill or instruction that is already in your Factory or a Codebase is never replaced. Yours is kept, the review says so, and the Bundle's copy is left out.
-
-### Share your own Factory
-
-Open **Settings**, find **Share this Factory** and press **Export as a Bundle**. You get one file with the Factory's name, Codebases, Source, Blueprint, skills and instructions. It holds no folders and no passwords. Read it before you send it. Whoever imports it reads everything first, and what they get is the same Factory.
-
 ## Several Factories
 
 You can have as many Factories as you have scopes of work, for example an issue tracker and an SEO pipeline. Each keeps its own cards, Blueprints, Source and Orchestrator. Nothing is shared.
 
 - The name of the open Factory sits at the top left of the window. Press it to see the others and open one. The board you were looking at is replaced by the other Factory's.
-- Choose **New factory** in that list, or in the command palette, to open the steps above at any time. Your draft is kept if you leave part way.
+- Choose **New factory** in that list to open the steps above at any time. Your draft is kept if you leave part way.
 - Factory remembers which one was open and opens it again next time.
 - Only the open Factory pulls from its Source and runs work. When you switch, the new one pulls at once. You cannot switch while work is running in the open Factory. Wait for it to finish or stop it first.
 - To take a Factory off the app, open the Factory name at the top, choose **Remove this Factory** and confirm. Its board goes: the cards, their runs and their proof. Your folders, repos, branches and pull requests stay, and so does the work it read from GitHub or dpaperwork. It is not offered for the only Factory, and not while work is running. If a dpaperwork sign-in was made for it, revoke it in dpaperwork under Settings, MCP.
@@ -90,11 +74,9 @@ To use a different folder later, open **Settings** and press **Choose a folder**
 ## Connect a GitHub repo
 
 1. Open **Settings** and press **Choose a repo**.
-2. Sign in. If you already ran `gh auth login`, Factory uses that.
+2. Sign in: install the [GitHub CLI](https://cli.github.com), run `gh auth login` in a terminal and let it sign in Git too. If you already did, Factory uses that.
 3. Pick a repo from the list. You need write access to it.
 4. Use a copy already on your computer, press **Choose folder...** to find one, or let Factory make a new copy.
-
-**Sign in with GitHub** is a second way to sign in, without the GitHub CLI login. It asks for a Client ID from an OAuth App you create on GitHub. In GitHub, go to **Settings**, **Developer settings**, **OAuth Apps**, make one, tick **Enable Device Flow**, and paste its Client ID into Factory. The GitHub CLI must still be installed.
 
 ## Change how you work later
 

@@ -1,5 +1,3 @@
-import { MessageSquarePlus } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Kbd } from "@/components/ui/kbd";
 import { modKey } from "@/lib/platform";
@@ -10,7 +8,6 @@ const GROUPS: { label: string; rows: { keys: string[]; text: string }[] }[] = [
     label: "Go to",
     rows: [
       { keys: ["g", "k"], text: "Board" },
-      { keys: ["g", "s"], text: "Specs" },
       { keys: ["g", "a"], text: "Activity" },
       { keys: ["g", "t"], text: "Retro" },
       { keys: ["g", "w"], text: "Blueprint" },
@@ -32,7 +29,7 @@ const GROUPS: { label: string; rows: { keys: string[]; text: string }[] }[] = [
   {
     label: "Anywhere",
     rows: [
-      { keys: [modKey, "K"], text: "Search and commands" },
+      { keys: [modKey, "K"], text: "Add work or find a card" },
       { keys: ["c"], text: "Add work" },
       { keys: ["/"], text: "Say what to change, on Blueprint" },
       { keys: ["a"], text: "Show or hide Run activity" },
@@ -45,13 +42,12 @@ const WORDS = [
   ["Gate", "A move only you can approve."],
   ["Proof", "The before-and-after screenshots or numbers that show what a Ticket changed."],
   ["Check", "A command the project runs as part of done."],
-  ["Spec", "A larger piece of work, shown as the progress of its Tickets."],
   ["Needs you", "The card cannot go on until you decide or do something."],
 ];
 
-/** The shortcut sheet, opened with ? or from the palette. */
+/** The shortcut sheet, opened with ? or from the sidebar. */
 export function ShortcutSheet() {
-  const { sheetOpen, setSheetOpen, setFeedbackOpen } = useUi();
+  const { sheetOpen, setSheetOpen } = useUi();
   return (
     <Dialog open={sheetOpen} onOpenChange={setSheetOpen}>
       <DialogContent className="max-h-[90vh] max-w-lg overflow-y-auto">
@@ -87,19 +83,6 @@ export function ShortcutSheet() {
             ))}
           </dl>
         </section>
-        <div className="flex items-center justify-between gap-3 border-t pt-3">
-          <p className="text-sm text-muted-foreground">Found a bug, or want something changed?</p>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              setSheetOpen(false);
-              setFeedbackOpen(true);
-            }}
-          >
-            <MessageSquarePlus aria-hidden /> Send feedback
-          </Button>
-        </div>
       </DialogContent>
     </Dialog>
   );

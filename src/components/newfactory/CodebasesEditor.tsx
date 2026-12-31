@@ -127,7 +127,7 @@ export function CodebasesEditor({
       setError(e instanceof Error ? e.message : String(e));
     }
   };
-  /** A Codebase from a Bundle comes without a folder: folders belong to one computer. */
+  /** A Codebase of a linked home may come without a folder: folders belong to one computer. */
   const folderFor = async (i: number) => {
     setError(null);
     try {

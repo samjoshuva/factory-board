@@ -20,12 +20,10 @@ mod keychain;
 mod local_repos;
 #[cfg(unix)]
 mod login_path;
-mod oauth_http;
 mod process_tree;
 mod orchestrator;
 mod platform;
 mod proof_folder;
-mod installed_skills;
 pub mod repo_files;
 mod sync;
 mod updates;
@@ -73,26 +71,13 @@ pub fn run() {
             let dir = app.path().app_data_dir()?;
             let mut ports = Fakes::new().ports(0);
             ports.before_build = factory_board_engine::config::BeforeBuild::Hold;
-            // The OAuth token lives only in the Keychain; the gh adapter reads it per command.
-            // An expiring token is renewed as it is read.
-            ports.auth = Arc::new(oauth_http::HttpGitHubAuth::default());
-            let tokens: Arc<dyn factory_board_engine::ports::TokenStore> =
-                Arc::new(factory_board_engine::auth::RefreshingTokenStore::new(
-                    Arc::new(keychain::KeychainTokenStore::new()),
-                    ports.auth.clone(),
-                    Arc::new(SystemClock),
-                ));
-            ports.tokens = tokens.clone();
-            // Delivery secrets live only in the Keychain too.
+            // Secrets live only in the Keychain.
             ports.secrets = Arc::new(keychain::KeychainSecretStore);
             ports.sources = Arc::new(dpaperwork::Dpaperwork::default());
-            ports.env_client_id = std::env::var(factory_board_engine::auth::CLIENT_ID_ENV).ok();
-            let gh = Arc::new(GhCli::new(LocalIssues::new(dir.join("issue-counter")), tokens));
-            ports.github = gh.clone();
-            app.manage(gh);
+            ports.github = Arc::new(GhCli::new(LocalIssues::new(dir.join("issue-counter"))));
+            std::thread::spawn(keychain::forget_github_token);
             app.manage(Arc::new(clone::CloneJob::default()));
             ports.repo = Arc::new(repo_files::FsRepoFiles);
-            ports.installed = Arc::new(installed_skills::FsInstalledSkills::new());
             ports.clock = Arc::new(SystemClock);
             let runner = Arc::new(ClaudeRunner::with_sandbox(agent_sandbox::DockerSandbox::from_env(dir.join("sandboxes"), app.path().resource_dir().ok())));
             ports.agent = runner.clone();
@@ -108,7 +93,6 @@ pub fn run() {
             // Each Factory's board is saved on its own; a `board.json` from before is read once.
             let mut factories = Factories::new(ports, Arc::new(FileFactoryStore::new(dir.clone())))?;
             let engine = factories.engine_mut();
-            app.manage(engine.github_auth());
             app.manage(Arc::new(factory_board_engine::sign_in::SourceSignInService::new(
                 Arc::new(dpaperwork_sign_in::HttpSourceSignIn::default()),
                 Arc::new(keychain::KeychainSecretStore),
@@ -150,7 +134,7 @@ pub fn run() {
                     for e in &notices {
                         publish(&handle, e);
                     }
-                    // Work the usage limit held, a Spec's next child, and the Orchestrator: wakes
+                    // Work the usage limit held, and the Orchestrator: wakes
                     // the app kept from before it closed, or that a turn left behind.
                     jobs::settle(&handle);
                     std::thread::sleep(std::time::Duration::from_secs(30));
@@ -178,14 +162,11 @@ pub fn run() {
             commands::factories::factory_first_visit,
             commands::factories::factory_draft_owns,
             commands::factories::factories_list,
-            commands::factories::factory_preview_bundle,
-            commands::factories::factory_export,
             commands::factories::factory_open,
             commands::factories::factory_remove,
             commands::board::add_codebase,
             commands::board::codebases,
             commands::board::merge_in_background,
-            commands::board::waits_on,
             commands::board::morning_review,
             commands::board::specs,
             commands::board::as_written_candidates,
@@ -193,7 +174,6 @@ pub fn run() {
             commands::board::timeline,
             commands::board::card_page,
             commands::board::activity,
-            commands::board::delivery_figures,
             commands::board::proof_text,
             commands::board::proof_bytes,
             commands::project::inspect_repo,
@@ -210,14 +190,9 @@ pub fn run() {
             commands::project::checks_change,
             commands::project::step_reshape,
             commands::project::blueprint_templates,
-            commands::project::command_approvals,
             commands::project::skills,
             commands::project::orchestrator_instructions,
-            commands::project::installed_skills,
             commands::project::open_skill_folder,
-            commands::project::secrets,
-            commands::project::export_blueprint,
-            commands::project::preview_blueprint_import,
             commands::project::default_clone_parent,
             commands::project::choose_folder,
             commands::project::open_in_browser,
@@ -227,11 +202,6 @@ pub fn run() {
             commands::github::clone_repo,
             commands::github::cancel_clone,
             commands::github::github_auth_status,
-            commands::github::github_login_start,
-            commands::github::github_login_poll,
-            commands::github::github_login_cancel,
-            commands::github::github_sign_out,
-            commands::github::set_github_client_id,
             commands::browser::browser_status,
             commands::browser::install_browser,
             commands::readiness::project_readiness,
@@ -262,8 +232,6 @@ pub fn run() {
             commands::github::dpaperwork_sign_in_start,
             commands::github::dpaperwork_sign_in_poll,
             commands::github::dpaperwork_sign_in_cancel,
-            commands::github::feedback_preview,
-            commands::github::feedback_send,
             sync::exchange_now,
             sync::refresh_sync_status,
             sync::repo_labels,

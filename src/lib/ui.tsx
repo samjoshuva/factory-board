@@ -2,20 +2,18 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { closeCard, navigate, openCard, openSettings, useRoute, type SettingsSection, type View } from "@/lib/route";
 import { usePref } from "@/lib/prefs";
 
-// Adding work happens in the top bar's command panel, so `c` and every "Add work" button open it.
-let openPalette: (() => void) | null = null;
+// Adding work happens in the top bar's box, so `c` and every "Add work" button open it.
+let openAdd: (() => void) | null = null;
 
 export function focusCapture() {
-  openPalette?.();
+  openAdd?.();
 }
 
 interface UiState {
-  paletteOpen: boolean;
-  setPaletteOpen: (open: boolean) => void;
+  addOpen: boolean;
+  setAddOpen: (open: boolean) => void;
   sheetOpen: boolean;
   setSheetOpen: (open: boolean) => void;
-  feedbackOpen: boolean;
-  setFeedbackOpen: (open: boolean) => void;
   activityOpen: boolean;
   toggleActivity: () => void;
   /** One panel sits beside the page at a time: run activity or the Orchestrator. */
@@ -62,15 +60,14 @@ export const typing = (t: EventTarget | null) => {
 export const overlayOpen = () => document.querySelector('[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"]') !== null;
 
 export function UiProvider({ children }: { children: React.ReactNode }) {
-  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
   useEffect(() => {
-    openPalette = () => setPaletteOpen(true);
+    openAdd = () => setAddOpen(true);
     return () => {
-      openPalette = null;
+      openAdd = null;
     };
   }, []);
   const [sheetOpen, setSheetOpen] = useState(false);
-  const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [focusedId, setFocusedId] = useState<number | null>(null);
   const queue = useRef<number[]>([]);
   const focused = useRef<number | null>(null);
@@ -116,7 +113,7 @@ export function UiProvider({ children }: { children: React.ReactNode }) {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        setPaletteOpen((o) => !o);
+        setAddOpen((o) => !o);
         return;
       }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -125,7 +122,7 @@ export function UiProvider({ children }: { children: React.ReactNode }) {
       const key = e.key === "/" && e.shiftKey ? "?" : e.key;
       if (chord && Date.now() - chord < 1200) {
         chord = 0;
-        const target: Record<string, View> = { k: "kanban", s: "specs", a: "activity", t: "retro", w: "blueprints" };
+        const target: Record<string, View> = { k: "kanban", a: "activity", t: "retro", w: "blueprints" };
         const section: Record<string, SettingsSection> = { ",": "project", p: "file", l: "skills", o: "orchestrator" };
         if (target[key]) {
           e.preventDefault();
@@ -186,12 +183,10 @@ export function UiProvider({ children }: { children: React.ReactNode }) {
 
   const value = useMemo<UiState>(
     () => ({
-      paletteOpen,
-      setPaletteOpen,
+      addOpen,
+      setAddOpen,
       sheetOpen,
       setSheetOpen,
-      feedbackOpen,
-      setFeedbackOpen,
       activityOpen: panel === "activity",
       toggleActivity,
       orchestratorOpen: panel === "orchestrator",
@@ -205,7 +200,7 @@ export function UiProvider({ children }: { children: React.ReactNode }) {
       setFocusedId,
       setQueue,
     }),
-    [paletteOpen, sheetOpen, feedbackOpen, panel, toggleActivity, toggleOrchestrator, chatCard, discuss, sidebar, toggleSidebar, focusedId, setQueue],
+    [addOpen, sheetOpen, panel, toggleActivity, toggleOrchestrator, chatCard, discuss, sidebar, toggleSidebar, focusedId, setQueue],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

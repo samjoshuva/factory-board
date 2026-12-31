@@ -382,3 +382,13 @@ fn a_label_removed_on_github_leaves_the_card() {
     engine.dispatch(Command::Sync).unwrap();
     assert!(engine.state().github.issues[&n].labels.is_empty());
 }
+
+/// Boards from versions that could sign in with an OAuth App carry its client id.
+#[test]
+fn a_board_with_a_saved_oauth_client_id_still_opens() {
+    let mut saved = serde_json::to_value(factory_board_engine::BoardState::default()).unwrap();
+    saved["github"]["client_id"] = "Iv1.abc".into();
+    saved["github"]["repo"] = "o/r".into();
+    let state: factory_board_engine::BoardState = serde_json::from_value(saved).unwrap();
+    assert_eq!(state.github.repo.as_deref(), Some("o/r"));
+}

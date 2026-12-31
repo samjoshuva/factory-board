@@ -8,7 +8,7 @@ use crate::ports::{CardReport, ReplyKind, SourceContext, SourceNote, SourceReply
     UsageLimit,
     CommandEnv,
     AgentInfo, AgentStatus, BranchState, PrComment, AgentMessage, AgentRunner, Clock, GitHub, IssueList, PrOutcome, PrSpec, ProofFolder, PullState, RemoteIssue, RemotePull, RepoFiles,
-    filter_repos, RepoSummary, CommandOutput, DeviceCode, GitHubAuth, RunOutcome, StoredToken, TokenGrant, TokenPoll, TokenStore, RunRequest, RunResult, SeriesOutput, Store, WorktreeInfo, Worktrees, NOT_SIGNED_IN,
+    filter_repos, RepoSummary, CommandOutput, RunOutcome, RunRequest, RunResult, SeriesOutput, Store, WorktreeInfo, Worktrees, NOT_SIGNED_IN,
 };
 use crate::config::MergeMethod;
 use crate::gates::{self, Verdict};
@@ -1714,38 +1714,6 @@ impl RepoFiles for FakeRepoFiles {
     }
 }
 
-/// Skills "installed on this machine": `put` adds one to a place.
-#[derive(Default)]
-pub struct FakeInstalledSkills {
-    entries: Mutex<Vec<(crate::ports::InstalledEntry, BTreeMap<String, String>)>>,
-}
-impl FakeInstalledSkills {
-    /// A skill named `name` found in `source`, invoked by its name, with these files.
-    pub fn put(&self, source: &str, name: &str, files: &[(&str, &str)]) {
-        self.put_as(source, name, name, files);
-    }
-    /// The same, invoked as `invoked_as` (for example `plugin:name`).
-    pub fn put_as(&self, source: &str, name: &str, invoked_as: &str, files: &[(&str, &str)]) {
-        let mut e = self.entries.lock().unwrap();
-        let id = format!("{source}/{name}#{}", e.len());
-        e.push((
-            crate::ports::InstalledEntry { id, source: source.into(), name: name.into(), invoked_as: invoked_as.into() },
-            files.iter().map(|(p, t)| (p.to_string(), t.to_string())).collect(),
-        ));
-    }
-}
-impl crate::ports::InstalledSkills for FakeInstalledSkills {
-    fn list(&self) -> Result<Vec<crate::ports::InstalledEntry>, EngineError> {
-        Ok(self.entries.lock().unwrap().iter().map(|(e, _)| e.clone()).collect())
-    }
-    fn files(&self, id: &str) -> Result<Vec<String>, EngineError> {
-        Ok(self.entries.lock().unwrap().iter().find(|(e, _)| e.id == id).map(|(_, f)| f.keys().cloned().collect()).unwrap_or_default())
-    }
-    fn read(&self, id: &str, path: &str) -> Result<Option<String>, EngineError> {
-        Ok(self.entries.lock().unwrap().iter().find(|(e, _)| e.id == id).and_then(|(_, f)| f.get(path).cloned()))
-    }
-}
-
 /// Pretend project folders. Every folder is a Git repository unless `set_folder` says otherwise;
 /// a folder not named does not exist only after `set_folder(.., ..)` has been used for others.
 #[derive(Default)]
@@ -1878,11 +1846,8 @@ pub struct Fakes {
     pub factory_store: Arc<InMemoryFactoryStore>,
     pub proof: Arc<InMemoryProofFolder>,
     pub repo: Arc<FakeRepoFiles>,
-    pub installed: Arc<FakeInstalledSkills>,
     pub worktrees: Arc<FakeWorktrees>,
     pub browser: Arc<FakeBrowser>,
-    pub auth: Arc<FakeGitHubAuth>,
-    pub tokens: Arc<InMemoryTokenStore>,
     pub secrets: Arc<InMemorySecretStore>,
     /// The Source that is not GitHub: what `SourceChoice::Dpaperwork` opens.
     pub tasks: Arc<FakeSource>,
@@ -1899,11 +1864,8 @@ impl Fakes {
             store,
             proof: Arc::default(),
             repo: Arc::default(),
-            installed: Arc::default(),
             worktrees: Arc::default(),
             browser: Arc::default(),
-            auth: Arc::default(),
-            tokens: Arc::default(),
             secrets: Arc::default(),
             tasks: Arc::default(),
         }
@@ -1917,15 +1879,11 @@ impl Fakes {
             clock: Arc::new(FixedClock(now)),
             proof: self.proof.clone(),
             repo: self.repo.clone(),
-            installed: self.installed.clone(),
             worktrees: self.worktrees.clone(),
             browser: self.browser.clone(),
             folders: self.folders.clone(),
-            auth: self.auth.clone(),
-            tokens: self.tokens.clone(),
             secrets: self.secrets.clone(),
             sources: Arc::new(FakeSourceConnector(self.tasks.clone())),
-            env_client_id: None,
             before_build: crate::config::BeforeBuild::Off,
         }
     }
@@ -1937,128 +1895,7 @@ impl Default for Fakes {
     }
 }
 
-/// The token the fake sign-in hands out. Tests search for it in state, events and errors.
-pub const FAKE_OAUTH_TOKEN: &str = "gho_fake-oauth-token-for-tests";
-
-/// A scriptable OAuth Device Flow. Polls answer from the script in order; the last answer
-/// repeats. Records every client id it was asked with, and never touches a network.
-pub struct FakeGitHubAuth {
-    inner: Mutex<FakeAuth>,
-}
-
-struct FakeAuth {
-    device: DeviceCode,
-    script: std::collections::VecDeque<TokenPoll>,
-    login: String,
-    fail_request: Option<String>,
-    requests: Vec<(String, String)>,
-    polls: usize,
-    refresh: Result<Option<TokenGrant>, String>,
-    refreshes: Vec<(String, String)>,
-}
-
-impl Default for FakeGitHubAuth {
-    fn default() -> Self {
-        Self {
-            inner: Mutex::new(FakeAuth {
-                device: DeviceCode {
-                    user_code: "WDJB-MJHT".into(),
-                    verification_uri: "https://example.test/login/device".into(),
-                    device_code: "fake-device-code".into(),
-                    interval: 5,
-                    expires_in: 900,
-                },
-                script: [TokenPoll::Token(FAKE_OAUTH_TOKEN.into())].into(),
-                login: "octocat".into(),
-                fail_request: None,
-                requests: vec![],
-                polls: 0,
-                refresh: Ok(None),
-                refreshes: vec![],
-            }),
-        }
-    }
-}
-
-impl FakeGitHubAuth {
-    /// What the next polls answer, in order.
-    pub fn script(&self, polls: Vec<TokenPoll>) {
-        self.inner.lock().unwrap().script = polls.into();
-    }
-    pub fn fail_request(&self, message: &str) {
-        self.inner.lock().unwrap().fail_request = Some(message.to_string());
-    }
-    /// The (client id, scope) of every device-code request.
-    pub fn requests(&self) -> Vec<(String, String)> {
-        self.inner.lock().unwrap().requests.clone()
-    }
-    pub fn polls(&self) -> usize {
-        self.inner.lock().unwrap().polls
-    }
-    /// What a refresh answers: a new grant, a refusal (`None`, the default) or a failure.
-    pub fn answer_refresh(&self, answer: Result<Option<TokenGrant>, String>) {
-        self.inner.lock().unwrap().refresh = answer;
-    }
-    /// The (client id, refresh token) of every refresh.
-    pub fn refreshes(&self) -> Vec<(String, String)> {
-        self.inner.lock().unwrap().refreshes.clone()
-    }
-}
-
-impl GitHubAuth for FakeGitHubAuth {
-    fn request_device_code(&self, client_id: &str, scope: &str) -> Result<DeviceCode, EngineError> {
-        let mut a = self.inner.lock().unwrap();
-        if let Some(m) = &a.fail_request {
-            return Err(EngineError::GitHub(m.clone()));
-        }
-        a.requests.push((client_id.to_string(), scope.to_string()));
-        Ok(a.device.clone())
-    }
-    fn poll_token(&self, _client_id: &str, device_code: &str) -> Result<TokenPoll, EngineError> {
-        let mut a = self.inner.lock().unwrap();
-        if device_code != a.device.device_code {
-            return Err(EngineError::GitHub("unknown device code".into()));
-        }
-        a.polls += 1;
-        Ok(if a.script.len() > 1 { a.script.pop_front().unwrap() } else { a.script[0].clone() })
-    }
-    fn refresh_token(&self, client_id: &str, refresh_token: &str) -> Result<Option<TokenGrant>, EngineError> {
-        let mut a = self.inner.lock().unwrap();
-        a.refreshes.push((client_id.to_string(), refresh_token.to_string()));
-        a.refresh.clone().map_err(EngineError::GitHub)
-    }
-    fn user_login(&self, _token: &str) -> Result<String, EngineError> {
-        Ok(self.inner.lock().unwrap().login.clone())
-    }
-}
-
-/// An in-memory token store. `peek` lets a test see what a real store would hold.
-#[derive(Default)]
-pub struct InMemoryTokenStore {
-    inner: Mutex<Option<StoredToken>>,
-}
-
-impl InMemoryTokenStore {
-    pub fn peek(&self) -> Option<StoredToken> {
-        self.inner.lock().unwrap().clone()
-    }
-}
-
-impl TokenStore for InMemoryTokenStore {
-    fn get(&self) -> Result<Option<StoredToken>, EngineError> {
-        Ok(self.inner.lock().unwrap().clone())
-    }
-    fn set(&self, token: &StoredToken) -> Result<(), EngineError> {
-        *self.inner.lock().unwrap() = Some(token.clone());
-        Ok(())
-    }
-    fn clear(&self) -> Result<(), EngineError> {
-        *self.inner.lock().unwrap() = None;
-        Ok(())
-    }
-}
-
-/// An in-memory keychain for the secrets delivery commands need. `peek` lets a test see what a
+/// An in-memory keychain for secrets. `peek` lets a test see what a
 /// real keychain would hold.
 #[derive(Default)]
 pub struct InMemorySecretStore {

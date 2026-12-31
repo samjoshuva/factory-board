@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
 use crate::config::{self, ProjectConfig};
-use crate::approval::Hold;
 use crate::placement::Stage;
 use crate::connect;
 use crate::blueprint::{self, BlueprintFile};
@@ -23,23 +22,15 @@ pub struct Ports {
     pub clock: Arc<dyn Clock>,
     pub proof: Arc<dyn ProofFolder>,
     pub repo: Arc<dyn RepoFiles>,
-    /// The skills installed on this machine, which can be copied into a Project.
-    pub installed: Arc<dyn crate::ports::InstalledSkills>,
     pub worktrees: Arc<dyn Worktrees>,
     /// The board's own headless browser (UI proof without a capture command).
     pub browser: Arc<dyn crate::ports::Browser>,
     /// The folders a Project without Git gives its Cards.
     pub folders: Arc<dyn crate::ports::CardFolders>,
-    /// GitHub OAuth Device Flow (Sign in with GitHub).
-    pub auth: Arc<dyn crate::ports::GitHubAuth>,
-    /// Where the OAuth token is kept. Only the shell's adapters and the auth service touch it.
-    pub tokens: Arc<dyn crate::ports::TokenStore>,
-    /// Where the secrets delivery commands need are kept (the OS keychain).
+    /// Where a Source's token is kept (the OS keychain).
     pub secrets: Arc<dyn crate::ports::SecretStore>,
     /// Opens a Source other than the code host's issues (dpaperwork).
     pub sources: Arc<dyn crate::ports::SourceConnector>,
-    /// The OAuth App client id from `FACTORY_BOARD_GITHUB_CLIENT_ID`, read by the shell.
-    pub env_client_id: Option<String>,
     /// What a Project does about Readiness when its file says nothing: the app holds a Card for
     /// what is not ready (`Hold`), and the fakes hold nothing, so a test asks for it.
     pub before_build: crate::config::BeforeBuild,
@@ -73,7 +64,6 @@ pub struct Engine {
     pub(crate) readiness_stopped: bool,
     /// The try that is running: when it began, its stop flag and where it is at.
     pub(crate) trying: Option<(u64, std::sync::Arc<std::sync::atomic::AtomicBool>, std::sync::Arc<crate::readiness::TryProgress>)>,
-    auth: Arc<crate::auth::GithubAuthService>,
     /// The project folder the last command named, for reading the blueprint file when no command
     /// is at hand (a sync). Not saved.
     pub(crate) project_folder: Option<String>,
@@ -89,20 +79,12 @@ impl Engine {
         let state = ports.store.load()?;
         // Cards already waiting for the founder are old news; ones recovery fails now are new.
         let notified = crate::recovery::attention(&state);
-        let auth = Arc::new(crate::auth::GithubAuthService::new(
-            ports.auth.clone(),
-            ports.tokens.clone(),
-            ports.github.clone(),
-            ports.clock.clone(),
-            ports.env_client_id.clone(),
-            state.github.client_id.clone(),
-        ));
         // Its Blueprints are read from the folder, so a restart must know it before any command does.
         // The Orchestrator works without anyone opening the Project, so its checkout counts as known:
         // otherwise its Cards would start on the Blueprint as saved and not as the file has it now.
         let project_folder = state.project.as_ref().map(|p| p.folder.clone()).or_else(|| state.orchestrator.repo.clone());
         let mut engine =
-            Self { ports, state, proof_runners: crate::proving::builtin_runners(), connected: false, notified, auth, project_folder, factory_home: None, workers: Default::default(), sending_pr: Default::default(), readiness_running: false, merging: Default::default(), readiness_stopped: false, trying: None, opened: Default::default() };
+            Self { ports, state, proof_runners: crate::proving::builtin_runners(), connected: false, notified, project_folder, factory_home: None, workers: Default::default(), sending_pr: Default::default(), readiness_running: false, merging: Default::default(), readiness_stopped: false, trying: None, opened: Default::default() };
         // A board saved before cards recorded their Blueprint is brought up to date here; it is
         // written back with the next change.
         let mut migrated = engine.state.clone();
@@ -115,15 +97,9 @@ impl Engine {
         Ok(engine)
     }
 
-    /// The sign-in service. Shared, so the shell can poll GitHub without holding the engine
-    /// (a network call under the engine lock would freeze the board).
-    pub fn github_auth(&self) -> Arc<crate::auth::GithubAuthService> {
-        self.auth.clone()
-    }
-
-    /// Who the board acts as on GitHub: the OAuth token when there is one, else the gh login.
+    /// Who the board acts as on GitHub.
     pub fn github_auth_status(&self) -> crate::auth::GithubAuthStatus {
-        self.auth.status()
+        crate::auth::status(self.ports.github.as_ref())
     }
 
     /// The repos the founder can pick to connect, filtered by `query`. Read-only; no command.
@@ -424,9 +400,6 @@ impl Engine {
         if self.state.has_choice(card) {
             return (true, "The Orchestrator chooses where it goes next.");
         }
-        if self.state.spec_of(card.id).is_some_and(|(spec, _)| self.state.spec_runs.contains_key(&spec)) {
-            return (true, "Waits for its turn in its Spec.");
-        }
         let why = match stage {
             Stage::Plan if self.state.plans.contains_key(&card.id) => "Its plan step has nothing running. Open it to go on.",
             Stage::Plan => "No plan is being drafted. Start it.",
@@ -603,12 +576,7 @@ impl Engine {
     pub(crate) fn commit(&mut self, mut next: BoardState) -> Result<(), EngineError> {
         next.settle_origins();
         self.place_cards(&mut next);
-        if !next.spec_runs.is_empty() {
-            self.follow_specs(&mut next);
-            self.place_cards(&mut next);
-            // A landed child frees the siblings it blocked.
-            Self::refresh_derived(&mut next);
-        }
+        self.finish_parents(&mut next);
         next.drop_stale_holds();
         self.stamp_since(&mut next);
         self.open_auto_merges(&mut next);
@@ -758,9 +726,8 @@ impl Engine {
         self.state
             .cards
             .iter()
-            .filter(|c| c.kind == CardKind::Spec || self.state.spec_runs.contains_key(&c.id))
+            .filter(|c| c.kind == CardKind::Spec)
             .map(|spec| {
-                let run = self.state.spec_runs.get(&spec.id);
                 let children: Vec<&Card> = self
                     .state
                     .cards
@@ -781,11 +748,6 @@ impl Engine {
                     total: children.len(),
                     children: children.into_iter().cloned().collect(),
                     parent: spec.clone(),
-                    running: run.is_some(),
-                    landed: run.map(|r| r.landed.clone()).unwrap_or_default(),
-                    held: self.spec_holds(spec.id),
-                    order: self.spec_order(spec.id),
-                    paused: run.is_some_and(|r| r.paused),
                 }
             })
             .collect()
@@ -829,21 +791,6 @@ impl Engine {
         emit: &mut dyn FnMut(&Event),
     ) -> Result<Vec<Event>, EngineError> {
         match command {
-            // Sign-in commands change no board state: they only talk to the auth service.
-            Command::StartGithubLogin => {
-                return Ok(vec![Event::GithubLoginStarted { login: self.auth.start()? }]);
-            }
-            Command::PollGithubLogin => {
-                return Ok(vec![Event::GithubLoginPolled { poll: self.auth.poll()? }]);
-            }
-            Command::CancelGithubLogin => {
-                self.auth.cancel();
-                return Ok(vec![]);
-            }
-            Command::SignOutGithub => {
-                self.auth.sign_out()?;
-                return Ok(vec![Event::GithubSignedOut]);
-            }
             Command::StartRun { card, repo, prompt } => {
                 return self.run_blocking(card, &repo, prompt, false, false, emit);
             }
@@ -855,9 +802,6 @@ impl Engine {
             }
             Command::PlanCard { card, repo } => {
                 return self.plan_blocking(card, &repo, emit);
-            }
-            Command::RunSpecs { repo } => {
-                return self.run_specs(&repo, emit);
             }
             Command::TryProject { repo } => {
                 return self.try_project(&repo, emit);
@@ -950,7 +894,6 @@ impl Engine {
                     return Err(EngineError::Invalid(reason));
                 }
                 let at = self.ports.clock.now_unix();
-                let has_pr = crate::pr::pull_request_of(next, card).is_some();
                 let Some(c) = next.cards.iter().find(|c| c.id == card).cloned() else {
                     return Err(EngineError::Invalid(format!("card #{card} is not on the board")));
                 };
@@ -965,14 +908,7 @@ impl Engine {
                 }
                 // Moving a waiting card to its own phase starts it.
                 let dest = if from == dest.phase { crate::placement::Dest { waiting: false, ..dest } } else { dest };
-                let hold = self.hold_between(next, &c, &dest);
-                // A person delivering runs the delivery phase's approved commands first, by the board.
-                let delivery = if c.status != Status::Running && by == Mover::Founder && hold == Some(Hold::Delivery) && !has_pr {
-                    self.run_delivery_commands(next, card)
-                } else {
-                    None
-                };
-                let refusal = self.move_refusal(next, &c, &dest, by).or(delivery);
+                let refusal = self.move_refusal(next, &c, &dest, by);
                 let to = dest.phase.clone();
                 if let Some(reason) = refusal {
                     next.timelines.entry(card).or_default().push(TimelineEntry {
@@ -1032,6 +968,11 @@ impl Engine {
                     text,
                     delivered: false,
                 });
+                if to.is_done() {
+                    if let Some(own) = next.flow_of(&c).and_then(|f| f.delivery_commands()).map(|d| d.commands.join("; ")) {
+                        self.record(next, card, TimelineKind::Decision, format!("Nothing was delivered by the board: it no longer runs delivery commands. Run them yourself: {own}"));
+                    }
+                }
                 Ok(vec![Event::CardMoved { card, from, to, by }])
             }
             Command::SaveConfig { repo, text, previous } => {
@@ -1050,8 +991,6 @@ impl Engine {
                 self.save_orchestrator_instructions(&repo, &blueprint, &text, previous)
             }
             Command::DeleteSkill { repo, name, even_if_used } => self.delete_skill(&repo, &name, even_if_used),
-            Command::CopySkill { repo, name, source } => self.copy_skill(&repo, &name, source.as_deref()),
-            Command::ImportBlueprint { repo, text, name, without_labels } => self.import_blueprint(next, &repo, &text, name, without_labels),
             Command::SaveBlueprint { repo, text, previous } => {
                 let path = self.blueprint_path(&repo);
                 if self.read_blueprint_text(&repo)? != previous {
@@ -1146,12 +1085,9 @@ impl Engine {
             Command::OverrideChecklist { card, run, item, note } => self.override_checklist(next, card, run, item, &note),
             Command::OverrideCriterion { card, run, criterion, note } => self.override_criterion(next, card, run, criterion, &note),
             Command::OverrideReview { card, run, note } => self.override_review(next, card, run, &note),
-            Command::ApproveCommands { repo, blueprint, phase, commands } => self.approve_commands(next, &repo, &blueprint, &phase, &commands),
             Command::StandardSetup { repo, template } => self.standard_setup(next, &repo, &template),
             Command::AcceptSetup { repo, number } => self.accept_setup(next, &repo, number),
             Command::DiscardSetup => Ok(next.setup.take().map(|_| Event::SetupDiscarded).into_iter().collect()),
-            Command::SetSecret { repo, name, value } => self.set_secret(&repo, &name, &value),
-            Command::RemoveSecret { repo, name } => self.remove_secret(&repo, &name),
             Command::StartRun { .. }
             | Command::RunChain { .. }
             | Command::ResumeRun { .. }
@@ -1165,8 +1101,7 @@ impl Engine {
             | Command::Sync
             | Command::Exchange
             | Command::WakeOrchestrator { .. }
-            | Command::TryProject { .. }
-            | Command::RunSpecs { .. } => unreachable!("handled in dispatch_with"),
+            | Command::TryProject { .. } => unreachable!("handled in dispatch_with"),
             Command::SetLater { card, later } => self.set_later(next, card, later),
             Command::StartAnyway { card, note } => self.start_anyway(next, card, &note),
             Command::MakeRepairTicket { repo, item } => self.make_repair_ticket(next, &repo, &item),
@@ -1329,10 +1264,6 @@ impl Engine {
                 Ok(vec![])
             }
             Command::AnswerLapse { card, choice } => self.answer_lapse(next, card, choice),
-            Command::StartSpec { card, repo } => self.start_spec(next, card, &repo),
-            Command::SendSpecBack { card, children, note } => self.send_spec_back(next, card, &children, &note),
-            Command::LeaveOut { card, out } => self.leave_out(next, card, out),
-            Command::PauseSpec { card, paused } => self.pause_spec(next, card, paused),
             Command::SetCodebases { codebases } => self.set_codebases(next, codebases),
             Command::SetCardCodebase { card, folder } => self.set_card_codebase(next, card, &folder),
             Command::ConnectFolder { folder } => {
@@ -1343,12 +1274,6 @@ impl Engine {
                 let git = self.ports.folders.is_git_repo(&folder)?;
                 next.project = Some(crate::ProjectFolder { folder: folder.clone(), git });
                 Ok(vec![Event::FolderConnected { folder, git }])
-            }
-            Command::SetGithubClientId { client_id } => {
-                let id = Some(client_id.trim().to_string()).filter(|s| !s.is_empty());
-                next.github.client_id = id.clone();
-                self.auth.set_saved_client_id(id.clone());
-                Ok(vec![Event::GithubClientIdSaved { saved: id.is_some() }])
             }
             Command::SetImportFilter { filter } => self.set_import_filter(next, filter),
             Command::SetSourceContext { on } => self.set_source_context(next, on),
@@ -1458,11 +1383,6 @@ impl Engine {
                 }
                 Ok(vec![])
             }
-            // Answered in `dispatch_inner` before any state is cloned.
-            Command::StartGithubLogin
-            | Command::PollGithubLogin
-            | Command::CancelGithubLogin
-            | Command::SignOutGithub => Ok(vec![]),
         }
     }
 
@@ -1515,10 +1435,9 @@ impl Engine {
         let parents: Vec<CardId> = next.github.issues.values().filter_map(|m| m.parent).collect();
         let blocked: Vec<CardId> = next.cards.iter().filter(|c| crate::plans::has_open_blocker(next, c.id)).map(|c| c.id).collect();
         for card in next.cards.iter_mut() {
-            // A finished Spec's parent is a card of its own while it is checked and approved.
-            if parents.contains(&card.id) && !next.spec_runs.get(&card.id).is_some_and(|r| r.ending) {
+            if parents.contains(&card.id) {
                 card.kind = CardKind::Spec;
-            } else if card.kind == CardKind::Spec && !parents.contains(&card.id) && !next.spec_runs.contains_key(&card.id) {
+            } else if card.kind == CardKind::Spec {
                 // Its last part was deleted or moved away: it is one piece of work again.
                 card.kind = if next.plans.contains_key(&card.id) || !card.phase.is_inbox() { CardKind::Ticket } else { CardKind::Idea };
             }

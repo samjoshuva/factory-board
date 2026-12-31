@@ -26,7 +26,7 @@ export function StartButton({ page, variant = "default" }: { page: CardPage; var
           : idle && !plan && stage === "planning"
           ? () => actions.planCard(card.id)
           : null;
-  // A Spec is started as a whole, from its list of Tickets.
+  // A parent is not built itself: its parts are.
   if (!go || card.kind === "spec") return null;
   return (
     <Button

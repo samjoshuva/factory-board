@@ -4,7 +4,7 @@ import { useUi } from "@/lib/ui";
 import { Markdown } from "@/components/Markdown";
 import { PromoteForm } from "@/components/PromoteForm";
 import { StartButton } from "@/components/StartButton";
-import { SpecTickets } from "@/components/SpecTickets";
+import { CardParts } from "@/components/CardParts";
 import { LapseNotice, ResultSent } from "@/components/SourceNotices";
 import { useEffect, useState } from "react";
 import { ArrowLeft, BookOpenText, Check, ExternalLink, MessageSquare, Play, RefreshCw, RotateCcw, ShieldAlert } from "lucide-react";
@@ -646,7 +646,7 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
                 <RetroPanel page={page} onOpenCard={onOpenCard} />
               </section>
             )}
-            <SpecTickets spec={card.id} heading={heading} onOpenCard={onOpenCard} />
+            <CardParts parent={card.id} heading={heading} onOpenCard={onOpenCard} />
             {criteriaShown && (
               <section aria-label="Acceptance criteria">
                 <h3 className={cn(heading, "mb-1")}>
@@ -709,6 +709,7 @@ export function CardDialog() {
   const board = useBoard();
   const { discuss } = useUi();
   const stage = page ? board.stage(page.card) : null;
+  const whole = board.specs?.find((s) => s.children.some((c) => c.id === shown));
 
   return (
     <Dialog open={id !== null} onOpenChange={(open) => !open && closeCard()}>
@@ -754,6 +755,11 @@ export function CardDialog() {
                     </span>
                   )}
                   <KindChip kind={page.card.kind} />
+                  {whole && (
+                    <Button variant="link" size="sm" className="h-auto max-w-64 p-0 text-xs" title={whole.title} onClick={() => setTrail([...trail, whole.id])}>
+                      <span className="truncate">Part of {whole.title}</span>
+                    </Button>
+                  )}
                   <span className="text-xs text-muted-foreground">
                     <Age since={page.since} /> in this state · Created {when(page.card.created_at)}
                   </span>

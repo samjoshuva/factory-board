@@ -62,8 +62,6 @@ impl Engine {
                 "card #{card} is not waiting to be saved to a folder. Fix: move it to Review in a Blueprint that saves to a folder."
             )));
         };
-        // A child of a running Spec is delivered with the whole, once.
-        Self::ships_on_its_own(next, card)?;
         if let Some(reason) = self.not_checked_refusal(next, &c) {
             return Err(EngineError::Invalid(reason));
         }
@@ -131,7 +129,7 @@ impl Engine {
             Event::SavedToFolder { card, folder: destination, files },
             Event::CardMoved { card, from, to: Phase::done(), by: Mover::Founder },
         ];
-        // A Spec's children were delivered inside its one folder: they finish with the whole.
+        // What it carries finishes with it.
         for child in Self::group_of(next, card).into_iter().filter(|t| *t != card) {
             let Some(from) = next.cards.iter().find(|c| c.id == child && !c.phase.is_done()).map(|c| c.phase.clone()) else { continue };
             next.put_card(child, &Dest { phase: Phase::done(), waiting: false });

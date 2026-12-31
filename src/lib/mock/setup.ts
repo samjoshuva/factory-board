@@ -4,17 +4,15 @@ import { addCheck } from "@/lib/mock/blueprintFile";
  * the drafted files, and nothing in the Project before it is accepted. The draft itself is a fixed
  * example, since no agent runs in a browser. `?demo=setuperror` makes the first draft fail.
  */
-import type { PhaseCommands, SetupFile, SetupNews, SetupView, WayOfWorking, BlueprintOutline } from "@/lib/engine";
+import type { SetupFile, SetupNews, SetupView, WayOfWorking, BlueprintOutline } from "@/lib/engine";
 import { configOutline } from "./config";
 
 interface Board {
   templates: { id: string; text: string; skills: { name: string; text: string }[] }[];
   outlineOf: (text: string, drafted?: Record<string, string>) => BlueprintOutline;
-  commandsOf: (text: string) => PhaseCommands[];
   /** A file of the Project, or null when it is not there. */
   read: (path: string) => string | null;
   write: (path: string, text: string) => Promise<void>;
-  approve: (commands: PhaseCommands[]) => void;
   defaultBlueprint: () => string;
   defaultConfig: string;
   hasGit: () => boolean;
@@ -75,7 +73,6 @@ export function createSetup(board: Board) {
       checks: c?.checks ?? [],
       alone,
       reach,
-      commands: board.commandsOf(blueprint),
     };
   };
 
@@ -171,7 +168,6 @@ export function createSetup(board: Board) {
       if (shown.problems.length) throw new Error(`the setup cannot be used yet. ${shown.problems.join(" ")}`);
       await wait(150);
       for (const f of shown.files) await board.write(f.path, f.text);
-      if (shown.way) board.approve(shown.way.commands);
       draft = null;
       files = {};
       tell({ type: "changed" });

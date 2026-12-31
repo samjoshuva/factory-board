@@ -99,3 +99,30 @@ fn a_board_saved_before_steps_opens_with_work_under_way_back_in_the_inbox() {
     let again = Engine::new(fakes.ports(200)).unwrap();
     assert_eq!(at(&again, 2).0, "Plan");
 }
+
+#[test]
+fn a_blueprint_with_delivery_commands_opens_runs_none_and_says_so_when_a_card_is_done() {
+    let fakes = Fakes::new();
+    fakes.folders.set_folder("/notes", false);
+    fakes.repo.put(
+        "blueprint.toml",
+        "version = 2\n\n[blueprints.post]\ndeliver = { commands = [\"./publish.sh\"], secrets = [\"SITE_TOKEN\"] }\n\n[[blueprints.post.steps]]\nname = \"Write\"\n",
+    );
+    let mut saved = serde_json::to_value(BoardState::default()).unwrap();
+    saved["command_approvals"] = serde_json::json!([{ "blueprint": "post", "phase": "Delivery", "command": "./publish.sh", "at": 1 }]);
+    *fakes.store.saved.lock().unwrap() = serde_json::from_value(saved).unwrap();
+    fakes.agent.scripted.lock().unwrap().push(factory_board_engine::fakes::ScriptedRun::clean("s", &["Wrote"], 0.1, 1));
+    let mut engine = Engine::new(fakes.ports(1)).unwrap();
+    engine.dispatch(Command::ConnectFolder { folder: "/notes".into() }).unwrap();
+    engine.dispatch(Command::CaptureIdea { title: "Launch post".into() }).unwrap();
+    let card = engine.state().cards[0].id;
+    engine.dispatch(Command::TakeOn { card }).unwrap();
+    engine.dispatch(Command::StartRun { card, repo: "/notes".into(), prompt: None }).unwrap();
+    assert_eq!(engine.state().cards[0].phase.as_str(), "Review");
+
+    engine.dispatch(Command::MoveCard { card, to: Phase::done(), by: Mover::Founder }).unwrap();
+
+    assert!(engine.state().cards[0].phase.is_done());
+    assert!(!fakes.worktrees.commands().iter().any(|c| c.contains("publish.sh")));
+    assert!(engine.timeline(card).iter().any(|e| e.text.contains("Run them yourself: ./publish.sh")), "{:?}", engine.timeline(card));
+}

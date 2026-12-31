@@ -15,26 +15,21 @@ mod connect;
 mod engine;
 pub mod exchange;
 mod factories;
-pub mod feedback;
 mod factory_file;
 mod merge;
 pub mod orchestrator;
-mod phase_commands;
 mod codebases;
 mod plan_codebase;
 pub use plan_codebase::PlanCodebaseView;
 mod readiness;
 mod readiness_hold;
 mod save_delivery;
-mod blueprint_share;
-mod blueprint_bundle;
 mod phase_proof;
 mod secrets;
 pub mod setup;
 pub mod sign_in;
 mod skills;
 mod step_edit;
-mod skills_installed;
 mod origin;
 mod placement;
 mod plans;
@@ -66,8 +61,6 @@ mod types;
 mod usage;
 
 pub use engine::{Engine, Ports};
-pub use factories::BundleImportView;
-pub use blueprint_bundle::{BundleCodebase, BundleFactory};
 pub use factory_file::{parse as parse_factory_file, FactoryCodebase, FactoryFile, FACTORY_FILE};
 pub use factories::{FIRST_FACTORY_ID, Codebase, DraftCodebase, DraftFile, DraftHome, DraftStart, DraftStep, DraftView, Factories, FactoryDraft, FactoryCommand, FactoryEvent, FactoryIndex, FactorySummary, HomeRepo};
 pub use factories::{DraftSetupView, FactorySetupJob};
@@ -87,7 +80,7 @@ pub const GITHUB_SOURCE: &str = "github";
 /// `Card.origin.source` of a card read from dpaperwork.
 pub const TASKS_SOURCE: &str = "dpaperwork";
 mod source;
-mod spec_run;
+mod parts;
 mod stops;
 pub use stops::{CardStop, DeliveryFigures, Stop, StopKind, StopKindCount};
 pub use source::{
@@ -104,7 +97,7 @@ pub use config_edit::{ConfigChange, ConfigOutline, ConfigValue, OutlineProblem};
 pub use templates::{ShippedSkill, TemplateSummary};
 pub use plans::{parse_plan};
 pub use activity::{
-    Activity, CardActivity, DayActivity, LedgerEntry, LedgerKind, PhaseTime, RunningCard, Spend,
+    Activity, CardActivity, LedgerEntry, LedgerKind, RunningCard, Spend,
 };
 pub use placement::{Placement, BOARD_VERSION};
 pub use pr::{PrReport, PreparedPr, PullRequest};
@@ -115,23 +108,19 @@ pub use proving::{BASE_SETUP_OK, ProofContext, ProofOutcome, ProofRunner};
 pub use retro::{parse_retro, RetroDraft, RetroRecord};
 pub use sync::{ImportFilter, ImportMode, PreparedSync, RepoLabel, SyncFetch, SyncResult, SyncStatus, LOCAL_ID_BASE};
 pub use setup::{parse_setup, SetupAnswer, SetupDraft, SetupFile, SetupReport, SetupState, SetupView, WayOfWorking, SETUP_RUN};
-pub use secrets::{Secret, SecretStatus};
+pub use secrets::Secret;
 pub use orchestrator::instructions::BlueprintInstructions;
 pub use skills::{PinnedSkill, Skill, SkillTexts};
 pub use step_edit::{StepChange, StepEdit, StepMove};
-pub use skills_installed::{InstalledSkill};
-pub use blueprint_share::{ImportFile, ImportInstructions, ImportLabelConflict, ImportSkill, BlueprintImportPreview};
-pub use phase_commands::{CommandApproval, CommandToApprove, PhaseCommands};
 pub use readiness_hold::{ProjectReadiness, WaitingCard};
 pub use readiness::{PreparedReadiness, READINESS_RUN, Readiness, ReadinessItem, ReadinessReport, ReadinessView, ReadyState, TryingView};
 pub use types::{
     CardOrigin, FolderVersion,
     BoardState, BodyChoice, Card, CardGates, CardId, CardKind, CardPage, Command, ConfigFile, Criterion,
     CriterionProgress, GateDecision, GatedPath, PendingApproval, CriterionState, EngineError, Event, GithubSync, IssueMirror, IssueState,
-    AsWrittenCandidate, Kanban, KanbanColumn, LabelConflict, MorningReview, MoveOption, Mover, Phase, PersonTask, ProjectFolder, RunRecord, RunState, RunSummary, SpecChild, ChildStage, SpecProgress, Status,
+    AsWrittenCandidate, Kanban, KanbanColumn, LabelConflict, MorningReview, MoveOption, Mover, Phase, PersonTask, ProjectFolder, RunRecord, RunState, RunSummary, SpecProgress, Status,
     TimelineEntry, TimelineKind, Write, Direction, Plan, PlanDraft, PlanState, CapOverride, ChildDraft, CriterionPlan, ProofKind, CheckResult,
     ProofItem, ProvingRecord, ProvingRun, Review, ReviewAnswer, ReviewFinding, ReviewResult, ReviewStatus, FailureClass, ResultStatus, StepSummary, BlueprintOutline, BlueprintSummary,
     ChecklistOverride, ChecklistResult, ItemScore, PhaseProofFile, CriterionJudgement, Verdict,
 };
 
-pub use spec_run::{SpecRun, SpecWork};

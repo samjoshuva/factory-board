@@ -182,7 +182,7 @@ impl Engine {
             tickets: p.tickets.clone(),
             round: p.updates,
         });
-        let local = state.cards.iter().filter(|c| state.merges_locally(c) && Self::ships_on_its_own(state, c.id).is_ok()).map(|c| Candidate {
+        let local = state.cards.iter().filter(|c| state.merges_locally(c)).map(|c| Candidate {
             key: c.id,
             lead: c.id,
             tickets: Self::group_of(state, c.id),
@@ -210,8 +210,7 @@ impl Engine {
     /// Why the board's own records do not let it merge this without a person.
     fn not_by_rule(&self, found: &Candidate) -> Option<String> {
         let state = &self.state;
-        let spec = state.spec_runs.contains_key(&found.lead);
-        if found.tickets.len() > 1 && !spec {
+        if found.tickets.len() > 1 {
             return Some("It carries several tickets, each proved alone: nothing has proved them together.".into());
         }
         if found.tickets.iter().any(|t| state.has_failed_or_waits(*t)) {

@@ -154,9 +154,7 @@ fn mistakes_are_named() {
         ("end_when = \"the site already says this\"", "end_when = \"x\"\napprove = true", "end_when is not needed where you approve"),
         ("who = \"you\"", "who = \"you\"\ncheck = [\"they look good\"]", "are for an agent's step"),
         ("who = \"you\"", "who = \"me\"", "Fix:"),
-        ("deliver = {", "deliver = \"email\"\nx-was = {", "deliver is \"pull request\", \"folder\" or"),
-        ("[\"./publish.sh draft.md\"]", "[]", "no command to run"),
-        ("[\"SITE_TOKEN\"]", "[\"site token\"]", "environment variable"),
+        ("deliver = {", "deliver = \"email\"\nx-was = {", "deliver is \"pull request\" or \"folder\""),
         ("when = \"the brief names no sources\"", "approve = true\ncheck = [\"It is short\"]", "a plan has no check"),
     ] {
         let why = refused(from, to);

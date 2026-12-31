@@ -8,38 +8,15 @@ export type Status = "idle" | "running" | "needs_you" | "failed" | "blocked" | "
 
 export type CardKind = "idea" | "ticket" | "spec" | "review" | "retro";
 
+/** A parent (`kind: "spec"`) and how many of its parts are done. */
 export interface SpecProgress {
   id: number;
   title: string;
   shipped: number;
   total: number;
-  /** The Spec's Tickets, in board order. */
+  /** Its parts, in board order. */
   children: Card[];
-  /** The parent's own card, checked and approved once every Ticket has landed. */
   parent: Card;
-  /** It was started and has not been delivered. */
-  running: boolean;
-  landed: number[];
-  /** Why each Ticket that is not moving is not, by card id. */
-  held: Record<number, string>;
-  /** The Tickets in the order they run, each with where it is. */
-  order: SpecChild[];
-  /** The whole Spec is paused: nothing new starts on any Ticket. */
-  paused: boolean;
-}
-
-/** Where one Ticket of a Spec is, as one word. */
-export type ChildStage = "waiting" | "ready" | "running" | "needs_you" | "failed" | "paused" | "landed" | "left_out" | "done";
-
-export interface SpecChild {
-  id: number;
-  stage: ChildStage;
-  /** The blockers still holding it back. */
-  waits_for: number[];
-  /** Why it is not built, when it is left out. */
-  why: string | null;
-  /** Every blocker it has, met or not. */
-  blockers: number[];
 }
 
 /** Where a card came from, and how that place names it. */
@@ -298,68 +275,6 @@ export interface BlueprintTemplate {
   skills: string[];
 }
 
-/** One command a phase asks to run, as it will be typed, and whether a person approved exactly this text. */
-export interface CommandToApprove {
-  command: string;
-  approved: boolean;
-}
-
-/** The commands one Blueprint delivers with. The board runs none of them until each is approved. */
-export interface PhaseCommands {
-  blueprint: string;
-  /** Always "Delivery". */
-  phase: string;
-  commands: CommandToApprove[];
-}
-
-/** A secret a Blueprint's delivery names, and whether a person has stored it. The value is never sent back. */
-export interface SecretStatus {
-  name: string;
-  stored: boolean;
-  /** Each Blueprint and phase that names it. */
-  used_by: string[];
-}
-
-/** A skill in a bundle, shown in full before it is written. */
-export interface ImportSkill {
-  name: string;
-  description: string;
-  /** The whole SKILL.md. */
-  content: string;
-  files: { name: string; content: string }[];
-  problems: string[];
-  /** A skill of this name is here with other text: not replaced, and the import is refused. */
-  taken: boolean;
-  /** The Project already has exactly this skill. */
-  same: boolean;
-}
-
-export interface ImportInstructions {
-  content: string;
-  /** The Blueprint already has instructions here with other text: not replaced, and the import is refused. */
-  taken: boolean;
-  same: boolean;
-}
-
-/** What importing a shared Blueprint file would do, read without writing anything. */
-export interface BlueprintImportPreview {
-  /** The Blueprint's name in the file, when it has exactly one. */
-  blueprint: string | null;
-  labels: string[];
-  steps: Step[];
-  deliver: Deliver | null;
-  checker?: AgentPick | null;
-  /** A Blueprint of that name already exists in this project. */
-  name_taken: boolean;
-  label_conflicts: { label: string; blueprint: string }[];
-  /** The skills a bundle brings, each in full. Empty for a plain Blueprint file. */
-  skills: ImportSkill[];
-  /** The bundle's Orchestrator instructions, in full. */
-  instructions: ImportInstructions | null;
-  /** Why the file cannot be imported at all (does not parse, or the board cannot run it). */
-  problems: string[];
-}
-
 /** The Orchestrator's instructions for one Blueprint: a file in the Project, kept with a card's version like its skills. */
 export interface BlueprintInstructions {
   blueprint: string;
@@ -369,21 +284,6 @@ export interface BlueprintInstructions {
   content: string | null;
   /** What is wrong with it, in words that never repeat the text. */
   problems: string[];
-}
-
-/** A skill installed on this machine that can be copied into the Project. */
-export interface InstalledSkill {
-  /** The folder name; what the copy is called in the Project. */
-  name: string;
-  /** How Claude Code invokes it, for example `plugin:name`. */
-  invoked_as: string;
-  /** Where it was found, in words. */
-  source: string;
-  description: string;
-  /** Its other files, copied with it. */
-  files: string[];
-  /** The Project already has a skill of this name: a copy is refused, never overwrites. */
-  in_project: boolean;
 }
 
 /** One step added or changed. Mirrors the engine's `StepEdit`. */
@@ -485,8 +385,6 @@ export interface WayOfWorking {
   alone: string[];
   /** What agents and commands may use beyond the card's own folder. */
   reach: string[];
-  /** Commands the phases themselves run, with what a person has approved. */
-  commands: PhaseCommands[];
 }
 
 /** One file a setup writes. `before` is what it holds now; null when it is new. */
@@ -1144,24 +1042,6 @@ const tauriEngine = {
   blueprintOutlineOf: (text: string, folder?: string | null) => invoke<BlueprintOutline>("blueprint_outline_of", { text, folder: folder ?? null }),
   /** The built-in Templates, each with its phases. */
   blueprintTemplates: () => invoke<BlueprintTemplate[]>("blueprint_templates"),
-  /** The commands the blueprint file asks to run, with what is approved. */
-  commandApprovals: (folder: string) => invoke<PhaseCommands[]>("command_approvals", { folder }),
-  /** Approve the commands of a phase exactly as shown; refused when the file changed since. */
-  approveCommands: (repo: string, blueprint: string, phase: string, commands: string[]) =>
-    invoke("dispatch", { command: { type: "approve_commands", repo, blueprint, phase, commands } }),
-  /** The secrets the Blueprints name, and which are stored in the keychain. */
-  secrets: (folder: string) => invoke<SecretStatus[]>("secrets", { folder }),
-  /** Enter or replace a secret. It goes to the keychain and is never shown again. */
-  setSecret: (repo: string, name: string, value: string) =>
-    invoke("dispatch", { command: { type: "set_secret", repo, name, value } }),
-  removeSecret: (repo: string, name: string) => invoke("dispatch", { command: { type: "remove_secret", repo, name } }),
-  /** One Blueprint as a file to give to another team. */
-  exportBlueprint: (folder: string, blueprint: string) => invoke<string>("export_blueprint", { folder, blueprint }),
-  /** What importing this file would do. Writes nothing. */
-  previewBlueprintImport: (folder: string, text: string) => invoke<BlueprintImportPreview>("preview_blueprint_import", { folder, text }),
-  /** Add a shared Blueprint to the project. Its commands stay unapproved. Rejects when the name or a label is in use. */
-  importBlueprint: (repo: string, text: string, name: string | null, withoutLabels: boolean) =>
-    invoke("dispatch", { command: { type: "import_blueprint", repo, text, name, without_labels: withoutLabels } }),
   /** The Project's skills, each with its problems and the phases using it. */
   skills: (folder: string) => invoke<Skill[]>("skills", { folder }),
   /** Create a skill (`previous` null) or edit one (`previous` is the text opened). Rejects with a message that never repeats a secret. */
@@ -1175,11 +1055,6 @@ const tauriEngine = {
   /** Create (`previous` null) or edit a Blueprint's instructions. Rejects with a message that never repeats a secret. They steer the Orchestrator; they cannot widen what it may do. */
   saveOrchestratorInstructions: (repo: string, blueprint: string, text: string, previous: string | null) =>
     invoke("dispatch", { command: { type: "save_orchestrator_instructions", repo, blueprint, text, previous } }),
-  /** The skills installed on this machine (user folder, plugins), each saying whether the Project already has one of that name. */
-  installedSkills: (folder: string) => invoke<InstalledSkill[]>("installed_skills", { folder }),
-  /** Copy an installed skill into the Project with its supporting files. Rejects, writing nothing, when the Project has one of that name or the skill holds a credential (never repeated). */
-  copySkill: (repo: string, name: string, source: string | null) =>
-    invoke("dispatch", { command: { type: "copy_skill", repo, name, source } }),
   /** Open a skill's folder in the machine's editor or file manager. */
   openSkillFolder: (folder: string, name: string) => invoke<void>("open_skill_folder", { folder, name }),
   checkBlueprintText: (text: string) => invoke<string[]>("check_blueprint_text", { text }),
@@ -1249,10 +1124,7 @@ export const engine: Engine = new Proxy(mock ? mock.engine : tauriEngine, {
 /** Timeline kinds added with crash recovery: `{ type: "recovered" }`. `{ type: "autopilot" }` is only in boards saved by the old Autopilot. */
 export interface RunningCard {
   card: number;
-  title: string;
-  phase: Phase;
   started_at: number | null;
-  progress: string[];
 }
 export interface CardActivity {
   card: number;
@@ -1262,7 +1134,6 @@ export interface CardActivity {
   turns: number;
   agent_runs: number;
   proving_runs: number;
-  phase_secs: { phase: Phase; secs: number }[];
 }
 export type StopKind =
   | "plan_approval"
@@ -1282,25 +1153,10 @@ export interface CardStop {
   waited_secs: number;
   open: boolean;
 }
-export interface DeliveryFigures {
-  delivered: number;
-  cost_usd: number;
-  cost_per_delivered_usd: number | null;
-  avg_secs_to_delivered: number | null;
-  stops_since: number | null;
-  stops: number;
-  stops_per_delivered: number | null;
-  kinds: { kind: StopKind; count: number; waited_secs: number }[];
-}
 export interface Activity {
   running: RunningCard[];
   spend: { today: number; this_week: number; total: number };
   cards: CardActivity[];
-  runs_per_day: { day: string; agent_runs: number; proving_runs: number }[];
-  check_pass_rate: number | null;
-  checks_passed: number;
-  checks_run: number;
-  avg_inbox_to_shipped_secs: number | null;
 }
 
 export interface OrchestratorSettings {
@@ -1443,8 +1299,6 @@ export const orchestrator = {
 };
 
 export const activity = (): Promise<Activity> => (mock ? mock.activity() : invoke<Activity>("activity"));
-export const deliveryFigures = (days: number | null): Promise<DeliveryFigures> =>
-  mock ? mock.deliveryFigures(days) : invoke<DeliveryFigures>("delivery_figures", { days });
 
 /** A card newly needs the founder: from the engine's `needs_you` run-event (or the demo's simulation). */
 export interface NeedsYou {
@@ -1486,48 +1340,17 @@ export function onNeedsYou(cb: (notice: NeedsYou) => void): () => void {
   return () => void pending.then((off) => off());
 }
 
-// --- Sign in with GitHub (OAuth Device Flow) ---
-
-/** How the board is signed in to GitHub. OAuth wins over the gh CLI login. */
-export type AuthVia = "oauth" | "gh_cli" | "signed_out";
+// --- Who is signed in to GitHub ---
 
 export interface GithubAuthStatus {
-  via: AuthVia;
+  via: "gh_cli" | "signed_out";
   login: string | null;
-  /** Whether an OAuth App client id is known (env var, `.env` or the saved setting). */
-  client_id_set: boolean;
-  /** One plain line, such as "Signed in as @octocat via OAuth". */
+  /** One plain line, such as "Signed in as @octocat via the gh CLI". */
   summary: string;
 }
 
-/** The one-time code to type on GitHub. The secret half never reaches the UI. */
-export interface LoginStart {
-  user_code: string;
-  verification_uri: string;
-  /** Seconds between polls. */
-  interval: number;
-  expires_in: number;
-}
-
-export type LoginPoll =
-  | { status: "pending"; interval: number }
-  | { status: "slow_down"; interval: number }
-  | { status: "signed_in"; login: string }
-  | { status: "denied"; message: string }
-  | { status: "expired"; message: string };
-
-/** The README section that explains registering the OAuth App. */
-export const OAUTH_SETUP_URL = "https://github.com/samjoshuva/factory-board#sign-in-with-github";
-
 export const githubAuth = {
   status: (): Promise<GithubAuthStatus> => (mock ? mock.githubAuth.status() : invoke<GithubAuthStatus>("github_auth_status")),
-  start: (): Promise<LoginStart> => (mock ? mock.githubAuth.start() : invoke<LoginStart>("github_login_start")),
-  poll: (): Promise<LoginPoll> => (mock ? mock.githubAuth.poll() : invoke<LoginPoll>("github_login_poll")),
-  cancel: (): Promise<void> => (mock ? mock.githubAuth.cancel() : invoke<void>("github_login_cancel")),
-  /** Remove the OAuth token. The gh login, if any, stays. */
-  signOut: (): Promise<GithubAuthStatus> => (mock ? mock.githubAuth.signOut() : invoke<GithubAuthStatus>("github_sign_out")),
-  setClientId: (clientId: string): Promise<void> =>
-    mock ? mock.githubAuth.setClientId(clientId) : invoke<void>("set_github_client_id", { clientId }),
   /** Open one of GitHub's pages in the founder's browser (the shell allows only a few). */
   openInBrowser: (url: string): Promise<void> => (mock ? mock.githubAuth.openInBrowser(url) : invoke<void>("open_in_browser", { url })),
 };
@@ -1584,7 +1407,7 @@ export interface DraftGithub {
   issues_repo: string | null;
 }
 /** How a draft was started. A link names a home that already holds `.factory/`. */
-export type DraftStart = { type: "scratch" } | { type: "link"; folder: string } | { type: "bundle"; text: string } | { type: "folder"; folder: string };
+export type DraftStart = { type: "scratch" } | { type: "link"; folder: string } | { type: "folder"; folder: string };
 
 export interface FactoryDraft {
   start: DraftStart;
@@ -1598,8 +1421,6 @@ export interface FactoryDraft {
   template: string | null;
   source: SourceChoice | null;
   github: DraftGithub;
-  /** The Bundle imported at Start, as text. Its Blueprint stands in for a Template. */
-  bundle?: string | null;
   reviewed: DraftFile[] | null;
   /** The Codebases whose sentence an agent is drafting now. */
   drafting_owns: string[];
@@ -1607,20 +1428,6 @@ export interface FactoryDraft {
   codebases_confirmed: boolean;
   /** A linked home already holds its Blueprints file, so no Template is needed. */
   blueprint_in_home: boolean;
-}
-
-/** The Factory section of a Bundle. Folders are not shared: they belong to one machine. */
-export interface BundleFactory {
-  name: string;
-  description: string;
-  source?: SourceChoice | null;
-  codebase: { name: string; repo?: string | null; owns: string }[];
-}
-
-/** A Bundle as you read it before it is added: the Factory it carries (none for a Blueprint only), and every phase, command, skill and instruction. */
-export interface BundleImportView {
-  factory: BundleFactory | null;
-  blueprint: BlueprintImportPreview;
 }
 
 /** The new Factory as you read it: the files and commands are read by the board from the drafted files. */
@@ -1643,8 +1450,6 @@ export interface DraftView {
   home_effect: string | null;
   /** Codebase folders of a linked home that are not on this machine yet. */
   absent_folders: string[];
-  /** The imported Bundle in full; null when there is not one. */
-  import?: BundleImportView | null;
 }
 
 export type FactoryCommand =
@@ -1696,10 +1501,6 @@ export const factories = {
   /** Stop the agent that is drafting. False when none is. */
   stopSetup: (): Promise<boolean> => (mock ? mock.factories.stopSetup() : invoke<boolean>("stop_setup")),
   list: (): Promise<[FactorySummary[], string]> => (mock ? mock.factories.list() : invoke<[FactorySummary[], string]>("factories_list")),
-  /** What adding this Bundle would do. Writes nothing. */
-  previewBundle: (text: string): Promise<BundleImportView> => (mock ? mock.factories.previewBundle(text) : invoke<BundleImportView>("factory_preview_bundle", { text })),
-  /** The open Factory as one Bundle file's text. */
-  exportFactory: (): Promise<string> => (mock ? mock.factories.exportFactory() : invoke<string>("factory_export")),
   /** Open another Factory: its board replaces this one's. Refused while work is running. */
   open: (id: string): Promise<void> => (mock ? mock.factories.open(id) : invoke<void>("factory_open", { id })),
   /** Take a Factory off the app. Its folders, repos and the work it read are untouched. Rejects while work runs, or for the only Factory. */
@@ -1882,23 +1683,6 @@ export function onBrowserStatus(cb: (s: BrowserInfo) => void): () => void {
   return () => void pending.then((off) => off());
 }
 
-export type FeedbackKind = "bug" | "idea" | "other";
-/** The issue that would be filed on Factory's own repo. */
-export interface FeedbackIssue {
-  repo: string;
-  title: string;
-  body: string;
-}
-
-/** Feedback about Factory, filed as an issue on its public repo as the person's own GitHub sign-in. */
-export const feedback = {
-  /** What would be filed. Sends nothing. Rejects with plain words when the text is too short or long. */
-  preview: (kind: FeedbackKind, message: string): Promise<FeedbackIssue> =>
-    mock ? mock.feedback.preview(kind, message) : invoke<FeedbackIssue>("feedback_preview", { kind, message }),
-  /** File it. Resolves with the issue's address. */
-  send: (kind: FeedbackKind, message: string): Promise<string> => (mock ? mock.feedback.send(kind, message) : invoke<string>("feedback_send", { kind, message })),
-};
-
 /** Where the Project's work comes from. */
 export const source = {
   /** Sign in with dpaperwork: ask the host for a code and open its page, then poll until it is decided. The token is kept in the keychain and never reaches the page. */
@@ -1943,21 +1727,6 @@ export const source = {
     mock ? mock.source.answerLapse(card, choice) : invoke("dispatch", { command: { type: "answer_lapse", card, choice } }),
   captureAsNew: (title: string): Promise<unknown> =>
     mock ? mock.source.captureAsNew(title) : invoke("dispatch", { command: { type: "capture_as_new", title } }),
-};
-
-/** One start and one review for a parent and its children. */
-export const specRuns = {
-  start: (card: number, repo: string): Promise<unknown> =>
-    mock ? mock.specRuns.start(card) : invoke("dispatch", { command: { type: "start_spec", card, repo } }),
-  /** Pause or resume a running Spec, or one of its Tickets: work already running carries on, nothing new starts. */
-  pause: (card: number, paused: boolean): Promise<unknown> =>
-    mock ? mock.specRuns.pause(card, paused) : invoke("dispatch", { command: { type: "pause_spec", card, paused } }),
-  leaveOut: (card: number, out: boolean): Promise<unknown> =>
-    mock ? mock.specRuns.leaveOut(card, out) : invoke("dispatch", { command: { type: "leave_out", card, out } }),
-  sendBack: (card: number, children: number[], note: string): Promise<unknown> =>
-    mock ? mock.specRuns.sendBack(card, children) : invoke("dispatch", { command: { type: "send_spec_back", card, children, note } }),
-  /** The Tickets that would wait if this one were left out. */
-  waitsOn: (card: number): Promise<number[]> => (mock ? mock.specRuns.waitsOn(card) : invoke<number[]>("waits_on", { card })),
 };
 
 export const repoSync = {

@@ -33,7 +33,7 @@ What a step may have:
 
 What a Blueprint may have:
 
-- `deliver`: `"pull request"` (Git projects; merged once the person approves, locally when there is no GitHub), `"folder"` (copies the Card's files to a folder the person picks) or `{ commands = ["..."], secrets = ["NAME"] }` (runs these once the person approves; `secrets` names what the person enters later).
+- `deliver`: `"pull request"` (Git projects; merged once the person approves, locally when there is no GitHub) or `"folder"` (copies the Card's files to a folder the person picks). Leave it out to deliver nothing.
 - `labels`: a Card with one of these labels takes this Blueprint. With several Blueprints, write `default = "main"` at the top for the Card no label picks.
 
 No other keys exist. There is no way to turn off the guard, let an agent deliver, or skip Review; do not look for one.

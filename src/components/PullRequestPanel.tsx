@@ -14,8 +14,6 @@ import { cn } from "@/lib/utils";
  * that is in Review with no pull request yet gets one button, so the board opens the draft.
  */
 export function PullRequestPanel({ page }: { page: CardPage }) {
-  // A Ticket of a running Spec ships with it, not by itself.
-  const inSpec = useBoard().specs?.some((s) => s.running && s.children.some((c) => c.id === page.card.id));
   const { card, pull_request: pr } = page;
   const actions = useActions();
   const stage = useBoard().stage(card);
@@ -38,7 +36,7 @@ export function PullRequestPanel({ page }: { page: CardPage }) {
   // A folder delivery never opens a pull request; it is saved instead, as on the row.
   if (!pr && stage === "review" && page.save_delivery) return <SaveDeliveryPanel page={page} />;
   if (!pr && stage === "review" && page.local_merge) return <LocalMergePanel page={page} />;
-  if (!pr && (inSpec || !(card.kind === "ticket" && stage === "review"))) return null;
+  if (!pr && !(card.kind === "ticket" && stage === "review")) return null;
   return (
     <section aria-label="Pull request" className="shrink-0 overflow-hidden rounded-lg border bg-card shadow-card">
       <div className="flex flex-col gap-2 px-4 py-3">

@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { ArrowDown, ArrowUp, Check, Copy, Hand, MoreHorizontal, Pencil, Plus, Trash2, TriangleAlert } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import { ArrowDown, ArrowUp, Copy, Hand, MoreHorizontal, Pencil, Plus, Trash2, TriangleAlert } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, Tray, TrayHeader } from "@/components/ui/card";
@@ -9,9 +9,7 @@ import { SegmentedControl } from "@/components/ui/segmented";
 import { ChecksEditor, StepEditor } from "@/components/StepEditor";
 import { pickSentence } from "@/components/AgentFields";
 import { StepReshape } from "@/components/StepReshape";
-import { SecretFields } from "@/components/SecretFields";
-import { engine, type StepMove, type BlueprintSummary, type PhaseCommands, type SecretStatus, type Step, type StepSummary, type WayOfWorking } from "@/lib/engine";
-import { message } from "@/lib/message";
+import { type StepMove, type BlueprintSummary, type Step, type StepSummary, type WayOfWorking } from "@/lib/engine";
 import { cn } from "@/lib/utils";
 import type { WayChanges } from "@/lib/wayChanges";
 import { CHECKS_SENTENCE, REVIEW_SENTENCE, conditionsOf, deliverSentence, stepSentence, stopFor } from "@/lib/steps";
@@ -56,8 +54,8 @@ export function Problems({ title, problems, children }: { title: string; problem
 /**
  * How a project works, to read in a minute: what happens to a piece of work, where it stops for
  * you, what "done" means and what it may do by itself. Everything here is read from the files, never
- * from what an agent says about them. With `folder`, commands can be allowed and the secrets they
- * use entered; with `editable` as well, the steps are changed in the list.
+ * from what an agent says about them. With `folder` and `editable`, the steps
+ * are changed in the list.
  */
 export function WaySummary({
   way,
@@ -76,15 +74,10 @@ export function WaySummary({
   editable?: boolean;
 }) {
   const shown = pickBlueprint(way, picked);
-  const [secrets, setSecrets] = useState<SecretStatus[]>([]);
   /** The step being edited, or where one is being added. */
   const [editing, setEditing] = useState<Editing | null>(null);
   /** A step being moved or taken out, shown as a change first. */
   const [reshape, setReshape] = useState<{ step: string; how: StepMove } | null>(null);
-  const readSecrets = useCallback(() => {
-    if (folder) void engine.secrets(folder).then(setSecrets, () => setSecrets([]));
-  }, [folder]);
-  useEffect(readSecrets, [readSecrets, way]);
   const [checking, setChecking] = useState(false);
   useEffect(() => {
     setEditing(null);
@@ -94,7 +87,6 @@ export function WaySummary({
   if (!shown) return null;
   const edit = editable && folder ? folder : null;
   const judged = shown.deliver === "pull request" || shown.steps.some((s) => s.step.check?.length);
-  const commands = way.commands.find((c) => c.blueprint === shown.name);
   const editor = (e: Editing, plan: boolean) => (
     <StepEditor
       key={`${e.original ?? "new"}-${e.after ?? "start"}`}
@@ -169,13 +161,6 @@ export function WaySummary({
             <li className="divide-y">
               <Added name="Review" text={REVIEW_SENTENCE} />
               <Added name="Done" text={deliverSentence(shown.deliver)} change={changes?.steps[`${shown.name} / Delivery`]}>
-                {commands && <CommandList commands={commands} folder={folder} onChanged={onChanged} />}
-                {folder && commands && secrets.some((x) => x.used_by.includes(`${shown.name} / Delivery`)) && (
-                  <div className="flex flex-col gap-1.5">
-                    <p className="max-w-[68ch] text-xs text-muted-foreground">Secrets these commands use. They stay in your system's password store and go only to the allowed command, never to an agent.</p>
-                    <SecretFields folder={folder} secrets={secrets.filter((x) => x.used_by.includes(`${shown.name} / Delivery`))} onChange={readSecrets} />
-                  </div>
-                )}
               </Added>
             </li>
           </ol>
@@ -370,42 +355,3 @@ function StepRow({
   );
 }
 
-/** The commands a delivery runs. None runs before a person has allowed exactly this text. */
-function CommandList({ commands: p, folder, onChanged }: { commands: PhaseCommands; folder?: string; onChanged?: () => void }) {
-  const [error, setError] = useState<string | null>(null);
-  const waiting = p.commands.some((c) => !c.approved);
-  const allow = () =>
-    engine.approveCommands(folder!, p.blueprint, p.phase, p.commands.map((c) => c.command)).then(
-      () => {
-        setError(null);
-        onChanged?.();
-      },
-      (e) => setError(message(e)),
-    );
-  return (
-    <div className="flex flex-col gap-1.5">
-      {p.commands.map((c) => (
-        <div key={c.command} className="flex flex-wrap items-center gap-2">
-          <Command text={c.command} />
-          {folder &&
-            (c.approved ? (
-              <Badge variant="secondary" className="gap-1">
-                <Check className="size-3" aria-hidden /> Allowed
-              </Badge>
-            ) : (
-              <Badge variant="outline">Not allowed yet</Badge>
-            ))}
-        </div>
-      ))}
-      {folder && waiting && (
-        <div className="flex flex-wrap items-center gap-2">
-          <Button size="sm" variant="outline" onClick={() => void allow()}>
-            Allow {p.commands.length === 1 ? "this command" : "these commands"}
-          </Button>
-          <span className="text-xs text-muted-foreground">Until then the board does not run {p.commands.length === 1 ? "it" : "them"}. A changed command asks again.</span>
-        </div>
-      )}
-      {error && <p role="alert" className="whitespace-pre-line text-sm text-status-danger-fg">{error}</p>}
-    </div>
-  );
-}

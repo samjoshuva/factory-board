@@ -15,7 +15,7 @@ type Mode = "inbox" | "labels" | "all_open" | "assigned";
 
 const modeOf = (f: ImportFilter): Mode => (typeof f.mode === "string" ? f.mode : "labels");
 
-/** Which of the repo's issues become cards. Opens from the sync popover, the palette and the empty-board hint. */
+/** Which of the repo's issues become cards. Opens from the sync popover, Settings and the empty-board hint. */
 export function ImportFilterPanel() {
   const [open, setOpen] = useImportPanel();
   const snap = useSyncSnapshot();

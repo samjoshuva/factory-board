@@ -1,21 +1,19 @@
 import { useEffect } from "react";
 import { ActivityView } from "@/components/ActivityView";
 import { CardDialog } from "@/components/CardDialog";
-import { CommandPalette } from "@/components/CommandPalette";
+import { AddOrFind } from "@/components/AddOrFind";
 import { HowYouWorkView } from "@/components/HowYouWorkView";
 import { SettingsView } from "@/components/settings/SettingsView";
 import { Kanban } from "@/components/Kanban";
 import { RetroView } from "@/components/RetroView";
 import { OrchestratorPanel } from "@/components/OrchestratorPanel";
 import { RunActivity } from "@/components/RunActivity";
-import { FeedbackDialog } from "@/components/FeedbackDialog";
 import { ShortcutSheet } from "@/components/ShortcutSheet";
 import { Sidebar } from "@/components/Sidebar";
 import { TitleBar } from "@/components/TitleBar";
 import { SyncBanner } from "@/components/SyncBanner";
 import { UpdateNotice } from "@/components/UpdateNotice";
 import { UsageBanner } from "@/components/UsageBanner";
-import { SpecsView } from "@/components/SpecsView";
 import { BlueprintProblem } from "@/components/BlueprintProblem";
 import { Button } from "@/components/ui/button";
 import { Toaster } from "@/components/ui/sonner";
@@ -70,7 +68,6 @@ function Shell() {
             <UpdateNotice />
             <BlueprintProblem />
             {view === "kanban" && <Kanban />}
-            {view === "specs" && <SpecsView />}
             {view === "activity" && <ActivityView />}
             {view === "retro" && <RetroView />}
             {view === "settings" && <SettingsView />}
@@ -81,9 +78,8 @@ function Shell() {
         </div>
       </div>
       <CardDialog />
-      <CommandPalette />
+      <AddOrFind />
       <ShortcutSheet />
-      <FeedbackDialog />
       <Toaster theme={theme.resolved} />
     </div>
   );

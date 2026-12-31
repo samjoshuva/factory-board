@@ -4,9 +4,8 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { engine, type InstalledSkill, type Skill } from "@/lib/engine";
+import { engine, type Skill } from "@/lib/engine";
 import { message } from "@/lib/message";
 
 export function Field({ id, label, value, onChange, placeholder, mono, small, hint }: { id: string; label: string; value: string; onChange: (v: string) => void; placeholder?: string; mono?: boolean; small?: boolean; hint?: string }) {
@@ -27,10 +26,9 @@ const plainProblem = (p: string) => {
 
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64);
 
-/** The skills this step runs by: pick the project's, copy in an installed one, or write a new one. */
+/** The skills this step runs by: pick the project's, or write a new one. */
 export function StepSkills({ folder, step, chosen, onChange }: { folder: string; step: string; chosen: string[]; onChange: (s: string[]) => void }) {
   const [all, setAll] = useState<Skill[] | null>(null);
-  const [installed, setInstalled] = useState<InstalledSkill[]>([]);
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
   const [when, setWhen] = useState("");
@@ -39,7 +37,6 @@ export function StepSkills({ folder, step, chosen, onChange }: { folder: string;
   const [busy, setBusy] = useState(false);
   const read = () => {
     void engine.skills(folder).then(setAll, () => setAll([]));
-    void engine.installedSkills(folder).then((s) => setInstalled(s.filter((x) => !x.in_project)), () => setInstalled([]));
   };
   useEffect(read, [folder]);
   const toggle = (n: string, on: boolean) => onChange(on ? [...new Set([...chosen, n])] : chosen.filter((x) => x !== n));
@@ -63,17 +60,6 @@ export function StepSkills({ folder, step, chosen, onChange }: { folder: string;
       setBusy(false);
     }
   };
-  const copyIn = async (s: InstalledSkill) => {
-    setError(null);
-    try {
-      await engine.copySkill(folder, s.name, null);
-      onChange([...new Set([...chosen, s.name])]);
-      read();
-    } catch (x) {
-      setError(message(x));
-    }
-  };
-
   return (
     <fieldset className="flex flex-col gap-2">
       <legend className="mb-1 text-sm font-medium">Skills it works by</legend>
@@ -98,19 +84,6 @@ export function StepSkills({ folder, step, chosen, onChange }: { folder: string;
           </li>
         ))}
       </ul>
-      {installed.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2">
-          <Select value="" onValueChange={(n) => { const s = installed.find((x) => x.name === n); if (s) void copyIn(s); }}>
-            <SelectTrigger aria-label="Copy in an installed skill" className="w-64"><SelectValue placeholder="Copy in an installed skill" /></SelectTrigger>
-            <SelectContent>
-              {installed.map((s) => (
-                <SelectItem key={`${s.source}/${s.name}`} value={s.name}>{s.name}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <span className="text-sm text-muted-foreground">Copies it into the project, then adds it here.</span>
-        </div>
-      )}
       {!creating ? (
         <Button type="button" variant="outline" size="sm" className="w-fit" onClick={() => setCreating(true)}>
           <Plus /> New skill for {step}

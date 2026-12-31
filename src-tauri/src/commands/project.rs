@@ -193,27 +193,6 @@ mod link_tests {
     }
 }
 
-#[tauri::command(async)]
-pub fn export_blueprint(engine: State<AppEngine>, folder: String, blueprint: String) -> Result<String, String> {
-    engine.lock().export_blueprint(folder.trim(), &blueprint).map_err(|e| e.to_string())
-}
-
-#[tauri::command(async)]
-pub fn preview_blueprint_import(engine: State<AppEngine>, folder: String, text: String) -> factory_board_engine::BlueprintImportPreview {
-    engine.lock().preview_blueprint_import(folder.trim(), &text)
-}
-
-#[tauri::command(async)]
-pub fn command_approvals(engine: State<AppEngine>, folder: String) -> Vec<factory_board_engine::PhaseCommands> {
-    engine.lock().command_approvals(folder.trim())
-}
-
-/// The secrets the Blueprints name and whether each is stored. Never the value.
-#[tauri::command(async)]
-pub fn secrets(engine: State<AppEngine>, folder: String) -> Vec<factory_board_engine::SecretStatus> {
-    engine.lock().secrets(folder.trim())
-}
-
 /// The Project's skills (folders with a SKILL.md), each with its problems and the phases using it.
 #[tauri::command(async)]
 pub fn skills(engine: State<AppEngine>, folder: String) -> Result<Vec<factory_board_engine::Skill>, String> {
@@ -225,12 +204,6 @@ pub fn skills(engine: State<AppEngine>, folder: String) -> Result<Vec<factory_bo
 #[tauri::command(async)]
 pub fn orchestrator_instructions(engine: State<AppEngine>, folder: String) -> Result<Vec<factory_board_engine::BlueprintInstructions>, String> {
     engine.lock().orchestrator_instructions(folder.trim()).map_err(|e| e.to_string())
-}
-
-/// The skills installed on this machine that can be copied into the Project. Reads only.
-#[tauri::command(async)]
-pub fn installed_skills(engine: State<AppEngine>, folder: String) -> Vec<factory_board_engine::InstalledSkill> {
-    engine.lock().installed_skills(folder.trim())
 }
 
 /// Open a skill's folder in the machine's file manager or default editor. The engine names the

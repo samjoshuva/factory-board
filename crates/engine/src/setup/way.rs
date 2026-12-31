@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::{self, AgentSandbox, Check, ProjectConfig};
 use crate::ports::RepoFiles;
 use crate::blueprint;
-use crate::{skills, Engine, PhaseCommands, BlueprintOutline};
+use crate::{skills, Engine, BlueprintOutline};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WayOfWorking {
@@ -24,8 +24,6 @@ pub struct WayOfWorking {
     pub alone: Vec<String>,
     /// What agents and commands may use beyond the Card's own folder.
     pub reach: Vec<String>,
-    /// Commands the Blueprints deliver with, with what a person has approved.
-    pub commands: Vec<PhaseCommands>,
 }
 
 pub(super) fn read(engine: &Engine, files: &dyn RepoFiles, repo: &str) -> WayOfWorking {
@@ -40,13 +38,12 @@ pub(super) fn read(engine: &Engine, files: &dyn RepoFiles, repo: &str) -> WayOfW
     }
     let mut out = WayOfWorking { set_up: own.is_some() || settings.is_some(), outline, ..Default::default() };
     if let Ok((file, _)) = blueprint::read(text) {
-        out.commands = engine.phase_commands_of(&file);
         for w in file.blueprints.values() {
             for step in w.steps.iter().filter(|s| !s.tools.is_empty()) {
                 out.reach.push(format!("{} may use these connected tools: {}.", step.name, step.tools.join(", ")));
             }
-            if let Some(own) = w.delivery_commands().filter(|d| !d.secrets.is_empty()) {
-                out.reach.push(format!("The delivery needs these secrets, which you enter: {}.", own.secrets.join(", ")));
+            if let Some(own) = w.delivery_commands() {
+                out.alone.push(format!("Does not run the delivery commands in the Blueprint file any more. Run them yourself once a Card is Done: {}.", own.commands.join("; ")));
             }
         }
     }
@@ -56,7 +53,7 @@ pub(super) fn read(engine: &Engine, files: &dyn RepoFiles, repo: &str) -> WayOfW
     });
     if let Some(c) = settings {
         out.base_branch = Some(c.repo.base_branch.clone());
-        out.alone = alone(&c);
+        out.alone.extend(alone(&c));
         out.reach.extend(reach(&c));
         out.prepare = c.worktree.setup;
         out.checks = c.checks;

@@ -95,8 +95,8 @@ pub enum Status {
     Later,
 }
 
-/// What kind of card this is. A Spec is a parent issue: it is kept on the board for its
-/// rollup but is never shown as a card in a column.
+/// What kind of card this is. A Spec is a parent: its parts are cards of their own, and it is
+/// kept for its progress but never shown as a card in a column.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CardKind {
@@ -120,43 +120,6 @@ pub struct AsWrittenCandidate {
     pub has_plan: bool,
 }
 
-/// Where one child of a Spec is, as one word the page can show.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ChildStage {
-    /// A blocker has not landed or finished yet; `waits_for` names it.
-    Waiting,
-    /// Nothing holds it back; it starts when the Project's limit has room.
-    Ready,
-    Running,
-    NeedsYou,
-    Failed,
-    /// The founder paused it, or its whole Spec: no new work starts on it.
-    Paused,
-    /// Merged into the Spec's branch.
-    Landed,
-    /// Not built; `why` says why.
-    LeftOut,
-    /// Finished and delivered.
-    Done,
-}
-
-/// One child of a Spec, in the order they run, with where it is and what it waits for.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SpecChild {
-    pub id: CardId,
-    pub stage: ChildStage,
-    /// The blockers that still hold it back.
-    #[serde(default)]
-    pub waits_for: Vec<CardId>,
-    /// Why it is left out.
-    #[serde(default)]
-    pub why: Option<String>,
-    /// Every blocker it has, met or not.
-    #[serde(default)]
-    pub blockers: Vec<CardId>,
-}
-
 /// Progress of one Spec: shipped (closed or in Shipped) of total child Tickets.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SpecProgress {
@@ -167,23 +130,7 @@ pub struct SpecProgress {
     /// The Spec's Tickets, in board order.
     #[serde(default)]
     pub children: Vec<Card>,
-    /// The parent's own card, which is checked and approved once every child has landed.
     pub parent: Card,
-    /// It was started and has not been delivered.
-    #[serde(default)]
-    pub running: bool,
-    /// The children merged into the Spec's branch.
-    #[serde(default)]
-    pub landed: Vec<CardId>,
-    /// Why each child that is not moving is not.
-    #[serde(default)]
-    pub held: std::collections::BTreeMap<CardId, String>,
-    /// The children in the order they run: blockers first, the Source's order otherwise.
-    #[serde(default)]
-    pub order: Vec<SpecChild>,
-    /// The whole Spec is paused: no new work starts on any child.
-    #[serde(default)]
-    pub paused: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -212,9 +159,6 @@ pub struct BoardState {
     #[serde(default)]
     pub version: u32,
     pub cards: Vec<Card>,
-    /// The Specs that were started, by the parent's id.
-    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    pub spec_runs: std::collections::BTreeMap<CardId, crate::SpecRun>,
     /// When each card entered its current phase and status, so waiting is not read as card age.
     /// Absent for a card unchanged since before this was kept.
     #[serde(default)]
@@ -316,9 +260,6 @@ pub struct BoardState {
     /// The folder connected as a Project, whether or not it is a Git repository.
     #[serde(default)]
     pub project: Option<ProjectFolder>,
-    /// Commands a person approved to run in a phase, by the exact text. A changed command is a new one.
-    #[serde(default)]
-    pub command_approvals: Vec<crate::phase_commands::CommandApproval>,
     /// What the last try of the Project found (Readiness). `None` until the first try.
     #[serde(default)]
     pub readiness: Option<crate::readiness::Readiness>,
@@ -987,7 +928,7 @@ pub enum TimelineKind {
     MergeRefused,
     /// The founder sent a pull request back with changes to make.
     ChangesRequested,
-    /// Merged into its Spec's branch.
+    /// Merged into its Spec's branch. No longer written; older boards hold it.
     Landed,
     /// The founder changed this card's cost or turn cap.
     CapsChanged,
@@ -1350,10 +1291,6 @@ pub struct GithubSync {
     /// optional repo that holds only issues. Empty: the connected `repo` alone, as before.
     #[serde(default)]
     pub issue_repos: Vec<String>,
-    /// The OAuth App's client id, saved from the connect dialog. A public value, not a secret.
-    /// (The OAuth token itself is never here: it lives only in the token store.)
-    #[serde(default)]
-    pub client_id: Option<String>,
     /// Which issues become cards (see `sync.rs`). Default: only those labelled `inbox`.
     #[serde(default)]
     pub import_filter: crate::sync::ImportFilter,
@@ -1500,17 +1437,6 @@ pub enum Command {
     SetCodebases { codebases: Vec<crate::Codebase> },
     /// Say which Codebase a Card is built in. Refused once its first run has started.
     SetCardCodebase { card: CardId, folder: String },
-    /// Start a parent and its children as one piece of work (`repo` is the local checkout).
-    StartSpec { card: CardId, repo: String },
-    /// Do everything the running Specs can do now.
-    RunSpecs { repo: String },
-    /// Send a finished Spec back: the note is for these children, and only they run again.
-    SendSpecBack { card: CardId, children: Vec<CardId>, note: String },
-    /// Whether a child is built in its running Spec (`out`: it is not).
-    LeaveOut { card: CardId, out: bool },
-    /// Pause or resume a running Spec, or one of its children (`card` is either). Work already
-    /// running carries on; nothing new starts on what is paused.
-    PauseSpec { card: CardId, paused: bool },
     /// The agent the Orchestrator runs on, from its next wake. The founder's only: no board tool.
     SetOrchestratorAgent { agent: String },
     /// The model the Orchestrator uses when it runs on `agent`; empty means the agent's default.
@@ -1699,10 +1625,6 @@ pub enum Command {
     /// run, not superseded, with the card in its checks phase and not running. Only a person can:
     /// no agent or Orchestrator tool does this, and the next Proving run reviews afresh.
     OverrideReview { card: CardId, run: u32, note: String },
-    /// A person approves the commands of one phase as they stand in `blueprint.toml`. Refused when
-    /// the file no longer lists exactly these, so what is approved is what was shown. Until then
-    /// the board runs none of them.
-    ApproveCommands { repo: String, #[serde(alias = "workflow")] blueprint: String, phase: String, commands: Vec<String> },
     /// Draft how the project works from what the person wrote (or a change to the draft, or to the
     /// project's files when there is none). An agent reads the project; nothing is written to it.
     /// Blocks until done.
@@ -1715,18 +1637,6 @@ pub enum Command {
     AcceptSetup { repo: String, number: u32 },
     /// Throw the draft away. One being drafted is dropped when it ends.
     DiscardSetup,
-    /// A person enters or replaces a secret a Blueprint's delivery names. It goes to the keychain
-    /// and nowhere else; see `secrets.rs`.
-    SetSecret { repo: String, name: String, value: crate::Secret },
-    /// A person removes a stored secret. A delivery that needs it asks again.
-    RemoveSecret { repo: String, name: String },
-    /// Add a shared Blueprint bundle (or plain Blueprint file) to the project, under `name` when
-    /// given, with its skills and Orchestrator instructions. Refused when it does not parse or the
-    /// board cannot run it, when the name is taken, when a label is in use (unless `without_labels`),
-    /// when a skill or the instructions are already here with other text, or when any file looks
-    /// like it holds a credential; then nothing is written. Its commands stay unapproved.
-    #[serde(alias = "import_workflow")]
-    ImportBlueprint { repo: String, text: String, name: Option<String>, without_labels: bool },
     /// Create or edit a skill of the project: the folder `.claude/skills/<name>` with its
     /// `SKILL.md`. `previous` is the text the person opened (`None` when creating): creating never
     /// overwrites a skill, and an edit is refused when the file changed since. Refused for an
@@ -1741,12 +1651,6 @@ pub enum Command {
     /// Delete a skill's whole folder. Refused while a phase uses it, naming the phases, unless
     /// `even_if_used`.
     DeleteSkill { repo: String, name: String, even_if_used: bool },
-    /// Copy a skill installed on this machine into the project's `.claude/skills`, with its
-    /// supporting files. `name` is the installed skill's folder name or the name Claude Code
-    /// invokes it by; `source` picks one when several places hold that name. Never overwrites a
-    /// project skill of the same name (refused, nothing written) and refuses a skill holding
-    /// something that looks like a credential, without repeating it.
-    CopySkill { repo: String, name: String, source: Option<String> },
     /// The founder sends a Proving card to Review (the PR ready gate). With a criterion still
     /// pending or unproved this is refused unless `approve_unproved` is true; the approval is
     /// recorded on the timeline.
@@ -1804,16 +1708,6 @@ pub enum Command {
     /// Ship the approved proposals for one project: one card carries the change, an agent run
     /// in a worktree makes it, then it goes through Proving and one pull request like any card.
     ShipApprovedProposals { retro: CardId, repo: String },
-    /// Start Sign in with GitHub (OAuth Device Flow): ask GitHub for a one-time code.
-    StartGithubLogin,
-    /// Poll the sign-in once. On approval the token goes to the token store, never to the board.
-    PollGithubLogin,
-    /// Forget a sign-in under way.
-    CancelGithubLogin,
-    /// Remove the OAuth token. The gh login, if any, is untouched.
-    SignOutGithub,
-    /// Save the OAuth App's public client id (an empty id clears it).
-    SetGithubClientId { client_id: String },
 }
 
 /// Everything that happened because of a command.
@@ -1822,10 +1716,8 @@ pub enum Command {
 pub enum Event {
     /// Where a Card is built was set (`SetCardCodebase`).
     CardCodebaseSet { card: CardId, folder: String },
-    SpecStarted { spec: CardId, children: Vec<CardId> },
     /// The Project was tried. `not_ready` names the items that failed.
     ProjectTried { repo: String, ready: bool, not_ready: Vec<String> },
-    SpecSentBack { spec: CardId, children: Vec<CardId> },
     OrchestratorSet { enabled: bool },
     OrchestratorSettingsChanged,
     QuestionAnswered { card: CardId, question: u64 },
@@ -1858,7 +1750,6 @@ pub enum Event {
     /// A sync finished. `error` is set if sending writes stopped early; the rest stay queued.
     Synced { imported: usize, pending_writes: usize, error: Option<String> },
     ConfigApproved { repo: String, path: String },
-    CommandsApproved { #[serde(alias = "workflow")] blueprint: String, phase: String, commands: Vec<String> },
     /// One live line of what the agent drafting a setup is doing.
     SetupProgress { text: String },
     SetupDrafted { repo: String, number: u32 },
@@ -1866,20 +1757,11 @@ pub enum Event {
     SetupDiscarded,
     /// A setup was written into the project.
     SetupAccepted { repo: String, files: Vec<String> },
-    /// A secret was stored or replaced. Never carries the value.
-    SecretStored { name: String },
-    SecretRemoved { name: String },
-    /// A shared Blueprint was added to the project's `blueprint.toml`, with the skills (names) and
-    /// Orchestrator instructions its bundle brought.
-    #[serde(alias = "workflow_imported")]
-    BlueprintImported { repo: String, #[serde(alias = "workflow")] blueprint: String, skills: Vec<String>, instructions: bool },
     /// A skill was created or edited in the project's `.claude/skills`.
     SkillSaved { repo: String, name: String },
     /// The Orchestrator's instructions for a Blueprint were created or edited.
     OrchestratorInstructionsSaved { repo: String, #[serde(alias = "workflow")] blueprint: String },
     SkillDeleted { repo: String, name: String },
-    /// An installed skill was copied into the project. `skipped` lists files that are not text and were left out.
-    SkillCopied { repo: String, name: String, files: Vec<String>, skipped: Vec<String> },
     RunStarted { card: CardId, worktree: String, database: String, resumed: bool },
     /// One live line of the agent's progress.
     RunProgress { card: CardId, text: String },
@@ -1936,12 +1818,6 @@ pub enum Event {
     RetroChangesStarted { retro: CardId, ticket: CardId },
     /// A card newly needs the founder: an approval, a failure, a plan, or ready to send to review.
     NeedsYou { card: CardId, reason: String },
-    /// A sign-in started: the code to type on GitHub.
-    GithubLoginStarted { login: crate::auth::LoginStart },
-    /// One poll of a sign-in under way.
-    GithubLoginPolled { poll: crate::auth::LoginPoll },
-    GithubSignedOut,
-    GithubClientIdSaved { saved: bool },
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -1980,23 +1856,16 @@ impl Command {
     pub(crate) fn project_folder(&self) -> Option<&str> {
         match self {
             Command::ConnectFolder { folder: repo }
-            | Command::StartSpec { repo, .. }
-            | Command::RunSpecs { repo }
             | Command::SaveConfig { repo, .. }
             | Command::SaveBlueprint { repo, .. }
-            | Command::ApproveCommands { repo, .. }
             | Command::DraftSetup { repo, .. }
             | Command::AskForFix { repo, .. }
             | Command::MakeRepairTicket { repo, .. }
             | Command::StandardSetup { repo, .. }
             | Command::AcceptSetup { repo, .. }
-            | Command::SetSecret { repo, .. }
-            | Command::RemoveSecret { repo, .. }
-            | Command::ImportBlueprint { repo, .. }
             | Command::SaveSkill { repo, .. }
             | Command::SaveOrchestratorInstructions { repo, .. }
             | Command::DeleteSkill { repo, .. }
-            | Command::CopySkill { repo, .. }
             | Command::StartRun { repo, .. }
             | Command::RunChain { repo, .. }
             | Command::ResumeRun { repo, .. }

@@ -48,7 +48,7 @@
               "type": "null"
             }
           ],
-          "description": "How approved work leaves the board: `\"pull request\"`, `\"folder\"` (a folder you choose), or\n`{ commands = [...], secrets = [...] }`. Always after your review. Absent: nothing is\ndelivered and the card is Done once you approve it."
+          "description": "How approved work leaves the board: `\"pull request\"`, or `\"folder\"` (a folder you choose).\nAlways after your review. Absent: nothing is delivered and the card is Done once you\napprove it."
         },
         "labels": {
           "description": "A card carrying one of these labels takes this blueprint.",
@@ -81,19 +81,20 @@
     },
     "DeliverCommands": {
       "additionalProperties": false,
+      "description": "No longer run: a file that has them still opens, and delivers nothing by itself.",
       "patternProperties": {
         "^x-": {}
       },
       "properties": {
         "commands": {
-          "description": "Shell commands, run in order. A person approves the exact text first.",
+          "description": "Shell commands. Not run.",
           "items": {
             "type": "string"
           },
           "type": "array"
         },
         "secrets": {
-          "description": "Names of secrets the commands need, kept in the keychain and given to them as environment\nvariables of the same name. Never an agent run, never written to a file.",
+          "description": "Names of secrets the commands needed. Not asked for.",
           "items": {
             "type": "string"
           },

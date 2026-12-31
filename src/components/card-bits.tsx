@@ -20,7 +20,7 @@ import { cardRef, type CardKind, type Status } from "@/lib/engine";
 export const KIND_META: Record<CardKind, { label: string; icon: LucideIcon }> = {
   idea: { label: "Idea", icon: Lightbulb },
   ticket: { label: "Ticket", icon: Ticket },
-  spec: { label: "Spec", icon: Layers },
+  spec: { label: "Parent", icon: Layers },
   review: { label: "Review", icon: GitPullRequest },
   retro: { label: "Retro", icon: Repeat2 },
 };

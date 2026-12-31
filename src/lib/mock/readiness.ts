@@ -15,7 +15,6 @@ const WORKING: ReadinessItem[] = [
   ready("Check build", "pnpm build"),
   ready("Screenshot recipe web"),
   notSetUp("Behaviour proof", "The project file has no [proof.behaviour] test."),
-  ready("Delivery secret NPM_TOKEN"),
 ];
 
 /** `?demo=notready`: a Check that fails on the base branch, and no browser for the screenshot recipe. */
@@ -43,7 +42,6 @@ const BROKEN: ReadinessItem[] = [
     note: null,
   },
   notSetUp("Behaviour proof", "The project file has no [proof.behaviour] test."),
-  ready("Delivery secret NPM_TOKEN"),
 ];
 
 /** The demo's way of trying the Project: a pass that takes a few seconds, item by item, and what Cards wait for it. */

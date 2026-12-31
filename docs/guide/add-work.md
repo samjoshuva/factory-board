@@ -48,4 +48,4 @@ If a Task is deleted, or stops matching what you chose to take, its card stays a
 Factory follows the links you set between issues on GitHub, or between Tasks.
 
 - If one is **blocked by** another, its card cannot start until that one is closed.
-- If one has **sub-issues** or subtasks, it shows up in **Specs** with how many are done. Subtasks come in with their parent. You can [build them all in one go](/docs/build#build-a-whole-piece-of-work).
+- If one has **sub-issues** or subtasks, [each part is a card of its own](/docs/build#bigger-work). Subtasks come in with their parent.

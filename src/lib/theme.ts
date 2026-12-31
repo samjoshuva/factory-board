@@ -23,6 +23,5 @@ export function useTheme() {
     q.addEventListener("change", apply);
     return () => q.removeEventListener("change", apply);
   }, [choice]);
-  const next = () => setChoice(choice === "light" ? "dark" : choice === "dark" ? "system" : "light");
-  return { choice, setChoice, resolved: resolveTheme(choice), next };
+  return { choice, setChoice, resolved: resolveTheme(choice) };
 }

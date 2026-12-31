@@ -14,7 +14,7 @@ Each step says what is done there, and where it stops for you. The board adds th
 
 ## Try the Project
 
-At the top of the Summary, **The Project** says in one line whether your project is ready. Press **Details** for the list; it opens by itself when something needs fixing. It lists what a card needs from your project to be built and proved: the Codebase file, the agent, the command sandbox, services, setup, each check, the screenshot recipes and the secrets a delivery step names. Each item says whether it works, what was run, what it printed and what to do about it.
+At the top of the Summary, **The Project** says in one line whether your project is ready. Press **Details** for the list; it opens by itself when something needs fixing. It lists what a card needs from your project to be built and proved: the Codebase file, the agent, the command sandbox, services, setup, each check and the screenshot recipes. Each item says whether it works, what was run, what it printed and what to do about it.
 
 Factory tries all of it by itself after you accept how you work and after you save the Codebase file. It also tries again when the file was changed some other way and a card is waiting to start. Press **Try the Project** (or **Try again**) to do it now. It runs in the background, so you can keep working, and the item being tried shows how long it has taken. **Stop work** ends it after the item it is at and keeps the last whole result.
 
@@ -57,9 +57,3 @@ A card keeps the steps it started with, so a change does not disturb work in pro
 ## Use more than one
 
 A project can have several ways of working, such as one for bugs and one for articles. Labels decide which one a card follows. If two of them claim the same card, Factory asks you and does not guess.
-
-## Share it
-
-**Share** gives you one text file with the steps, the skills they use and the Orchestrator's instructions. It holds no passwords.
-
-**Import** shows you all of that before anything is added. It never replaces something you already have, and any command in it must be allowed by you before it can run.

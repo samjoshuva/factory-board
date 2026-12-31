@@ -19,7 +19,7 @@ pub fn working() -> bool {
 }
 
 /// Run a job and everything that follows it on a thread of its own, then see what else the
-/// board can start (a Spec's next child, work the usage limit held, the Orchestrator's turn).
+/// board can start (work the usage limit held, the Orchestrator's turn).
 pub fn spawn(app: AppHandle, job: Job) {
     // Counted before the thread starts and after `settle`, which spawns what comes next, so
     // there is no moment between two jobs when the board looks idle.

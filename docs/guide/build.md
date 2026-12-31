@@ -13,23 +13,15 @@ Approving a plan is enough: the build starts by itself, as soon as there is room
 - **Resume** carries on from where it stopped.
 - **Restart the build** throws away that copy and starts again. Commits already made are kept on the branch.
 
-## Build a whole piece of work
+## Bigger work
 
-A card with smaller tickets under it can be started once. Open **Specs**, pick it, and press **Start the Spec**.
+A card with smaller parts under it is not built itself. Each part is a card of its own, with its own review.
 
-- The tickets run in the order their **blocked by** links give. Each one starts with the work of those finished before it.
-- Tickets with no order between them run at the same time, up to the limit of cards that may run at once. That limit is shared with the rest of your board.
-- A finished ticket shows **Landed**. Its work is on the parent's own branch, and nothing has reached your main branch.
-- If one fails or waits for you, only the tickets that depend on it wait. The rest carry on.
-- If a finished ticket clashes with the ones already landed, it goes back to its agent with the clash to settle, then lands again. That does not use up a retry.
-- **Leave out** drops a ticket from this round. The parent then stays open after delivery.
-- **Pause the Spec** stops anything new from starting. Work already running carries on. **Pause** on one ticket holds just that one. **Go on** lets it start again.
+- Parts run at the same time, up to the limit of cards that may run at once.
+- A part that is **blocked by** another starts once that one is delivered, so it builds on the finished work.
+- A part assigned to someone else is left to them.
 
-The Spec's page lists its tickets in the order they run. Each one says where it is: waiting (and for which ticket), ready, running, needs you, failed, paused, landed, left out (and why) or done. Under the list, the parent's own criteria show their result once the whole has been judged.
-
-When every ticket has landed, the whole is checked once and comes to you as one review.
-
-Without GitHub the same holds. In a project with Git, your one approval merges the Spec's branch into your main branch on your computer and sends nothing anywhere. In a folder without Git, the tickets share one folder and run one at a time, whatever the limit. Factory keeps a version of the folder after each ticket, named for it, and you can restore any of them. The finished folder is saved once, as the Blueprint says, and every ticket is done with it.
+Open the parent, or press **Part of** on any of its cards, to see the parts and how many are done. The parent is done when all of them are.
 
 ## Permission
 

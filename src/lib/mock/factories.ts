@@ -6,22 +6,13 @@ import { addCheck } from "@/lib/mock/blueprintFile";
  * steps before it, a change clears the review, two Codebases each say what they own) so the
  * flow can be exercised in a plain browser.
  */
-import type { SourceChoice, RepoChoice, DraftCodebase, DraftSetup, FactoryEvent, SetupNews, PhaseCommands, DraftFile, DraftStep, DraftView, FactoryCommand, FactoryDraft, FactorySummary, WayOfWorking } from "@/lib/engine";
+import type { SourceChoice, RepoChoice, DraftCodebase, DraftSetup, FactoryEvent, SetupNews, DraftFile, DraftStep, DraftView, FactoryCommand, FactoryDraft, FactorySummary, WayOfWorking } from "@/lib/engine";
 import { DRAFT_STEPS } from "@/lib/engine";
-import type { BundleImportView, BlueprintImportPreview } from "@/lib/engine";
-import { parseFactorySection, renderFactorySection } from "@/lib/mock/bundle";
 import { demoFolderSlug } from "@/lib/mock/repos";
 import { repoName } from "@/lib/repoFolder";
 
-type ParsedBundle = { blueprint: string; skills: Map<string, { content: string; files: Map<string, string> }>; instructions: string | null; factory: string | null };
 
 interface Deps {
-  bundle: {
-    preview: (text: string) => Promise<BlueprintImportPreview>;
-    parse: (text: string) => ParsedBundle | { problems: string[] };
-    /** The open Blueprint as a bundle, for export. */
-    exportBlueprint: () => Promise<string>;
-  };
   templates: { id: string; text: string; skills: { name: string; text: string }[] }[];
   way: (blueprint: string | null, config: string | null, drafted?: Record<string, string>) => WayOfWorking;
   defaultConfig: string;
@@ -29,7 +20,6 @@ interface Deps {
   empty: boolean;
   /** Put a file in the demo board's Project. */
   write: (path: string, text: string) => Promise<void>;
-  approve: (commands: PhaseCommands[]) => void;
   /** The repos the demo account can see, with why one cannot be a home. Rejects when signed out, in the sign-in words. */
   repos: () => Promise<RepoChoice[]>;
   /** The demo account's login, so a new repo's full name can be shown. */
@@ -68,7 +58,6 @@ const blank = (): FactoryDraft => ({
   template: null,
   source: null,
   github: { codebase_repos: {}, issues_repo: null },
-  bundle: null,
   reviewed: null,
   drafting_owns: [],
   codebases_confirmed: true,
@@ -108,7 +97,7 @@ const has = (d: FactoryDraft, step: DraftStep): boolean => {
     case "factory":
       return !!d.name.trim() && d.codebases.length > 0 && d.codebases_confirmed && d.codebases.every((c) => !!c.folder.trim());
     case "blueprint":
-      return d.template !== null || d.blueprint_in_home || !!d.bundle;
+      return d.template !== null || d.blueprint_in_home;
     case "source":
       return d.source !== null;
     case "review":
@@ -148,8 +137,6 @@ export function createFactories(deps: Deps) {
   let created = false;
   /** The dpaperwork token, held for Create only; a real draft never saves it. */
   let draftToken: string | null = null;
-  /** What the imported Bundle shows: read once, when it is imported. */
-  let imported: BundleImportView | null = null;
   // The demo board is the first Factory. `?demo=factories` has a second one with a board of its own.
   const made: FactorySummary[] = deps.empty
     ? []
@@ -194,17 +181,13 @@ export function createFactories(deps: Deps) {
       ],
     };
   }
-  const chosen = (d: FactoryDraft) => d.template !== null || d.blueprint_in_home || !!d.bundle || (words !== null && words.state !== "drafting" && words.text !== "");
+  const chosen = (d: FactoryDraft) => d.template !== null || d.blueprint_in_home || (words !== null && words.state !== "drafting" && words.text !== "");
 
   const hasStep = (d: FactoryDraft, step: DraftStep) => (step === "blueprint" ? chosen(d) : has(d, step));
 
   const files = (d: FactoryDraft): DraftFile[] => {
-    const b = d.bundle ? deps.bundle.parse(d.bundle) : null;
-    const theirs = b && !("problems" in b) ? b : null;
     // A linked home's own Blueprints file is not written, so the demo reads the first Template in its place.
-    const t = theirs
-      ? { text: theirs.blueprint, skills: [...theirs.skills.entries()].map(([name, k]) => ({ name, text: k.content })) }
-      : deps.templates.find((x) => x.id === (d.template ?? "software"));
+    const t = deps.templates.find((x) => x.id === (d.template ?? "software"));
     if (!t || !d.home || !chosen(d)) return [];
     const home = d.home.folder;
     const src = d.source;
@@ -231,14 +214,12 @@ export function createFactories(deps: Deps) {
       ? []
       : [
           { folder: home, path: ".factory/factory.toml", text: factoryToml, before: null },
-          { folder: home, path: ".factory/blueprint.toml", text: d.template || theirs ? t.text : (words?.text ?? t.text), before: null },
+          { folder: home, path: ".factory/blueprint.toml", text: d.template ? t.text : (words?.text ?? t.text), before: null },
         ];
-    if (!d.template && !theirs && !linked(d)) {
+    if (!d.template && !linked(d)) {
       const name = /^\[blueprints\.([^\]]+)\]/m.exec(t.text)?.[1] ?? "software";
       out.push({ folder: home, path: `.factory/orchestrator/${name}.md`, text: "Send it back when the checks fail twice. Ask me before anything is delivered.\n", before: null });
     }
-    const wf = theirs && /^default\s*=\s*"(.+)"/m.exec(theirs.blueprint)?.[1];
-    if (theirs?.instructions && wf && !linked(d)) out.push({ folder: home, path: `.factory/orchestrator/${wf.toLowerCase().replace(/[^a-z0-9_-]+/g, "-")}.md`, text: theirs.instructions, before: null });
     for (const c of d.codebases) {
       out.push({ folder: c.folder, path: "project.toml", text: deps.defaultConfig, before: null });
       for (const s of t.skills) out.push({ folder: c.folder, path: `.claude/skills/${s.name}/SKILL.md`, text: s.text, before: null });
@@ -278,8 +259,6 @@ export function createFactories(deps: Deps) {
     // The first Codebase's own files are where the Blueprint's skills are read from.
     const drafted = Object.fromEntries(list.filter((f) => first && f.folder === first.folder).map((f) => [f.path, f.text]));
     const way = text ? deps.way(text, config, drafted) : null;
-    // Whatever a Factory approved before, these commands are shown as not approved yet.
-    way?.commands.forEach((p) => p.commands.forEach((c) => (c.approved = false)));
     return structuredClone({
       draft,
       setup: words ? ({ number: words.number, state: words.state, words: words.words, asked: words.asked, failure: words.failure, summary: words.summary, cost_usd: words.cost_usd } satisfies DraftSetup) : null,
@@ -292,7 +271,6 @@ export function createFactories(deps: Deps) {
       new_repo_name: draft.home?.type === "new_repo" ? newRepoSlug(draft.home, draft.name) || null : null,
       home_effect: homeEffect(draft),
       absent_folders: absent(draft),
-      import: draft.bundle ? imported : null,
     });
   };
 
@@ -306,25 +284,12 @@ export function createFactories(deps: Deps) {
     return [{ type: "draft_changed", step: next.step }];
   };
 
-  const previewBundle = async (text: string): Promise<BundleImportView> => {
-    const blueprint = await deps.bundle.preview(text);
-    // The Blueprint is going to a new Factory: names and labels of the open one do not clash.
-    blueprint.name_taken = false;
-    blueprint.label_conflicts = [];
-    const b = deps.bundle.parse(text);
-    if ("problems" in b) return { factory: null, blueprint };
-    const factory = b.factory ? parseFactorySection(b.factory) : null;
-    if (factory && "problems" in factory) return { factory: null, blueprint: { ...blueprint, problems: [...blueprint.problems, ...factory.problems] } };
-    return { factory, blueprint };
-  };
-
   const dispatch = async (c: FactoryCommand): Promise<FactoryEvent[]> => {
     await wait(60);
     switch (c.type) {
       case "start_draft": {
         const next = blank();
         next.start = c.start;
-        imported = null;
         words = null;
         if (c.start.type === "scratch") next.template = "software";
         if (c.start.type === "link") {
@@ -339,18 +304,6 @@ export function createFactories(deps: Deps) {
             codebases_confirmed: false,
             blueprint_in_home: true,
           });
-        }
-        if (c.start.type === "bundle") {
-          const view = await previewBundle(c.start.text);
-          if (view.blueprint.problems.length) return fail(`the Bundle cannot be added:\n${view.blueprint.problems.join("\n")}`);
-          imported = view;
-          next.bundle = c.start.text;
-          if (view.factory) {
-            next.name = view.factory.name;
-            next.description = view.factory.description;
-            next.codebases = view.factory.codebase.map((x) => ({ name: x.name, folder: "", owns: x.owns }));
-            next.source = view.factory.source ?? null;
-          }
         }
         if (c.start.type === "folder") {
           const folder = c.start.folder.trim().replace(/\/$/, "");
@@ -473,7 +426,6 @@ export function createFactories(deps: Deps) {
         words = null;
         return edit((d) => {
           d.template = c.template;
-          d.bundle = null;
         });
       case "draft_factory_setup":
         return fail("the demo drafts in the background. Fix: use the Draft button.");
@@ -517,7 +469,6 @@ export function createFactories(deps: Deps) {
           if (f.path === ".factory/blueprint.toml") await deps.write("blueprint.toml", f.text);
           else if (f.folder === first.folder) await deps.write(f.path, f.text);
         }
-        deps.approve(view()?.way?.commands ?? []);
         if (draft.source) deps.useSource(draft.source);
         draftToken = null;
         const id = `factory-${made.length + 1}`;
@@ -613,23 +564,6 @@ export function createFactories(deps: Deps) {
       return view();
     },
     dispatch,
-    previewBundle: async (text: string) => {
-      await wait(40);
-      return previewBundle(text);
-    },
-    /** The open Factory as one Bundle: its Blueprint with its skills and instructions, and the Factory section. */
-    exportFactory: async (): Promise<string> => {
-      const cur = made.find((f) => f.id === open);
-      if (!cur) return fail("there is no open Factory. Fix: open one first.");
-      const text = await deps.bundle.exportBlueprint();
-      const section = renderFactorySection({
-        name: cur.name,
-        description: cur.description,
-        source: { kind: "none" },
-        codebase: cur.codebases.map((c) => ({ name: c.name, owns: c.owns, repo: null })),
-      });
-      return `${text.trimEnd()}\n=== file: factory.toml ===\n${section}`;
-    },
     list: async (): Promise<[FactorySummary[], string]> => [structuredClone(made), open],
     remove: async (id: string) => {
       await wait(80);
