@@ -724,11 +724,11 @@ leaves a call denied when the hook fails. Run it again after a Claude Code upgra
   The prompt carries the criteria by number, the screenshot recipe names, the other open Tickets, the card's
   comments and, after a denial, the plan that was sent back with the notes. The agent sends `AgentMessage::Plan(PlanDraft)`; the real runner reads it from a fenced
   `factory-plan` JSON block in its text (`parse_plan`). The plan is stored in `BoardState.plans[card]`
-  (`Plan`: summary, `proof_kinds` of UI / behaviour or data / none, `pr_group` of the Tickets
+  (`Plan`: summary, `criteria` with one proof each, `proof_kinds` those need, `pr_group` of the Tickets
   sharing one pull request with this card included, state, denial notes) and shown on `CardPage.plan`. The
   card stays in the plan step, Needs you. A plan with no Proof kinds is refused (card Failed). Later phases read
   the approved `Plan`: the build prompt carries `summary` (the planning agent is told to put its steps there),
-  Proving reads `proof_kinds` and `criteria` (which Proof kind, and for UI which recipe, settles each criterion),
+  Proving reads `proof_kinds` and `criteria` (a test's file and name, a page, a command and what it must show, or the person),
   the PR step reads `pr_group` (only Ideas and Tickets that have not shipped). A plan that is not approved is not
   given to the builder.
 - Split: a Ticket too big for one run comes back with `split` (2 to 8 smaller Tickets, each with criteria).
@@ -814,13 +814,15 @@ Needs you without a retry.
   Needs you with the fix and no retry. `NotProved` never fails a run. A run with both is the work's. The same work failure twice in a row
   (`faults::again`) stops the card whatever retries are left. `ProvingRun.failure` is `Environment` when only the setup failed. Overriding
   a run removes the faults a person said are none. `resume_worker` is refused on a stopped card, so nothing loops.
-- Behaviour or data proof (`[proof.behaviour]`: `test`, `test_paths`, optional `query`, `criteria`): `test` may hold
-  `{files}`, which becomes the changed files matching `test_paths`, shell-quoted (single quotes) and space separated, on
-  the base overlay run and in the worktree run alike; without it the command runs as written (the overlay still
-  applies). `{files}` in `query` is a config problem. The card's changed
-  test files are overlaid on the base branch (`Worktrees::run_on_base`) and the test must fail there, then pass in the
-  worktree; `query` runs on the card's private database and its output is the record count. A test that passes without
-  the change fails the proof. Files: `behaviour/test-before.log`, `test-after.log`, `query.txt`.
+- Test proof (`proof_behaviour.rs`, `[proof.behaviour]`: `test`, `test_paths`, optional `query`): each criterion's test is run alone, with
+  `{file}` and `{name}` in `test` replaced and quoted for the shell. The card's changed test files are overlaid on the base branch
+  (`Worktrees::run_on_base`) and the test must fail there, then pass in the worktree. Without `{name}` its file is run and the evidence
+  says so. A test that only failed to load on the base branch is recorded as that. Files: `behaviour/criterion-N-before.log` and
+  `-after.log`, the second being the criterion's evidence. Criteria that name no test (a ticket built as written, an older plan) share one
+  run of every changed test file (`behaviour/test-*.log`). `query` runs on the card's private database once the tests pass.
+- Command proof (`proof_command.rs`): the plan's command, run in the worktree. `command/criterion-N.txt` keeps what it must show, what it
+  printed and how it ended; ending with an error is the work's. One that names a shared or production database is never run, and stops the
+  plan before approval. Tests: `tests/proof_by_criterion.rs`.
 
 ### Check lines (`checklist.rs`)
 

@@ -54,9 +54,8 @@ pub struct ProofContext<'a> {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ProofOutcome {
     pub items: Vec<ProofItem>,
-    /// What this proof can show a criterion with: the recipe's name (UI proof) or `None`, and
-    /// the evidence link. Used only when no item failed.
-    pub evidence: Vec<(Option<String>, String)>,
+    /// What shows each criterion: its number and the evidence link. Used only when no item failed.
+    pub evidence: Vec<(u32, String)>,
 }
 
 /// Produces one kind of Proof. A runner returns `Err` only for what it cannot even attempt;
@@ -71,6 +70,7 @@ pub fn builtin_runners() -> Vec<Arc<dyn ProofRunner>> {
     vec![
         Arc::new(crate::proof_behaviour::BehaviourProof),
         Arc::new(crate::proof_ui::UiProof),
+        Arc::new(crate::proof_command::CommandProof),
     ]
 }
 
@@ -178,8 +178,9 @@ fn error_lines(text: &str, max: usize) -> Vec<String> {
 
 fn kind_label(kind: ProofKind) -> &'static str {
     match kind {
-        ProofKind::Ui => "UI",
-        ProofKind::BehaviourOrData => "behaviour or data",
+        ProofKind::Ui => "Screenshot",
+        ProofKind::BehaviourOrData => "Test",
+        ProofKind::Command => "Command",
         ProofKind::None => "none",
     }
 }
@@ -482,7 +483,6 @@ impl PreparedProving {
         let mut proved = vec![];
         let mut failure = None;
         let mut seen: Vec<ProofKind> = vec![];
-        let mut unseen: Vec<u32> = vec![];
         for kind in self.kinds.iter().copied().filter(|k| *k != ProofKind::None) {
             if seen.contains(&kind) {
                 continue;
@@ -501,23 +501,11 @@ impl PreparedProving {
             };
             match runner.prove(&ctx) {
                 Ok(outcome) => {
-                    let failed = outcome.items.iter().find(|i| i.status == ResultStatus::Failed);
-                    if let Some(f) = failed {
-                        failure.get_or_insert_with(|| format!("{} proof failed: {}", kind_label(kind), f.summary));
+                    let failed: Vec<&str> = outcome.items.iter().filter(|i| i.status == ResultStatus::Failed).map(|i| i.summary.as_str()).collect();
+                    if failed.is_empty() {
+                        proved.extend(outcome.evidence);
                     } else {
-                        for c in self.criteria.iter().filter(|c| c.proof == kind) {
-                            // A screenshot shows only the criterion whose page it is of.
-                            let shot = crate::proof_ui::shot_of(c, &self.config.proof.screenshot);
-                            let hit = match kind {
-                                ProofKind::Ui => outcome.evidence.iter().find(|(name, _)| shot.is_some() && *name == shot),
-                                _ => outcome.evidence.first(),
-                            };
-                            if let Some((_, link)) = hit {
-                                proved.push((c.number, link.clone()));
-                            } else if kind == ProofKind::Ui && shot.is_none() {
-                                unseen.push(c.number);
-                            }
-                        }
+                        failure.get_or_insert_with(|| format!("{} proof failed: {}", kind_label(kind), failed.join("\n")));
                     }
                     items.extend(outcome.items);
                 }
@@ -536,6 +524,8 @@ impl PreparedProving {
                 }
             }
         }
+        let no_page = |c: &&CriterionPlan| crate::proof_ui::target(c, &self.config.proof.screenshot).is_none();
+        let unseen: Vec<u32> = self.criteria.iter().filter(|c| c.proof == ProofKind::Ui).filter(no_page).map(|c| c.number).collect();
         let notes = match unseen.is_empty() {
             true => vec![],
             false => vec![format!(

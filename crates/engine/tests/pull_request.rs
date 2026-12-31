@@ -54,7 +54,7 @@ impl ProofRunner for UiShots {
                 files: vec![before, after.clone()],
                 failure: None,
             }],
-            evidence: vec![(Some("morning-review".into()), after)],
+            evidence: ctx.criteria.iter().filter(|c| c.recipe.as_deref() == Some("morning-review")).map(|c| (c.number, after.clone())).collect(),
         })
     }
 }
@@ -66,7 +66,7 @@ fn ticket(id: u64, title: &str, body: &str, group: &[u64]) -> (Card, String, Pla
         Plan {
             summary: format!("Plan for {title}"),
             proof_kinds: vec![ProofKind::Ui],
-            criteria: vec![factory_board_engine::CriterionPlan { number: 1, proof: ProofKind::Ui, recipe: Some("morning-review".into()), page: None }],
+            criteria: vec![factory_board_engine::CriterionPlan { number: 1, proof: ProofKind::Ui, recipe: Some("morning-review".into()), page: None, ..Default::default() }],
             split: Default::default(),
             pr_group: group.to_vec(),
             state: PlanState::Approved,
@@ -198,7 +198,7 @@ fn the_body_has_six_fixed_sections_in_order() {
     let tests = body.find("- passed: engine tests (`cargo test`)").expect("test check");
     assert!(build < tests);
     // Proof lists the item and the screenshots hosted by GitHub.
-    assert!(body.contains("**morning-review** (UI): passed. Before and after of the review screen"));
+    assert!(body.contains("**morning-review** (screenshot): passed. Before and after of the review screen"));
     assert!(body.contains("![morning-review (before.png)](https://github.com/user-attachments/assets/ticket-7-ui-before.png)"), "{body}");
     assert!(body.contains("https://github.com/user-attachments/assets/ticket-8-ui-after.png"));
     // Gates: nothing gated here, but the founder's approval to merge unproved is recorded.

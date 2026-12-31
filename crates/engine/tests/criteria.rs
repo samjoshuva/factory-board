@@ -41,7 +41,7 @@ impl ProofRunner for Shots {
                 files: vec![a.clone(), b.clone()],
                 failure: None,
             }],
-            evidence: vec![(Some("a".into()), a), (Some("b".into()), b)],
+            evidence: vec![(1, a), (2, b)],
         })
     }
 }
@@ -51,9 +51,9 @@ fn plan() -> Plan {
         summary: "PLAN SUMMARY add export".into(),
         proof_kinds: vec![ProofKind::Ui],
         criteria: vec![
-            CriterionPlan { number: 1, proof: ProofKind::Ui, recipe: Some("a".into()), page: None },
-            CriterionPlan { number: 2, proof: ProofKind::Ui, recipe: Some("b".into()), page: None },
-            CriterionPlan { number: 3, proof: ProofKind::None, recipe: None, page: None },
+            CriterionPlan { number: 1, proof: ProofKind::Ui, recipe: Some("a".into()), ..Default::default() },
+            CriterionPlan { number: 2, proof: ProofKind::Ui, recipe: Some("b".into()), ..Default::default() },
+            CriterionPlan { number: 3, proof: ProofKind::None, ..Default::default() },
         ],
         split: Default::default(),
         pr_group: vec![],
@@ -472,7 +472,7 @@ impl ProofRunner for Pictures {
                 files: vec![a.clone()],
                 failure: None,
             }],
-            evidence: vec![(Some("a".into()), a)],
+            evidence: vec![(1, a)],
         })
     }
 }

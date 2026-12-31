@@ -172,7 +172,7 @@ fn proved_by_the_board(verdict: Verdict) -> (Fakes, Engine) {
         let mut state = fakes.store.saved.lock().unwrap();
         let plan = state.plans.get_mut(&CARD).unwrap();
         plan.proof_kinds = vec![ProofKind::BehaviourOrData];
-        plan.criteria = vec![CriterionPlan { number: 1, proof: ProofKind::BehaviourOrData, recipe: None, page: None }];
+        plan.criteria = vec![CriterionPlan { number: 1, proof: ProofKind::BehaviourOrData, ..Default::default() }];
     }
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
     engine.dispatch(Command::ConnectFolder { folder: "/repo".into() }).unwrap();

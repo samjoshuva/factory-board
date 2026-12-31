@@ -67,7 +67,7 @@ fn board(file: &str, cards: &[CardId]) -> Board {
 impl Board {
     /// Draft a plan: criterion 1 by a test, criterion 2 as `second`.
     fn plan(&mut self, card: CardId, second: ProofKind) {
-        let of = |number, proof| CriterionPlan { number, proof, recipe: None, page: None };
+        let of = |number, proof| CriterionPlan { number, proof, ..Default::default() };
         let draft = PlanDraft { summary: "Write the export".into(), criteria: vec![of(1, ProofKind::BehaviourOrData), of(2, second)], ..Default::default() };
         self.fakes.agent.scripted.lock().unwrap().push(ScriptedRun::planning("plan", draft));
         self.engine.dispatch(Command::PlanCard { card, repo: DIR.into() }).unwrap();
@@ -277,8 +277,8 @@ fn a_plan_is_told_what_proof_the_project_cannot_give() {
     let mut b = board(FILE, &[1]);
     b.plan(1, ProofKind::None);
     let prompt = b.fakes.agent.requests.lock().unwrap()[0].prompt.clone();
-    assert!(prompt.contains("cannot give this proof today: ui"), "{prompt}");
-    assert!(!prompt.contains("behaviour_or_data (it has no"));
+    assert!(prompt.contains("cannot give this proof today: screenshot"), "{prompt}");
+    assert!(!prompt.contains("test (it has no"));
 }
 
 #[test]
@@ -292,4 +292,19 @@ fn a_board_that_held_a_card_for_its_project_still_opens() {
     assert!(state.usage.held.contains_key(&1), "it goes on by itself");
     let old = format!("{FILE}\n[readiness]\nbefore_build = \"hold\"\n");
     assert!(board(&old, &[]).engine.project_config(DIR).is_ok());
+}
+
+#[test]
+fn a_command_that_names_a_shared_database_stops_the_plan_and_no_command_runs_before_approval() {
+    let mut b = board(FILE, &[1]);
+    let of = |number, command: &str| CriterionPlan { number, proof: ProofKind::Command, command: Some(command.into()), ..Default::default() };
+    let draft = PlanDraft { summary: "Count".into(), criteria: vec![of(1, "./count"), of(2, "./count --env production")], ..Default::default() };
+    b.fakes.agent.scripted.lock().unwrap().push(ScriptedRun::planning("plan", draft));
+    b.engine.dispatch(Command::PlanCard { card: 1, repo: DIR.into() }).unwrap();
+    b.settle();
+
+    assert_eq!(b.page(1).stops.iter().map(|f| f.fault.source.as_str()).collect::<Vec<_>>(), ["Criterion 2"]);
+    assert!(!b.fakes.worktrees.commands().iter().any(|c| c.contains("./count")), "a person reads it first");
+    b.engine.dispatch(Command::JudgeMyself { card: 1, criterion: 2 }).unwrap();
+    b.approve(1).unwrap();
 }

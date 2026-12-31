@@ -35,7 +35,7 @@ impl ProofRunner for Shots {
             files: vec![a.clone()],
             failure: None,
         };
-        Ok(ProofOutcome { items: vec![item], evidence: vec![(Some("a".into()), a)] })
+        Ok(ProofOutcome { items: vec![item], evidence: ctx.criteria.iter().filter(|c| c.recipe.as_deref() == Some("a")).map(|c| (c.number, a.clone())).collect() })
     }
 }
 
@@ -98,7 +98,7 @@ fn board_with(extra: &str, changed: &[&str], on_github: bool, criteria_proved: b
             Plan {
                 summary: "Add export".into(),
                 proof_kinds: vec![ProofKind::Ui],
-                criteria: vec![CriterionPlan { number: 1, proof: ProofKind::Ui, recipe: Some("a".into()), page: None }],
+                criteria: vec![CriterionPlan { number: 1, proof: ProofKind::Ui, recipe: Some("a".into()), page: None, ..Default::default() }],
                 split: Default::default(),
                 pr_group: vec![],
                 state: PlanState::Approved,

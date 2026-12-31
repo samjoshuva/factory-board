@@ -8,7 +8,7 @@ An agent saying "done" is not proof. Factory checks the work itself, in this ord
 ![A card's proof, with screenshots from before and after the change.](/img/proof-light.webp)
 
 1. **Checks.** Your own commands, such as your tests. The first failure stops the rest.
-2. **Proof.** Screenshots or a test, whichever the plan asked for.
+2. **Proof.** What the plan named for each thing you asked for.
 3. **Reviewer.** One fresh agent, which only reads, looks at the change and its proof. For each thing you asked for it says **Shown**, **Wrong** or **Not shown**, with the reason. Then it lists anything else that is wrong.
 
 The reviewer can only hold work back. It can never pass something that failed a check.
@@ -18,10 +18,14 @@ The reviewer can only hold work back. It can never pass something that failed a 
 
 Which of these run depends on your steps. The ready-made Software way of working uses all three.
 
-## The two kinds of proof
+## The kinds of proof
 
-- **Screenshots** show the same page before and after the change, in light and dark.
-- **Behaviour or data** runs the new test against the old version, where it must fail, and then with the change, where it must pass.
+- **Test** runs the one test the plan names, on its own: first against the old version, where it must fail, and then with the change, where it must pass. If it could not even load in the old version, the proof says so, because that failure shows nothing.
+- **Screenshot** shows the same page before and after the change, in light and dark.
+- **Command** runs one command with the change in place and keeps what it printed. Use it for a figure, a generated file or work that is not code. A command that names a shared or production database is never run.
+- **You** captures nothing. You look at it at review.
+
+Each thing you asked for has its own proof, and the reviewer reads that one and not the others.
 
 Screenshots use a browser that Factory downloads once. Install it from the Orchestrator's settings (the Orchestrator panel, then the gear). You tell Factory how to start your app in [Project settings](/docs/project-settings#proof).
 

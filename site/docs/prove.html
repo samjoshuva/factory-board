@@ -51,7 +51,7 @@
 <picture><source srcset="/img/proof-phone-light.webp" media="(max-width: 640px)" width="800" height="1200"><img src="/img/proof-light.webp" width="1412" height="1168" loading="lazy" alt="A card&#x27;s proof, with screenshots from before and after the change."></picture>
 <ol>
 <li><strong>Checks.</strong> Your own commands, such as your tests. The first failure stops the rest.</li>
-<li><strong>Proof.</strong> Screenshots or a test, whichever the plan asked for.</li>
+<li><strong>Proof.</strong> What the plan named for each thing you asked for.</li>
 <li><strong>Reviewer.</strong> One fresh agent, which only reads, looks at the change and its proof. For each thing you asked for it says <strong>Shown</strong>, <strong>Wrong</strong> or <strong>Not shown</strong>, with the reason. Then it lists anything else that is wrong.</li>
 </ol>
 <p>The reviewer can only hold work back. It can never pass something that failed a check.</p>
@@ -60,11 +60,14 @@
 <li><strong>Not shown</strong> means nothing looks wrong, but nothing proves it either. The card goes on to your review marked &quot;not proved&quot;, and Factory never merges it by itself.</li>
 </ul>
 <p>Which of these run depends on your steps. The ready-made Software way of working uses all three.</p>
-<h2 id="the-two-kinds-of-proof">The two kinds of proof</h2>
+<h2 id="the-kinds-of-proof">The kinds of proof</h2>
 <ul>
-<li><strong>Screenshots</strong> show the same page before and after the change, in light and dark.</li>
-<li><strong>Behaviour or data</strong> runs the new test against the old version, where it must fail, and then with the change, where it must pass.</li>
+<li><strong>Test</strong> runs the one test the plan names, on its own: first against the old version, where it must fail, and then with the change, where it must pass. If it could not even load in the old version, the proof says so, because that failure shows nothing.</li>
+<li><strong>Screenshot</strong> shows the same page before and after the change, in light and dark.</li>
+<li><strong>Command</strong> runs one command with the change in place and keeps what it printed. Use it for a figure, a generated file or work that is not code. A command that names a shared or production database is never run.</li>
+<li><strong>You</strong> captures nothing. You look at it at review.</li>
 </ul>
+<p>Each thing you asked for has its own proof, and the reviewer reads that one and not the others.</p>
 <p>Screenshots use a browser that Factory downloads once. Install it from the Orchestrator&#x27;s settings (the Orchestrator panel, then the gear). You tell Factory how to start your app in <a href="/docs/project-settings#proof">Project settings</a>.</p>
 <h2 id="when-something-fails">When something fails</h2>
 <p>What happens next depends on whose fault it is.</p>
@@ -85,7 +88,7 @@
 <a class="next" href="/docs/review"><span>Next</span>Review and deliver</a>
 </nav>
 </main>
-<nav class="toc" aria-label="On this page"><p class="cat">On this page</p><a href="#the-two-kinds-of-proof">The two kinds of proof</a><a href="#when-something-fails">When something fails</a><a href="#problems-and-notes">Problems and notes</a><a href="#when-you-disagree">When you disagree</a></nav>
+<nav class="toc" aria-label="On this page"><p class="cat">On this page</p><a href="#the-kinds-of-proof">The kinds of proof</a><a href="#when-something-fails">When something fails</a><a href="#problems-and-notes">Problems and notes</a><a href="#when-you-disagree">When you disagree</a></nav>
 </div>
 <footer>
 <div class="wrap">

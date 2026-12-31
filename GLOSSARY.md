@@ -106,11 +106,11 @@ Something a Codebase needs running on this machine before its commands can work,
 _Avoid_: Dependency, container
 
 **Proof kind**:
-The type of evidence a ticket needs: UI, behaviour or data, or none.
+What shows one acceptance criterion: a Test (by its file and name), a Screenshot (of a page), a Command (what it prints) or You (a person looks at it at review). The plan names one for each criterion. In code and saved boards they are `behaviour_or_data`, `ui`, `command` and `none`.
 _Avoid_: Proof type
 
 **Proof**:
-The before-and-after screenshots or test results that show what a ticket changed.
+The screenshots, test results or output that show what a ticket changed, each kept for the criterion it shows.
 _Avoid_: Evidence, results
 
 **Reviewer**:

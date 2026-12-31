@@ -88,13 +88,21 @@ url = "http://localhost:{port}/"
 
 The picture is phone sized unless you set `viewport`, such as `"1440x900"`.
 
-For behaviour, say how to run one test and where your tests live:
+For tests, say how to run one test and where your tests live:
 
 ```toml
 [proof.behaviour]
-test = "npm test -- {files}"
+test = "npx vitest run {file} -t {name}"
 test_paths = ["**/*.test.ts"]
 ```
+
+Factory puts the test's file in place of `{file}` and its name in place of `{name}`, with quotes. Do not add your own. Without `{name}` the whole file runs, and the proof says so. Other examples:
+
+| Runner | `test` |
+| --- | --- |
+| pytest | `pytest {file} -k {name}` |
+| Jest | `npx jest {file} -t {name}` |
+| cargo | `cargo test {name}` |
 
 `[proof.performance]` is no longer used. A file that has it still opens.
 

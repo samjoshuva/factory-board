@@ -48,6 +48,9 @@
 <p class="intro">Read a short plan before any work starts, then approve it or send it back.</p>
 <div class="body">
 <p>A plan is a short list of steps and how each result will be proved. The planning agent can read your project but cannot change it.</p>
+<h2 id="what-proves-each-result">What proves each result</h2>
+<p>The plan names one proof for each thing you asked for:</p>
+<table><thead><tr><th>Proof</th><th>What the plan names</th><th>What you get</th></tr></thead><tbody><tr><td>Test</td><td>A test, by its file and name</td><td>That test on its own: failing without the change, passing with it</td></tr><tr><td>Screenshot</td><td>A page</td><td>The page before and after</td></tr><tr><td>Command</td><td>A command, and what it must show</td><td>What it printed</td></tr><tr><td>You</td><td>What to look at</td><td>Nothing is captured. You look at it at review</td></tr></tbody></table>
 <h2 id="which-codebase">Which Codebase</h2>
 <p>When a Factory has several Codebases (the API and the UI, say), each card is built in exactly one of them. It shows on the card in the board and in the card&#x27;s header.</p>
 <p>The plan chooses it. The planning agent reads what each Codebase owns and the plan shows the one it picked under <strong>Built in</strong>, with its reason. You see it before you approve, and you can pick another one there; your pick is kept. Approving the plan sets the card&#x27;s Codebase. If the agent cannot tell, it does not guess: it asks you a Question, the plan says it could not tell, and <strong>Approve plan</strong> waits until you pick a Codebase on the plan or answer the Question with a Codebase&#x27;s name. A Factory with one Codebase skips all of this.</p>
@@ -68,9 +71,9 @@
 <h2 id="skip-the-plan">Skip the plan</h2>
 <p>If a ticket already says exactly what to do, press <strong>Build as written</strong>. The build starts the same way. You choose how it will be proved:</p>
 <ul>
-<li><strong>UI.</strong> Screenshots from before and after.</li>
-<li><strong>Behaviour or data.</strong> A test that fails without the change and passes with it.</li>
-<li><strong>None.</strong> Only your tests run.</li>
+<li><strong>Screenshot.</strong> Pages from before and after.</li>
+<li><strong>Test.</strong> A test that fails without the change and passes with it.</li>
+<li><strong>Neither.</strong> Only your checks run.</li>
 </ul>
 </div>
 <nav class="turn" aria-label="Next and previous page">
@@ -78,7 +81,7 @@
 <a class="next" href="/docs/build"><span>Next</span>Build</a>
 </nav>
 </main>
-<nav class="toc" aria-label="On this page"><p class="cat">On this page</p><a href="#which-codebase">Which Codebase</a><a href="#get-a-plan">Get a plan</a><a href="#decide">Decide</a><a href="#the-proof-is-tried-first">The proof is tried first</a><a href="#when-the-work-is-too-big">When the work is too big</a><a href="#skip-the-plan">Skip the plan</a></nav>
+<nav class="toc" aria-label="On this page"><p class="cat">On this page</p><a href="#what-proves-each-result">What proves each result</a><a href="#which-codebase">Which Codebase</a><a href="#get-a-plan">Get a plan</a><a href="#decide">Decide</a><a href="#the-proof-is-tried-first">The proof is tried first</a><a href="#when-the-work-is-too-big">When the work is too big</a><a href="#skip-the-plan">Skip the plan</a></nav>
 </div>
 <footer>
 <div class="wrap">

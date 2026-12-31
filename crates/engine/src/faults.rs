@@ -26,7 +26,9 @@ pub(crate) fn of_service(why: &str) -> Fault {
 
 pub(crate) fn of_proof(item: &ProofItem) -> Option<Fault> {
     let setup = item.failure == Some(crate::FailureClass::Environment);
-    let key = format!("proof:{}{}", slug(&item.name), if setup { ":setup" } else { "" });
+    // "failing-first test, criterion 2" is the same failure whichever criterion it is for.
+    let name = item.name.split(", criterion ").next().unwrap_or_default();
+    let key = format!("proof:{}{}", slug(name), if setup { ":setup" } else { "" });
     (item.status == ResultStatus::Failed).then(|| fault(if setup { Cause::Setup } else { Cause::Work }, &item.name, key, &item.summary))
 }
 

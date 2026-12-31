@@ -321,10 +321,10 @@ pub struct ProofSection {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BehaviourRecipe {
-    /// The test command. It runs against the base branch with the card's new test files on top
-    /// (it must fail), then in the card's worktree (it must pass). May use `{db}`, `{card}` and
-    /// `{files}`: the changed files matching `test_paths`, shell-quoted and space separated.
-    /// Without `{files}` the command runs as written.
+    /// How one test is run. It runs against the base branch with the card's new test files on top
+    /// (it must fail), then in the card's worktree (it must pass). May use `{db}` and `{card}`,
+    /// `{file}` for the test's file and `{name}` for its name, both quoted for the shell. Without
+    /// `{name}` the whole file is run. `{files}` is the same as `{file}`.
     pub test: String,
     /// Globs of test files; the card's changed files matching them are the failing-first tests.
     pub test_paths: Vec<String>,
@@ -680,10 +680,16 @@ fn check_values(c: &ProjectConfig, text: &str) -> Vec<ConfigProblem> {
                 "behaviour proof needs test_paths. Fix: list the globs of your test files, for example [\"tests/**\"].",
             ));
         }
-        if b.query.as_deref().is_some_and(|q| q.contains("{files}")) {
+        if b.query.as_deref().is_some_and(|q| ["{files}", "{file}", "{name}"].iter().any(|p| q.contains(p))) {
             out.push(problem(
                 locate(text, &["query"]),
-                "{files} only works in `test`, where it stands for the changed test files. Fix: remove it from `query`.",
+                "{files}, {file} and {name} only work in `test`, where they stand for the test to run. Fix: remove them from `query`.",
+            ));
+        }
+        if ["{files}", "{file}", "{name}"].iter().any(|p| b.test.contains(&format!("'{p}'")) || b.test.contains(&format!("\"{p}\""))) {
+            out.push(problem(
+                locate(text, &["test"]),
+                "{file} and {name} are quoted by the board. Fix: write them in `test` without quotes around them.",
             ));
         }
         if b.criteria.contains(&0) {

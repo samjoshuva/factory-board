@@ -1099,7 +1099,7 @@ impl Engine {
             return Some((vec![ProofKind::None], vec![]));
         }
         let kind = ProofKind::BehaviourOrData;
-        Some((vec![kind], (1..=total).map(|number| CriterionPlan { number, proof: kind, recipe: None, page: None }).collect()))
+        Some((vec![kind], (1..=total).map(|number| CriterionPlan { number, proof: kind, ..Default::default() }).collect()))
     }
 
     fn default_prompt(&self, card: CardId, repo: &str, config: &ProjectConfig, brief: Option<&str>) -> String {

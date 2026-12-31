@@ -610,15 +610,20 @@ pub struct ProvingRecord {
 }
 
 /// What kind of evidence a Ticket must carry. Chosen in the plan, approved with it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProofKind {
-    /// Before and after screenshots.
+    /// Before and after screenshots of a page.
+    #[serde(alias = "screenshot")]
     Ui,
-    /// A failing-first test plus a query or record count.
+    /// A test that fails without the change and passes with it.
+    #[serde(alias = "test")]
     BehaviourOrData,
+    /// What a command prints with the change in place.
+    Command,
     /// A person looks at it. Performance figures, which the board no longer takes, read as this.
-    #[serde(alias = "performance")]
+    #[default]
+    #[serde(alias = "performance", alias = "you")]
     None,
 }
 
@@ -630,7 +635,7 @@ pub struct CapOverride {
 }
 
 /// How one acceptance criterion of this Ticket is shown.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct CriterionPlan {
     /// The criterion's number on the card.
     pub number: u32,
@@ -643,6 +648,18 @@ pub struct CriterionPlan {
     /// in place of the recipe's own page.
     #[serde(default)]
     pub page: Option<String>,
+    /// For a test, its file. Without one, every test the card changed is run together.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub test_file: Option<String>,
+    /// For a test, its name in that file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub test_name: Option<String>,
+    /// For a command, what to run in the card's worktree.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    /// For a command, what its output must show; for a person, what to look at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expect: Option<String>,
 }
 
 /// A smaller Ticket proposed in place of one that is too big for one agent run.

@@ -169,9 +169,10 @@ fn status_word(s: ResultStatus) -> &'static str {
 
 fn kind_word(k: ProofKind) -> &'static str {
     match k {
-        ProofKind::Ui => "UI",
-        ProofKind::BehaviourOrData => "behaviour or data",
-        ProofKind::None => "none",
+        ProofKind::Ui => "screenshot",
+        ProofKind::BehaviourOrData => "test",
+        ProofKind::Command => "command",
+        ProofKind::None => "you",
     }
 }
 

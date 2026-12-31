@@ -169,7 +169,8 @@ whose answer needs no change, is shown by naming the file and line."
     };
     let kind = |k: ProofKind| match k {
         ProofKind::Ui => "before and after screenshots",
-        ProofKind::BehaviourOrData => "a failing-first test and a count",
+        ProofKind::BehaviourOrData => "a test that fails without the change and passes with it",
+        ProofKind::Command => "what a command prints",
         ProofKind::None => "no automatic proof",
     };
     let mut out = format!("Proof asked for: {}.", plan.proof_kinds.iter().map(|k| kind(*k)).collect::<Vec<_>>().join(", "));
@@ -177,6 +178,19 @@ whose answer needs no change, is shown by naming the file and line."
         out.push_str(&format!("\nCriterion {}: {}", c.number, kind(c.proof)));
         if let Some(recipe) = &c.recipe {
             out.push_str(&format!(" (recipe {recipe})"));
+        }
+        if let Some(page) = &c.page {
+            out.push_str(&format!(", page {page}"));
+        }
+        if let Some(file) = &c.test_file {
+            let name = c.test_name.as_deref().map(|n| format!("the test \"{n}\" ")).unwrap_or_default();
+            out.push_str(&format!(": {name}in {file}. It is run by that name and file"));
+        }
+        if let Some(command) = &c.command {
+            out.push_str(&format!(": `{command}`"));
+        }
+        if let Some(expect) = &c.expect {
+            out.push_str(&format!("{} {expect}", if c.command.is_some() { ". It must show:" } else { ". To look at:" }));
         }
     }
     out

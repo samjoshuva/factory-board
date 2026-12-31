@@ -25,7 +25,7 @@ fn card(fakes: &Fakes, toml: &str) -> Engine {
             factory_board_engine::Plan {
                 summary: "x".into(),
                 proof_kinds: vec![ProofKind::Ui],
-                criteria: vec![factory_board_engine::CriterionPlan { number: 1, proof: ProofKind::Ui, recipe: None, page: None }],
+                criteria: vec![factory_board_engine::CriterionPlan { number: 1, proof: ProofKind::Ui, ..Default::default() }],
                 split: Default::default(),
                 pr_group: vec![],
                 state: PlanState::Approved,

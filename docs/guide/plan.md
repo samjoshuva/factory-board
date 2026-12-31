@@ -6,6 +6,17 @@ nav: Plan
 ---
 A plan is a short list of steps and how each result will be proved. The planning agent can read your project but cannot change it.
 
+## What proves each result
+
+The plan names one proof for each thing you asked for:
+
+| Proof | What the plan names | What you get |
+| --- | --- | --- |
+| Test | A test, by its file and name | That test on its own: failing without the change, passing with it |
+| Screenshot | A page | The page before and after |
+| Command | A command, and what it must show | What it printed |
+| You | What to look at | Nothing is captured. You look at it at review |
+
 ## Which Codebase
 
 When a Factory has several Codebases (the API and the UI, say), each card is built in exactly one of them. It shows on the card in the board and in the card's header.
@@ -50,6 +61,6 @@ When the work needs more than one Codebase, the plan splits it into one ticket f
 
 If a ticket already says exactly what to do, press **Build as written**. The build starts the same way. You choose how it will be proved:
 
-- **UI.** Screenshots from before and after.
-- **Behaviour or data.** A test that fails without the change and passes with it.
-- **None.** Only your tests run.
+- **Screenshot.** Pages from before and after.
+- **Test.** A test that fails without the change and passes with it.
+- **Neither.** Only your checks run.

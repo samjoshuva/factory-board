@@ -27,6 +27,9 @@ const KEEP_OUTPUT: usize = 4_000;
 /// How many existing test files are run to find one that passes.
 const TEST_FILES: usize = 3;
 
+/// The key of a Codebase file with no screenshot recipe.
+const MISSING_RECIPE: &str = "proof:screenshot-recipe:setup";
+
 /// One thing that did not work on the base branch.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TriedFault {
@@ -45,7 +48,11 @@ impl TriedFault {
     }
 
     fn concerns(&self, plan: &Plan) -> bool {
-        self.needs.is_none_or(|kind| plan.proof_kinds.contains(&kind))
+        let Some(kind) = self.needs else { return true };
+        // One recipe of several matters only to a plan that opens a page with it.
+        let of_kind = || plan.criteria.iter().filter(|c| c.proof == kind);
+        let elsewhere = kind == ProofKind::Ui && self.fault.key != MISSING_RECIPE && of_kind().count() > 0 && of_kind().all(|c| c.recipe.as_ref().is_some_and(|r| *r != self.fault.source));
+        plan.proof_kinds.contains(&kind) && !elsewhere
     }
 }
 
@@ -133,7 +140,7 @@ fn missing_recipes(config: &ProjectConfig) -> Vec<TriedFault> {
     lacking(config)
         .into_iter()
         .map(|(kind, needs)| {
-            let (source, key) = if kind == ProofKind::Ui { ("screenshot recipe", "proof:screenshot-recipe:setup") } else { ("test recipe", "proof:test-recipe:setup") };
+            let (source, key) = if kind == ProofKind::Ui { ("screenshot recipe", MISSING_RECIPE) } else { ("test recipe", "proof:test-recipe:setup") };
             tried(Some(kind), source, key, format!("The Codebase file has no {needs}. Fix: add one in Settings."), "")
         })
         .collect()
@@ -230,7 +237,7 @@ impl PreparedTry {
         let tests = files.iter().filter(|f| recipe.test_paths.iter().any(|p| crate::gates::glob_match(p, f)));
         let mut first = None;
         for file in tests.take(TEST_FILES) {
-            let command = expand(&recipe.test).replace("{files}", &crate::proof_behaviour::shell_quote(file));
+            let command = expand(&crate::proof_behaviour::test_command(recipe, std::slice::from_ref(file), None));
             let found = self.try_command(Some(ProofKind::BehaviourOrData), dir, &command, env, "failing-first test", "proof:failing-first-test", &config.repo.base_branch)?;
             first.get_or_insert(found);
         }
@@ -293,7 +300,13 @@ impl Engine {
         let Some(done) = self.trusted_try(state, &repo).filter(|_| !trying) else {
             return Some(PlanTry { trying: true, base, stops: vec![], shown: vec![] });
         };
-        let (stops, rest): (Vec<_>, Vec<_>) = done.faults.iter().cloned().partition(|f| f.stops(plan));
+        let (stops, rest): (Vec<TriedFault>, Vec<TriedFault>) = done.faults.iter().cloned().partition(|f| f.stops(plan));
+        // A command a plan names is not run before a person has read it, only looked at.
+        let refused = plan.criteria.iter().filter_map(|c| {
+            let why = crate::proof_command::refused(c.command.as_deref()?)?;
+            Some(tried(Some(ProofKind::Command), &format!("Criterion {}", c.number), "proof:command:setup", format!("Its command {why}"), ""))
+        });
+        let stops = stops.into_iter().chain(refused).collect();
         Some(PlanTry { trying: false, base, stops, shown: rest.into_iter().filter(|f| f.concerns(plan)).collect() })
     }
 
@@ -352,7 +365,7 @@ impl Engine {
         let Some(c) = plan.criteria.iter_mut().find(|c| c.number == number) else {
             return Err(EngineError::Invalid(format!("the plan of card #{card} says nothing about criterion {number}")));
         };
-        *c = crate::CriterionPlan { number, proof: ProofKind::None, recipe: None, page: None };
+        *c = crate::CriterionPlan { number, expect: c.expect.take().filter(|_| c.command.is_none()), ..Default::default() };
         plan.proof_kinds = crate::plans::kinds_of(&plan.criteria);
         self.record(next, card, crate::TimelineKind::Decision, format!("You will judge criterion {number} yourself, with no proof captured"));
         Ok(vec![])

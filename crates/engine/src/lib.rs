@@ -21,6 +21,7 @@ pub mod orchestrator;
 mod codebases;
 mod plan_codebase;
 pub use plan_codebase::PlanCodebaseView;
+mod proof_command;
 mod proof_try;
 mod save_delivery;
 mod phase_proof;

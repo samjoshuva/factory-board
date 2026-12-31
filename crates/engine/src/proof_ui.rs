@@ -55,7 +55,7 @@ fn split_url(url: &str) -> (&str, &str) {
 
 /// The recipe that shows a criterion and the page it opens there; no page is the recipe's own.
 /// `None` when the plan names neither.
-fn target<'a>(c: &CriterionPlan, recipes: &'a [ScreenshotRecipe]) -> Option<(&'a ScreenshotRecipe, Option<String>)> {
+pub(crate) fn target<'a>(c: &CriterionPlan, recipes: &'a [ScreenshotRecipe]) -> Option<(&'a ScreenshotRecipe, Option<String>)> {
     let page = c.page.as_deref().and_then(page_path);
     let named = c.recipe.as_ref().and_then(|r| recipes.iter().find(|x| x.name == *r));
     let recipe = named.or_else(|| page.as_ref().and(recipes.first()))?;
@@ -67,11 +67,6 @@ fn shot_name(recipe: &ScreenshotRecipe, page: Option<&str>) -> String {
     page.map_or_else(|| recipe.name.clone(), |p| format!("{} {p}", recipe.name))
 }
 
-/// The name of the screenshot that shows a criterion, as it is in [`ProofOutcome::evidence`].
-pub(crate) fn shot_of(c: &CriterionPlan, recipes: &[ScreenshotRecipe]) -> Option<String> {
-    target(c, recipes).map(|(recipe, page)| shot_name(recipe, page.as_deref())).or_else(|| c.recipe.clone())
-}
-
 /// One page to take before and after, in some themes.
 struct Page {
     name: String,
@@ -80,11 +75,11 @@ struct Page {
     themes: Vec<String>,
 }
 
-/// The pages to open with a recipe.
+/// The pages to open with a recipe: those the criteria name, or its own when no criterion says.
 fn pages_of(ctx: &ProofContext, recipe: &ScreenshotRecipe) -> Vec<Option<String>> {
     let recipes = &ctx.config.proof.screenshot;
     let wanted: Vec<_> = ctx.criteria.iter().filter(|c| c.proof == ProofKind::Ui).filter_map(|c| target(c, recipes)).collect();
-    if wanted.iter().all(|(_, page)| page.is_none()) {
+    if wanted.is_empty() {
         return vec![None];
     }
     let mut pages = vec![];
@@ -318,7 +313,8 @@ impl ProofRunner for UiProof {
                     ),
                     (None, None) => {
                         if let Some(link) = files.iter().find(|f| f.contains("-after-")) {
-                            evidence.push((Some(name.clone()), link.clone()));
+                            let shown = |c: &&CriterionPlan| c.proof == ProofKind::Ui && target(c, recipes).is_some_and(|(r, p)| shot_name(r, p.as_deref()) == *name);
+                            evidence.extend(ctx.criteria.iter().filter(shown).map(|c| (c.number, link.clone())));
                         }
                         item(
                             name,

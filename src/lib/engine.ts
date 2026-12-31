@@ -605,7 +605,8 @@ export interface ProvingRecord {
   approved_unproved: number[];
 }
 
-export type ProofKind = "ui" | "behaviour_or_data" | "none";
+/** `ui` is a screenshot, `behaviour_or_data` a test, `none` a person's look. */
+export type ProofKind = "ui" | "behaviour_or_data" | "command" | "none";
 /** A card with acceptance criteria still waiting for a plan. */
 export interface AsWrittenCandidate {
   id: number;
@@ -622,8 +623,15 @@ export interface CriterionPlan {
   number: number;
   proof: ProofKind;
   recipe?: string | null;
-  /** For UI proof, the page that shows it, such as `/clients`. */
+  /** For a screenshot, the page that shows it, such as `/clients`. */
   page?: string | null;
+  /** For a test, its file and its name in that file. */
+  test_file?: string;
+  test_name?: string;
+  /** For a command, what is run. */
+  command?: string;
+  /** For a command, what its output must show; for a person, what to look at. */
+  expect?: string;
 }
 
 /** A smaller Ticket proposed in place of one too big for one agent run. */

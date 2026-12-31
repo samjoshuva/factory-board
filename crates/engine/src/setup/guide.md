@@ -72,7 +72,7 @@ serve = "pnpm exec vite --port {port} --strictPort"
 ready_url = "http://localhost:{port}/"
 
 [proof.behaviour]           # a new test must fail without the change and pass with it
-test = "pnpm exec vitest run {files}"    # {files} is the Card's changed test files
+test = "pnpm exec vitest run {file} -t {name}"    # one test: its file and its name, which the board quotes
 test_paths = ["src/**/*.test.ts"]
 
 [sandbox]                   # work runs directly on this machine; the lists below apply only with a sandbox

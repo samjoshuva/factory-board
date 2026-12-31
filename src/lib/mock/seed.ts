@@ -144,6 +144,11 @@ export function seedBoard(now: number): Seed {
         summary:
           "Add a Connect step after the welcome screen. It calls propose_config for the typed folder, renders the draft in a read-only block with the notes, and writes nothing until the founder approves.\n\nSplit into two commits: the step component, then the error handling.",
         proof_kinds: ["ui", "behaviour_or_data"],
+        criteria: [
+          { number: 1, proof: "ui", recipe: "board", page: "/connect" },
+          { number: 2, proof: "behaviour_or_data", test_file: "src/lib/connect.test.ts", test_name: "approving writes factory.toml once" },
+          { number: 3, proof: "none", expect: "the error is plain and the typed path is still there" },
+        ],
         pr_group: [5, 6],
         state: "proposed",
         notes: [],

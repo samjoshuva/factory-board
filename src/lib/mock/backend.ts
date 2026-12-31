@@ -750,6 +750,7 @@ export function createMock() {
         r.plan = {
           summary: "Read the affected modules, change them in two steps, and add a test for each criterion.",
           proof_kinds: ["behaviour_or_data"],
+          criteria: r.criteria.map((c) => ({ number: c.number, proof: "behaviour_or_data", test_file: "src/lib/export.test.ts", test_name: c.text })),
           pr_group: [card],
           state: "proposed",
           notes: r.plan?.notes ?? [],
@@ -820,7 +821,7 @@ export function createMock() {
       const plan = get(card).plan;
       const link = plan?.criteria?.find((c) => c.number === criterion);
       if (!plan || !link) throw new Error(`The plan of card #${card} says nothing about criterion ${criterion}`);
-      Object.assign(link, { proof: "none", recipe: null, page: null });
+      Object.assign(link, { proof: "none", recipe: null, page: null, test_file: undefined, test_name: undefined, command: undefined });
       const kinds = [...new Set((plan.criteria ?? []).map((c) => c.proof).filter((k) => k !== "none"))];
       plan.proof_kinds = kinds.length > 0 ? kinds : ["none"];
       log(get(card), { type: "decision" }, `You will judge criterion ${criterion} yourself, with no proof captured`);

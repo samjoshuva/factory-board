@@ -113,7 +113,7 @@
           ]
         },
         "test": {
-          "description": "The test command. It runs against the base branch with the card's new test files on top\n(it must fail), then in the card's worktree (it must pass). May use `{db}`, `{card}` and\n`{files}`: the changed files matching `test_paths`, shell-quoted and space separated.\nWithout `{files}` the command runs as written.",
+          "description": "How one test is run. It runs against the base branch with the card's new test files on top\n(it must fail), then in the card's worktree (it must pass). May use `{db}` and `{card}`,\n`{file}` for the test's file and `{name}` for its name, both quoted for the shell. Without\n`{name}` the whole file is run. `{files}` is the same as `{file}`.",
           "type": "string"
         },
         "test_paths": {

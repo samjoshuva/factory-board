@@ -67,7 +67,7 @@ fn plan(fakes: &Fakes, engine: &mut Engine, card: u64) {
     let draft = PlanDraft {
         summary: "Do it".into(),
         proof_kinds: vec![ProofKind::None],
-        criteria: vec![CriterionPlan { number: 1, proof: ProofKind::None, recipe: None, page: None }],
+        criteria: vec![CriterionPlan { number: 1, proof: ProofKind::None, ..Default::default() }],
         ..Default::default()
     };
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::planning("p", draft));

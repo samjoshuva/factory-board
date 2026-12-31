@@ -23,7 +23,7 @@ fn engine(fakes: &Fakes, services: &str) -> Engine {
             Plan {
                 summary: "x".into(),
                 proof_kinds: vec![ProofKind::BehaviourOrData],
-                criteria: vec![CriterionPlan { number: 1, proof: ProofKind::BehaviourOrData, recipe: None, page: None }],
+                criteria: vec![CriterionPlan { number: 1, proof: ProofKind::BehaviourOrData, ..Default::default() }],
                 split: vec![],
                 pr_group: vec![],
                 state: PlanState::Approved,
