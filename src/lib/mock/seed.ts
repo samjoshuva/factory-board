@@ -160,6 +160,26 @@ export function seedBoard(now: number): Seed {
     }),
   );
   recs.push(
+    rec(card(25, "ticket", "planning", "needs_you", "Send a weekly summary of the board by email", ago(1, 5)), {
+      body: "Every Monday I want an email that says what shipped last week, what is stuck and what needs me.",
+      criteria: [crit(1, "An email goes out every Monday at 9:00"), crit(2, "It lists what shipped, what is stuck and what needs me"), crit(3, "It can be turned off in Settings")],
+      plan: {
+        summary: "A weekly email built from what the board already records. The summary comes first, then the sending, and the switch in Settings turns it on last, so nothing is sent before all of it works.",
+        decisions: ["Nothing is sent in a week when no card moved."],
+        proof_kinds: [],
+        split: [
+          { title: "Work out last week's summary", text: "Add `weeklySummary()` in `src/lib/summary.ts`. It reads the timeline and returns three lists. Nothing uses it yet.", criteria: ["It lists what shipped, what is stuck and what needs the founder"], proof: [{ number: 1, proof: "behaviour_or_data", test_file: "src/lib/summary.test.ts", test_name: "sorts last week's cards into three lists" }], after: [] },
+          { title: "Keep the email address in Settings", text: "Add the address to the Notifications section. Leave the switch for the last ticket.", criteria: ["The address is saved", "A wrong address is refused"], proof: [{ number: 1, proof: "ui", recipe: "board", page: "/settings/notifications" }, { number: 2, proof: "behaviour_or_data", test_file: "src/lib/address.test.ts", test_name: "refuses an address with no domain" }], after: [] },
+          { title: "Send it every Monday, with a switch", text: "Send the summary to the saved address on Monday at 9:00. Add the switch, off by default.", criteria: ["The email goes out on Monday at 9:00", "Turned off, nothing is sent"], proof: [{ number: 1, proof: "behaviour_or_data", test_file: "src/lib/weekly.test.ts", test_name: "sends once on Monday" }, { number: 2, proof: "behaviour_or_data", test_file: "src/lib/weekly.test.ts", test_name: "sends nothing when off" }], decisions: ["The time is that of the computer Factory runs on."], after: [1, 2] },
+        ],
+        pr_group: [25],
+        state: "proposed",
+        notes: [],
+        approved_at: null,
+      },
+    }),
+  );
+  recs.push(
     rec(card(6, "ticket", "ready", "idle", "Persist onboarding progress between launches", ago(3, 4)), {
       parent: 3,
       blockedBy: [5],
@@ -684,7 +704,7 @@ export function seedBoard(now: number): Seed {
     }),
   );
 
-  return { recs, readyOrder: [6, 10], nextId: 25 };
+  return { recs, readyOrder: [6, 10], nextId: 26 };
 }
 
 /** The shape a card page needs, built from one record. */

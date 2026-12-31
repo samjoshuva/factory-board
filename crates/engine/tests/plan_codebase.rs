@@ -170,7 +170,7 @@ fn a_name_that_is_no_codebase_counts_as_unsure() {
 }
 
 fn child(title: &str, codebase: Option<&str>) -> ChildDraft {
-    ChildDraft { title: title.into(), criteria: vec![format!("{title} works")], codebase: codebase.map(Into::into) }
+    ChildDraft { title: title.into(), criteria: vec![format!("{title} works")], codebase: codebase.map(Into::into), ..Default::default() }
 }
 
 fn split(fakes: &Fakes, engine: &mut Engine, children: Vec<ChildDraft>) -> Vec<u64> {

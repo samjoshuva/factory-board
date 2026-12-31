@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use factory_board_engine::fakes::{Fakes, ScriptedRun};
 use factory_board_engine::ports::Clock;
-use factory_board_engine::{Card, CardId, Command, CriterionPlan, Engine, Job, Phase, PlanDraft, PlanTry, ProofKind, Status};
+use factory_board_engine::{Card, CardId, ChildDraft, Command, CriterionPlan, Engine, Job, Phase, PlanDraft, PlanTry, ProofKind, Status};
 
 const DIR: &str = "/repo";
 /// The first is the planning agent's.
@@ -306,5 +306,43 @@ fn a_command_that_names_a_shared_database_stops_the_plan_and_no_command_runs_bef
     assert_eq!(b.page(1).stops.iter().map(|f| f.fault.source.as_str()).collect::<Vec<_>>(), ["Criterion 2"]);
     assert!(!b.fakes.worktrees.commands().iter().any(|c| c.contains("./count")), "a person reads it first");
     b.engine.dispatch(Command::JudgeMyself { card: 1, criterion: 2 }).unwrap();
+    b.approve(1).unwrap();
+}
+
+#[test]
+fn a_split_that_plans_its_parts_is_tried_for_all_of_them_before_it_can_be_approved() {
+    let mut b = board(FILE, &[1]);
+    let part = |title: &str, proof: CriterionPlan| ChildDraft {
+        title: title.into(),
+        criteria: vec![format!("{title} works")],
+        text: format!("Build {title}"),
+        proof: vec![CriterionPlan { number: 1, ..proof }],
+        ..Default::default()
+    };
+    let split = |second: CriterionPlan| PlanDraft {
+        summary: "Two parts".into(),
+        split: vec![part("One", CriterionPlan { proof: ProofKind::BehaviourOrData, ..Default::default() }), part("Two", second)],
+        ..Default::default()
+    };
+    let send = |b: &mut Board, draft: PlanDraft| {
+        b.fakes.agent.scripted.lock().unwrap().push(ScriptedRun::planning("plan", draft));
+        b.engine.dispatch(Command::PlanCard { card: 1, repo: DIR.into() }).unwrap();
+    };
+    send(&mut b, split(CriterionPlan { proof: ProofKind::Ui, ..Default::default() }));
+    assert!(b.approve(1).unwrap_err().contains("being tried on main"));
+    b.settle();
+    assert_eq!(keys(&b.page(1)).0, ["proof:screenshot-recipe:setup"]);
+    assert!(b.approve(1).unwrap_err().contains("send the plan back"));
+
+    b.engine.dispatch(Command::DenyPlan { card: 1, note: "No pages".into() }).unwrap();
+    send(&mut b, split(CriterionPlan { proof: ProofKind::Command, command: Some("psql production".into()), expect: Some("ok".into()), ..Default::default() }));
+    b.settle();
+    let refused = b.approve(1).unwrap_err();
+    assert!(refused.contains("Ticket 2, criterion 1: its command points at a shared"), "{refused}");
+    assert!(b.page(1).stops[0].fault.source.contains("Ticket 2, criterion 1"), "{:?}", b.page(1).stops);
+
+    b.engine.dispatch(Command::DenyPlan { card: 1, note: "No push".into() }).unwrap();
+    send(&mut b, split(CriterionPlan::default()));
+    b.settle();
     b.approve(1).unwrap();
 }

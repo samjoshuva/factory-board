@@ -18,7 +18,7 @@ use crate::config::ProjectConfig;
 use crate::ports::{AgentMessage, AgentRunner, RunRequest, Worktrees};
 use crate::runs::{card_env, database_name, gate_policy};
 use crate::{
-    BoardState, Card, CardId, CardKind, CriterionPlan, Direction, Engine, EngineError, Event,
+    BoardState, Card, CardId, CardKind, ChildDraft, CriterionPlan, Direction, Engine, EngineError, Event,
     IssueState, Mover, Phase, Plan, PlanDraft, PlanState, ProofKind, Status, TimelineKind, Write,
 };
 
@@ -168,6 +168,10 @@ fn plan_problem(state: &BoardState, draft: &PlanDraft) -> Option<String> {
                 "The plan split the ticket badly: a split needs {MIN_CHILDREN} to {MAX_CHILDREN} tickets, each with a title and acceptance criteria. Fix: plan again."
             ));
         }
+        let astray = draft.split.iter().enumerate().find(|(i, c)| c.after.iter().flatten().any(|n| *n == 0 || *n as usize > *i));
+        if let Some((i, _)) = astray {
+            return Some(format!("The plan split the ticket badly: ticket {} waits for one that does not come before it. Fix: plan again.", i + 1));
+        }
         return crate::plan_codebase::split_problem(state, &draft.split);
     }
     (draft.proof_kinds.is_empty() && draft.criteria.is_empty()).then(|| {
@@ -213,6 +217,37 @@ fn checked_criterion(c: &CriterionPlan) -> CriterionPlan {
     }
 }
 
+/// One line, with nothing left of the spaces and line breaks a model put in it.
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn lines_of(texts: &[String]) -> Vec<String> {
+    texts.iter().map(|t| one_line(t)).filter(|t| !t.is_empty()).collect()
+}
+
+/// A Ticket of a split as stored: every criterion on one line with one proof, in order.
+fn checked_child(child: &ChildDraft) -> ChildDraft {
+    let mut criteria = vec![];
+    let mut proof = vec![];
+    for (i, text) in child.criteria.iter().enumerate().filter(|(_, t)| !t.trim().is_empty()) {
+        let number = criteria.len() as u32 + 1;
+        criteria.push(one_line(text));
+        let given = child.proof.iter().find(|c| c.number == i as u32 + 1).map(checked_criterion).unwrap_or_default();
+        proof.push(CriterionPlan { number, ..given });
+    }
+    // A heading of its own would end the list of criteria, or start a second one.
+    let text: Vec<&str> = child.text.trim().lines().map(|l| if l.trim_start().starts_with('#') { l.trim_start().trim_start_matches('#').trim_start() } else { l }).collect();
+    ChildDraft {
+        title: one_line(&child.title),
+        criteria,
+        text: text.join("\n"),
+        proof: if child.proof.is_empty() { vec![] } else { proof },
+        decisions: lines_of(&child.decisions),
+        ..child.clone()
+    }
+}
+
 fn checked_plan(state: &BoardState, card: CardId, draft: &PlanDraft) -> Plan {
     let body = state.github.issues.get(&card).map(|m| m.body.as_str()).unwrap_or("");
     let total = crate::engine::parse_criteria(body).len() as u32;
@@ -253,8 +288,8 @@ fn checked_plan(state: &BoardState, card: CardId, draft: &PlanDraft) -> Plan {
         summary: draft.summary.clone(),
         proof_kinds: if draft.split.is_empty() { kinds } else { vec![] },
         criteria,
-        decisions: draft.decisions.iter().map(|d| d.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|d| !d.is_empty()).collect(),
-        split: draft.split.clone(),
+        decisions: lines_of(&draft.decisions),
+        split: draft.split.iter().map(checked_child).collect(),
         pr_group: group,
         state: PlanState::Proposed,
         notes: vec![],
@@ -301,6 +336,9 @@ impl Engine {
             .iter()
             .find(|c| c.id == card)
             .ok_or_else(|| invalid(format!("there is no card #{card}")))?;
+        if found.kind == CardKind::Spec {
+            return Err(invalid(format!("card #{card} has parts of its own, and those are what is built. Fix: plan one of its parts.")));
+        }
         if !self.state.is_planning(found) {
             return Err(invalid(format!(
                 "card #{card} must be in its plan step to be planned. Fix: move it there first."
@@ -529,8 +567,8 @@ use a test for what needs a click, a failure or a moment in time.\n",
         if !notes.is_empty() {
             if let Some(p) = earlier {
                 prompt.push_str(&format!("\nThe plan the founder sent back:\n{}\n", p.text()));
-                for child in &p.split {
-                    prompt.push_str(&format!("- proposed ticket: {} ({})\n", child.title, child.criteria.join("; ")));
+                for (i, child) in p.split.iter().enumerate() {
+                    prompt.push_str(&format!("\nProposed ticket {}\n", child.words(i as u32 + 1)));
                 }
             }
             prompt.push_str("\nThe founder sent the earlier plan back. Plan again and address each note:\n");
@@ -544,15 +582,21 @@ use a test for what needs a click, a failure or a moment in time.\n",
 put what is missing and what the founder should do about it in \"not_ready\", in one or two plain sentences, and leave the rest empty.\n",
         );
         prompt.push_str(
-            "\nIf this is too big for one agent run, do not plan it: put 2 to 6 smaller tickets in \"split\", each with a title and \
-its acceptance criteria. Otherwise leave split empty.\n\nEnd with one fenced block exactly like this, with your own values:\n```factory-plan\n\
+            "\nIf this is too big for one agent run, split it: put 2 to 8 smaller tickets in \"split\". The founder approves them all at once and each is then \
+built by an agent of its own with no further plan, so each must stand on its own: in \"text\" what to build, in which files, and what is left out; its \
+\"criteria\"; in \"proof\" the one proof of each criterion, by the rules above; in \"decisions\" what you settled for that ticket. Between them the tickets \
+cover every acceptance criterion of this one. In \"after\" list the numbers of the earlier tickets it needs, or leave it empty when it needs none. Each ticket is \
+merged by itself, so the product must work after every one: what people see is turned on last. Put changes to the database in as few tickets \
+as you can, and early: a person merges those. Say in the summary what the whole does and in what order. If all of it does not fit in 8 tickets, plan the first part \
+and say what is left out. Otherwise leave split empty.\n\nEnd with one fenced block exactly like this, with your own values:\n```factory-plan\n\
 {\"summary\": \"the whole plan in plain words, steps included (\\n for new lines, no code fences)\", \
 \"criteria\": [{\"number\": 1, \"proof\": \"test\", \"test_file\": \"tests/export.test.ts\", \"test_name\": \"writes one row per card\"}, \
 {\"number\": 2, \"proof\": \"screenshot\", \"recipe\": \"recipe name\", \"page\": \"/path\"}, \
 {\"number\": 3, \"proof\": \"command\", \"command\": \"what to run\", \"expect\": \"what its output must show\"}, \
 {\"number\": 4, \"proof\": \"you\", \"expect\": \"what the founder looks at\"}], \"decisions\": [\"what will be done, where the ticket left it open\"], \
 \"pr_group\": [ticket numbers sharing the pull request, this one included], \
-\"split\": [{\"title\": \"smaller ticket\", \"criteria\": [\"what must be true\"]}], \"not_ready\": null}\n```\n",
+\"split\": [{\"title\": \"smaller ticket\", \"text\": \"what to build, step by step\", \"criteria\": [\"what must be true\"], \
+\"proof\": [{\"number\": 1, \"proof\": \"test\", \"test_file\": \"tests/export.test.ts\", \"test_name\": \"writes the header\"}], \"decisions\": [], \"after\": []}], \"not_ready\": null}\n```\n",
         );
         prompt
     }
@@ -565,8 +609,9 @@ its acceptance criteria. Otherwise leave split empty.\n\nEnd with one fenced blo
         let plan = next.plans.get_mut(&card).filter(|p| p.state == PlanState::Proposed).ok_or_else(|| {
             EngineError::Invalid(format!("card #{card} has no proposed plan to approve. Fix: plan it first."))
         })?;
-        if plan.split.is_empty() {
-            self.proof_can_run(next, card)?;
+        let whole = plan.split.is_empty();
+        self.proof_can_run(next, card)?;
+        if whole {
             self.apply_plan_codebase(next, card)?;
         }
         let plan = next.plans.get_mut(&card).expect("checked above");
@@ -691,11 +736,13 @@ its acceptance criteria. Otherwise leave split empty.\n\nEnd with one fenced blo
         self.can_be_split(next, card)?;
         let children = next.plans.get(&card).map(|p| p.split.clone()).unwrap_or_default();
         let at = self.ports.clock.now_unix();
-        let mut made = vec![];
-        for child in children {
+        let mut made: Vec<CardId> = vec![];
+        let mut events = vec![];
+        for (i, child) in children.into_iter().enumerate() {
             let list: Vec<String> =
                 child.criteria.iter().enumerate().map(|(i, c)| format!("{}. {}", i + 1, c.trim())).collect();
-            let body = format!("Split from {}.\n\n## Acceptance criteria\n{}", next.ref_of(card), list.join("\n"));
+            let text = if child.text.trim().is_empty() { String::new() } else { format!("{}\n\n", child.text.trim()) };
+            let body = format!("Split from {}.\n\n{text}## Acceptance criteria\n{}", next.ref_of(card), list.join("\n"));
             let made_here = self.new_card(next, child.title.trim(), &body, Some(card), true)?;
             let crate::engine::NewCard::Made(id, origin) = made_here else {
                 return Err(EngineError::Source(format!("\"{}\" already exists.", child.title.trim())));
@@ -705,7 +752,8 @@ its acceptance criteria. Otherwise leave split empty.\n\nEnd with one fenced blo
             mirror.parent = Some(card);
             next.github.outbox.push(Write::SetBody { issue: id, body });
             next.github.outbox.push(Write::AddSubIssue { parent: card, child: id });
-            self.place_split_ticket(next, id, &child, made.last().copied());
+            let blockers = child.waits_for(i as u32 + 1).iter().filter_map(|n| made.get(*n as usize - 1).copied()).collect();
+            self.place_split_ticket(next, id, &child, blockers);
             let made_card = Card {
                 id,
                 title: child.title.trim().to_string(),
@@ -722,7 +770,11 @@ its acceptance criteria. Otherwise leave split empty.\n\nEnd with one fenced blo
             }
             next.cards.push(made_card);
             self.record(next, id, TimelineKind::Promoted, format!("Created by splitting #{card}"));
-            self.enter_from_inbox(next, id);
+            if child.planned() {
+                events.extend(self.approve_part(next, card, id, &child));
+            } else {
+                self.enter_from_inbox(next, id);
+            }
             made.push(id);
         }
         if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
@@ -731,7 +783,39 @@ its acceptance criteria. Otherwise leave split empty.\n\nEnd with one fenced blo
         }
         let list: Vec<String> = made.iter().map(|id| format!("#{id}")).collect();
         self.record(next, card, TimelineKind::PlanApproved, format!("You approved splitting this into {}", list.join(", ")));
-        Ok(vec![Event::PlanApproved { card }, Event::TicketSplit { spec: card, tickets: made }])
+        events.splice(0..0, [Event::PlanApproved { card }, Event::TicketSplit { spec: card, tickets: made }]);
+        Ok(events)
+    }
+
+    /// The approval of a split covers this Ticket of it: its plan is the one the person read there.
+    fn approve_part(&self, next: &mut BoardState, spec: CardId, id: CardId, child: &ChildDraft) -> Vec<Event> {
+        next.plans.insert(
+            id,
+            Plan {
+                summary: child.text.clone(),
+                proof_kinds: kinds_of(&child.proof),
+                criteria: child.proof.clone(),
+                decisions: child.decisions.clone(),
+                split: vec![],
+                pr_group: vec![id],
+                state: PlanState::Approved,
+                notes: vec![],
+                approved_at: Some(self.ports.clock.now_unix()),
+            },
+        );
+        self.record(next, id, TimelineKind::PlanApproved, format!("You approved this with the plan of {}", next.ref_of(spec)));
+        let mut events = vec![Event::PlanApproved { card: id }];
+        let Some(c) = next.cards.iter().find(|c| c.id == id).cloned() else { return events };
+        if next.flow_of(&c).is_none_or(|f| f.plan_step().is_none()) {
+            self.enter_from_inbox(next, id);
+            return events;
+        }
+        let to = self.approved_dest(next, id);
+        next.put_card(id, &to);
+        if next.cards.iter().any(|c| c.id == id && next.is_planning(c)) {
+            events.extend(self.leave_finished_phase(next, id));
+        }
+        events
     }
 
     /// Apply `DenyPlan`: the note is kept for the next planning run.

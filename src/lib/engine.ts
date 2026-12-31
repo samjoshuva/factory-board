@@ -609,9 +609,22 @@ export interface CriterionPlan {
 export interface ChildDraft {
   title: string;
   criteria: string[];
-  /** In a Factory with several Codebases: the name of the one it is built in. Tickets are blocked in list order. */
+  /** In a Factory with several Codebases: the name of the one it is built in. */
   codebase?: string | null;
+  /** What to build. With `proof`, approving the split approves this Ticket too. */
+  text?: string;
+  /** How each of `criteria` is proved, by its place from 1. */
+  proof?: CriterionPlan[];
+  decisions?: string[];
+  /** The earlier Tickets it waits for, by place from 1. Not said: the one before it. */
+  after?: number[] | null;
 }
+
+/** The places of the earlier Tickets of a split that the one at `place` waits for. */
+export const waitsFor = (t: ChildDraft, place: number): number[] => t.after ?? (place > 1 ? [place - 1] : []);
+
+/** Whether approving this split approves its Tickets too: it says how each is built and proved. */
+export const plansItsParts = (split: ChildDraft[]): boolean => split.length > 0 && split.every((t) => !!t.text?.trim() && (t.proof?.length ?? 0) > 0);
 
 /** A card's plan: the build reads the summary, later phases the Proof kinds and PR grouping. */
 export interface Plan {

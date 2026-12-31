@@ -70,8 +70,17 @@
 <table><thead><tr><th>What it finds</th><th>What happens</th></tr></thead><tbody><tr><td>Something the proof needs is missing: a recipe, a program, a service that is down</td><td>The plan says what and how to fix it, and cannot be approved yet</td></tr><tr><td>A check or a test that already fails on your base branch</td><td>The plan shows it. You can still approve, since this card may be the one that repairs it</td></tr></tbody></table>
 <p>Fix what it names and press <strong>Try again</strong>. A change to the Codebase file is tried again by itself. Or press <strong>I will judge it</strong> next to a criterion: nothing is captured for it, and you look at it at review.</p>
 <h2 id="when-the-work-is-too-big">When the work is too big</h2>
-<p>The plan may suggest splitting the card into smaller tickets. Press <strong>Create these tickets</strong> to accept. The original card becomes the parent and shows their progress. This needs a connected GitHub repo.</p>
-<p>When the work needs more than one Codebase, the plan splits it into one ticket for each Codebase, in the order they must be built (the API change before the screen that uses it). Each ticket shows its Codebase. Each later ticket waits for the one before it, then goes through the Blueprint in its own Codebase and opens its own pull request in that repo. If the plan does not say a Codebase for every ticket, it is refused and planned again.</p>
+<p>When a card is too big for one agent, the plan splits it into 2 to 8 smaller tickets. For each one it says what to build, its criteria, what proves each criterion and which tickets it waits for.</p>
+<p>Read it once and press <strong>Approve all</strong>. That approves every ticket in it:</p>
+<ul>
+<li>The tickets are created with their plans already approved. You are not asked again before each one starts.</li>
+<li>A ticket that waits for others starts when they are delivered. Tickets that wait for nothing can run at the same time.</li>
+<li>The original card becomes the parent and shows their progress. It is done when the last ticket is.</li>
+</ul>
+<p>Each ticket still goes through its own checks and review, and you still merge it unless <strong>Merge when proved</strong> is on. With that on, changes to protected files, such as the database, still wait for you.</p>
+<p>If something is wrong, press <strong>Deny with a note</strong>. The whole split is planned again with your note.</p>
+<p>If the plan does not say how to build and prove a ticket, that ticket waits in Plan for a plan of its own. When that is true of any ticket, the button says <strong>Create these tickets</strong>.</p>
+<p>When the work needs more than one Codebase, the plan splits it into one ticket for each Codebase, in the order they must be built (the API change before the screen that uses it). Each ticket shows its Codebase. It goes through the Blueprint in its own Codebase and opens its own pull request in that repo. The proof of such a split is not tried before you approve it. If the plan does not say a Codebase for every ticket, it is refused and planned again.</p>
 <h2 id="skip-the-plan">Skip the plan</h2>
 <p>If a ticket already says exactly what to do, press <strong>Build as written</strong>. The build starts the same way. You choose how it will be proved:</p>
 <ul>
