@@ -70,7 +70,6 @@ pub fn builtin_runners() -> Vec<Arc<dyn ProofRunner>> {
     vec![
         Arc::new(crate::proof_behaviour::BehaviourProof),
         Arc::new(crate::proof_ui::UiProof),
-        Arc::new(crate::proof_performance::PerformanceProof),
     ]
 }
 
@@ -194,7 +193,6 @@ fn slug(name: &str) -> String {
 fn kind_label(kind: ProofKind) -> &'static str {
     match kind {
         ProofKind::Ui => "UI",
-        ProofKind::Performance => "performance",
         ProofKind::BehaviourOrData => "behaviour or data",
         ProofKind::None => "none",
     }

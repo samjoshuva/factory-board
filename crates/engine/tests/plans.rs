@@ -118,7 +118,7 @@ fn planned(kinds: &[ProofKind], group: &[CardId]) -> (Fakes, Engine) {
 
 #[test]
 fn approving_a_plan_moves_the_card_to_ready_and_keeps_the_approved_plan() {
-    let (_f, mut engine) = planned(&[ProofKind::Performance], &[1]);
+    let (_f, mut engine) = planned(&[ProofKind::BehaviourOrData], &[1]);
 
     let events = engine.dispatch(Command::ApprovePlan { card: 1 }).unwrap();
 
@@ -127,7 +127,7 @@ fn approving_a_plan_moves_the_card_to_ready_and_keeps_the_approved_plan() {
     assert_eq!(engine.state().cards[0].status, Status::Idle);
     let plan = &engine.state().plans[&1];
     assert_eq!((plan.state, plan.approved_at), (PlanState::Approved, Some(100)));
-    assert_eq!(plan.proof_kinds, vec![ProofKind::Performance]);
+    assert_eq!(plan.proof_kinds, vec![ProofKind::BehaviourOrData]);
     let kinds: Vec<_> = engine.timeline(1).iter().map(|e| e.kind.clone()).collect();
     assert!(kinds.contains(&TimelineKind::PlanApproved));
 }
@@ -311,7 +311,7 @@ fn moves(e: &Engine, id: CardId) -> Vec<(String, Vec<String>)> {
 
 #[test]
 fn the_card_page_lists_only_the_moves_you_may_make_and_what_each_passes_over() {
-    let (_f, engine) = planned(&[ProofKind::Performance], &[1]);
+    let (_f, engine) = planned(&[ProofKind::BehaviourOrData], &[1]);
     let offered = moves(&engine, 1);
     // The plan approval gate is not offered as a move.
     assert!(!offered.iter().any(|(to, _)| to == "Build"), "{offered:?}");

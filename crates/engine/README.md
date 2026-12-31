@@ -724,7 +724,7 @@ leaves a call denied when the hook fails. Run it again after a Claude Code upgra
   The prompt carries the criteria by number, the screenshot recipe names, the other open Tickets, the card's
   comments and, after a denial, the plan that was sent back with the notes. The agent sends `AgentMessage::Plan(PlanDraft)`; the real runner reads it from a fenced
   `factory-plan` JSON block in its text (`parse_plan`). The plan is stored in `BoardState.plans[card]`
-  (`Plan`: summary, `proof_kinds` of UI / performance / behaviour or data / none, `pr_group` of the Tickets
+  (`Plan`: summary, `proof_kinds` of UI / behaviour or data / none, `pr_group` of the Tickets
   sharing one pull request with this card included, state, denial notes) and shown on `CardPage.plan`. The
   card stays in the plan step, Needs you. A plan with no Proof kinds is refused (card Failed). Later phases read
   the approved `Plan`: the build prompt carries `summary` (the planning agent is told to put its steps there),
@@ -811,7 +811,7 @@ Needs you without a retry.
 - Failure classes: `FailureClass` is `Wrong` or `Environment`, on each failed `ProofItem.failure` and on the run
   (`ProvingRun.failure`). A wrong result (a test fails with the change, a check or capture fails, a test passes without the
   change) counts toward `[limits] retries` as above. An environment failure never does: a missing recipe (UI,
-  behaviour or performance proof asked for with none), a Check or test command that cannot start (a runner returns
+  or behaviour proof asked for with none), a Check or test command that cannot start (a runner returns
   `EngineError::Environment`; the real adapter does for a failed spawn, a sandbox that cannot start, exit 127 (command not found) and exit 126 (not executable)), or
   nothing to run. It leaves the card in Proving as Needs you, `ProvingRecord.stopped` starts "Environment problem, no
   retry spent:" and carries the fix, and the timeline gets a `TimelineKind::EnvironmentProblem` entry (the run's own
@@ -913,13 +913,6 @@ Tests: `tests/reviewer.rs`, `tests/criteria.rs`.
   `docs/adr/0001-agent-git-credential.md` for the credential type and the open point on branch protection.
 - The real adapter is in the shell (`src-tauri/src/gh_cli.rs`, `git push` and `gh`); its calls are untested.
 
-- Performance proof (`proof_performance.rs`, `tests/performance_proof.rs`; `[proof.performance]`: `build`, `run`,
-  `warmup`, `runs`, optional `criteria`): the base branch is built and measured in a throwaway checkout
-  (`Worktrees::run_series_on_base`), then the worktree; `run` prints one number as its last line, on the card's
-  private database (`{db}`). Warm-up runs are dropped. The item reports median, spread (highest minus lowest), run count
-  and both commits (`Worktrees::commit_ids`). It fails when the medians differ by less than the larger spread. Config
-  rejects dev servers and shared or production databases, needs `runs >= 3` and `warmup >= 1`. Files:
-  `performance/before.txt`, `after.txt`, `result.txt` (the criteria's evidence). Fake: `script_measurements`, `set_commits`.
 - UI proof opens the pages the plan names: `CriterionPlan.page` is a path (`/clients`) opened with the criterion's recipe
   (the first when it names none) in place of the recipe's own page, stored as "<recipe> <page>". A criterion is proved only
   by the screenshot of its own page; one that names neither a page nor a recipe is left unproved, with a timeline note. A
@@ -1077,7 +1070,7 @@ The Orchestrator takes no step on a card whose GitHub issue is closed; the next 
 
 `Command::TryProject { repo }` tries the Project on a throwaway checkout of its base branch with no Card and no agent (docs/specs/project-readiness.md). `prepare_readiness`, `PreparedReadiness::execute(&stop)` and `finish_readiness` are the three steps for a shell that must not hold the engine while commands run; the command does all three. The result is kept in `BoardState.readiness` and read with `Engine::readiness(repo)` (items, base commit, when, `ready`, `trusted`).
 
-- Items, in order: Project file, Agent, Commands (Command sandbox when one is chosen), each service, Setup, each Check (all of them, none stops the others), commands of a checks phase (only approved ones run), each screenshot recipe (its first theme, once), Behaviour proof (`test` on one existing file matching `test_paths`), Performance proof (`build`, then `run` once, which must print a number). Each has a state: `ready`, `not_ready` (carrying what was run, what it printed and the fix), `not_set_up` (no such section) or `not_tried` (naming the item it waits for, or why).
+- Items, in order: Project file, Agent, Commands (Command sandbox when one is chosen), each service, Setup, each Check (all of them, none stops the others), commands of a checks phase (only approved ones run), each screenshot recipe (its first theme, once), Behaviour proof (`test` on one existing file matching `test_paths`). Each has a state: `ready`, `not_ready` (carrying what was run, what it printed and the fix), `not_set_up` (no such section) or `not_tried` (naming the item it waits for, or why).
 - Commands get a Card's environment and sandbox, with the database `factory_readiness` and port 49100, which no Card has. `[worktree] teardown` runs before setup and again at the end; the checkout is always removed. A stop leaves what is left `not_tried`.
 - Never run: the `[review] e2e` suite.
 - A folder without Git is tried for the project file, agent, sandbox and services; the items that need a Card's files are `not_tried`, and a missing `factory.toml` there is no failure.
@@ -1089,7 +1082,7 @@ The Orchestrator takes no step on a card whose GitHub issue is closed; the next 
 
 ### Holding a Card for the Project (`readiness_hold.rs`)
 
-Before a Card's first build (`prepare_run_as`, not a resumed or reworked one, not planning) the board reads the result: `[readiness] before_build` is `hold` (the app's default), `tell` or `off`; the fakes' default is `off` (`Ports::before_build`), so a test asks for `hold`. With `hold`, a Card is held when an item it needs is `not_ready` (every Card: project file, agent, sandbox, services, setup; Checks for a Blueprint with a `project_checks` phase; a phase's own commands for that Blueprint; a screenshot, behaviour or performance recipe for a Card whose approved plan asks for that Proof, also when the project file has none). A result nobody has made, or one that is no longer trusted, holds every Card until a try is made: `take_ready_jobs` gives a `Job` that makes it with no engine held, and `Command::TryProject` does the same in one dispatch.
+Before a Card's first build (`prepare_run_as`, not a resumed or reworked one, not planning) the board reads the result: `[readiness] before_build` is `hold` (the app's default), `tell` or `off`; the fakes' default is `off` (`Ports::before_build`), so a test asks for `hold`. With `hold`, a Card is held when an item it needs is `not_ready` (every Card: project file, agent, sandbox, services, setup; Checks for a Blueprint with a `project_checks` phase; a phase's own commands for that Blueprint; a screenshot, or behaviour recipe for a Card whose approved plan asks for that Proof, also when the project file has none). A result nobody has made, or one that is no longer trusted, holds every Card until a try is made: `take_ready_jobs` gives a `Job` that makes it with no engine held, and `Command::TryProject` does the same in one dispatch.
 
 - A held Card rests: Idle, a timeline line naming the items, no retry spent. The wait is a `HeldWork` with `waits` set (the usage limit's record), so `resume_held_work` starts it by itself, oldest first and within the concurrency limit, once nothing it waits for is `not_ready`. `Engine::waiting_for_project(card)` says what it waits for.
 - `Command::StartAnyway { card, note }` is a person's: no note, no start. It lasts until that Card's build has started. There is no Orchestrator tool for it.

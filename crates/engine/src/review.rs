@@ -164,7 +164,6 @@ whose answer needs no change, is shown by naming the file and line."
     };
     let kind = |k: ProofKind| match k {
         ProofKind::Ui => "before and after screenshots",
-        ProofKind::Performance => "before and after performance numbers",
         ProofKind::BehaviourOrData => "a failing-first test and a count",
         ProofKind::None => "no automatic proof",
     };

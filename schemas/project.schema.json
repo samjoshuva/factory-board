@@ -333,48 +333,6 @@
       ],
       "type": "string"
     },
-    "PerformanceRecipe": {
-      "additionalProperties": false,
-      "patternProperties": {
-        "^x-": {}
-      },
-      "properties": {
-        "build": {
-          "description": "A production build.",
-          "type": "string"
-        },
-        "criteria": {
-          "default": [],
-          "description": "Unused, accepted so older files still load: the approved plan links criteria to Proof.",
-          "items": {
-            "format": "uint32",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "type": "array"
-        },
-        "run": {
-          "type": "string"
-        },
-        "runs": {
-          "default": 5,
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "warmup": {
-          "default": 1,
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "required": [
-        "build",
-        "run"
-      ],
-      "type": "object"
-    },
     "ProofSection": {
       "additionalProperties": false,
       "patternProperties": {
@@ -393,14 +351,7 @@
           "description": "Behaviour or data proof: a failing-first test plus a query or record count."
         },
         "performance": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/PerformanceRecipe"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "description": "No longer used: the board takes no measurements. Read so that a file that has it still opens."
         },
         "screenshot": {
           "default": [],

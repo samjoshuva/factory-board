@@ -106,11 +106,11 @@ Something a Codebase needs running on this machine before its commands can work,
 _Avoid_: Dependency, container
 
 **Proof kind**:
-The type of evidence a ticket needs: UI, performance, behaviour or data, or none.
+The type of evidence a ticket needs: UI, behaviour or data, or none.
 _Avoid_: Proof type
 
 **Proof**:
-The before-and-after screenshots or metrics that show what a ticket changed.
+The before-and-after screenshots or test results that show what a ticket changed.
 _Avoid_: Evidence, results
 
 **Reviewer**:

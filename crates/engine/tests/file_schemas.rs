@@ -78,3 +78,13 @@ fn the_engine_keeps_reading_a_file_with_x_keys_and_still_refuses_other_unknown_k
     assert!(parse_factory_file(factory).is_ok());
     assert!(parse_factory_file("name = \"F\"\nfuture = 1\n").unwrap_err().contains("Fix:"));
 }
+
+/// Performance proof was removed: a Codebase file and a saved plan from before still open.
+#[test]
+fn a_file_and_a_plan_that_name_performance_proof_still_open() {
+    let file = "[repo]\nbase_branch = \"main\"\n\n[proof.performance]\nbuild = \"pnpm build\"\nrun = \"node m.mjs\"\nruns = 5\ncriteria = [1]\n";
+    let parsed = factory_board_engine::config::parse(file).expect("the file opens");
+    assert!(parsed.proof.performance.is_some());
+    let kind: factory_board_engine::ProofKind = serde_json::from_str("\"performance\"").unwrap();
+    assert_eq!(kind, factory_board_engine::ProofKind::None);
+}

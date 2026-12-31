@@ -338,6 +338,7 @@ export interface ConfigValues {
   /** What the board starts before a build and before Proving when it is down. */
   services: { name: string; ready: string; start: string }[];
   checks: ConfigCheck[];
+  /** `performance` is no longer used; it is read so that an older file still opens. */
   proof: { screenshot: unknown[]; performance: unknown | null; behaviour: unknown | null };
   gates: { migration_paths: string[]; migration_commands: string[]; auth_paths: string[]; outward_allow: string[] };
   limits: { concurrency: number; retries: number; command_minutes: number; cost_usd_per_card: number | null; max_turns_per_card: number | null };
@@ -592,7 +593,7 @@ export interface ProvingRecord {
   approved_unproved: number[];
 }
 
-export type ProofKind = "ui" | "performance" | "behaviour_or_data" | "none";
+export type ProofKind = "ui" | "behaviour_or_data" | "none";
 /** A card with acceptance criteria still waiting for a plan. */
 export interface AsWrittenCandidate {
   id: number;

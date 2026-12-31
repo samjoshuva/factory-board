@@ -40,6 +40,5 @@ When the work needs more than one Codebase, the plan splits it into one ticket f
 If a ticket already says exactly what to do, press **Build as written**. The build starts the same way. You choose how it will be proved:
 
 - **UI.** Screenshots from before and after.
-- **Performance.** The same measurement before and after.
 - **Behaviour or data.** A test that fails without the change and passes with it.
 - **None.** Only your tests run.

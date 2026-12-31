@@ -8,7 +8,7 @@ use crate::ports::{CardReport, ReplyKind, SourceContext, SourceNote, SourceReply
     UsageLimit,
     CommandEnv,
     AgentInfo, AgentStatus, BranchState, PrComment, AgentMessage, AgentRunner, Clock, GitHub, IssueList, PrOutcome, PrSpec, ProofFolder, PullState, RemoteIssue, RemotePull, RepoFiles,
-    filter_repos, RepoSummary, CommandOutput, RunOutcome, RunRequest, RunResult, SeriesOutput, Store, WorktreeInfo, Worktrees, NOT_SIGNED_IN,
+    filter_repos, RepoSummary, CommandOutput, RunOutcome, RunRequest, RunResult, Store, WorktreeInfo, Worktrees, NOT_SIGNED_IN,
 };
 use crate::config::MergeMethod;
 use crate::gates::{self, Verdict};
@@ -403,8 +403,6 @@ struct FakeWorktreeState {
     changed: Vec<String>,
     /// Scripted answers for `run_check` and `run_on_base`: the latest matching one wins.
     checks: Vec<ScriptedCheck>,
-    /// Scripted measurements (performance proof), consumed one per run.
-    measures: Vec<ScriptedMeasure>,
     commits: Option<(String, String)>,
     capture_error: Option<String>,
     never_ready: bool,
@@ -427,13 +425,6 @@ struct FakeWorktreeState {
     checkouts_made: usize,
     main_branch: Option<String>,
     missing_branch: bool,
-}
-
-struct ScriptedMeasure {
-    contains: String,
-    on_base: bool,
-    values: Vec<f64>,
-    used: usize,
 }
 
 impl FakeWorktrees {
@@ -460,12 +451,6 @@ impl FakeWorktrees {
     /// Throwaway checkouts made and not yet removed.
     pub fn open_checkouts(&self) -> Vec<String> {
         self.inner.lock().unwrap().checkouts.clone()
-    }
-    fn measured(s: &mut FakeWorktreeState, command: &str, on_base: bool) -> Option<CommandOutput> {
-        let m = s.measures.iter_mut().rev().find(|m| m.on_base == on_base && command.contains(&m.contains))?;
-        let value = m.values[m.used.min(m.values.len() - 1)];
-        m.used += 1;
-        Some(CommandOutput { success: true, output: format!("{value}\n") })
     }
 }
 
@@ -560,18 +545,6 @@ impl FakeWorktrees {
             on_base: true,
             success,
             output: output.into(),
-        });
-    }
-    /// Script the numbers a measuring command containing `contains` prints, one per run in order
-    /// (warm-up runs use up values too; the last value repeats). `on_base` picks the base
-    /// branch's checkout or the card's worktree.
-    pub fn script_measurements(&self, contains: &str, on_base: bool, values: &[f64]) {
-        assert!(!values.is_empty());
-        self.inner.lock().unwrap().measures.push(ScriptedMeasure {
-            contains: contains.into(),
-            on_base,
-            values: values.to_vec(),
-            used: 0,
         });
     }
     /// Set the patch `diff` reports.
@@ -690,9 +663,6 @@ impl Worktrees for FakeWorktrees {
         }
         s.commands.push(format!("{worktree}: {command}"));
         s.envs.push((command.to_string(), env.clone()));
-        if let Some(out) = Self::measured(&mut s, command, false) {
-            return Ok(out);
-        }
         let hit = s.checks.iter().rev().find(|c| !c.on_base && command.contains(&c.contains));
         if hit.is_some_and(|c| c.times_out) {
             return Err(EngineError::TimedOut(format!("`{command}` ran too long and was stopped.")));
@@ -732,28 +702,6 @@ impl Worktrees for FakeWorktrees {
             Some(c) => CommandOutput { success: c.success, output: c.output.clone() },
             None => CommandOutput { success: false, output: "failed".into() },
         })
-    }
-    fn run_series_on_base(
-        &self,
-        worktree: &str,
-        base: &str,
-        build: &str,
-        measure: &str,
-        count: u32,
-        _env: &CommandEnv,
-    ) -> Result<SeriesOutput, EngineError> {
-        let mut s = self.inner.lock().unwrap();
-        s.commands.push(format!("{worktree} on {base}: {build}"));
-        let hit = s.checks.iter().rev().find(|c| c.on_base && build.contains(&c.contains));
-        if let Some(c) = hit.filter(|c| !c.success) {
-            return Ok(SeriesOutput { build: CommandOutput { success: false, output: c.output.clone() }, runs: vec![] });
-        }
-        let mut runs = vec![];
-        for _ in 0..count {
-            s.commands.push(format!("{worktree} on {base}: {measure}"));
-            runs.push(Self::measured(&mut s, measure, true).unwrap_or(CommandOutput { success: true, output: "ok".into() }));
-        }
-        Ok(SeriesOutput { build: CommandOutput { success: true, output: "ok".into() }, runs })
     }
     fn diff(&self, _worktree: &str, _base: &str) -> Result<String, EngineError> {
         let set = self.inner.lock().unwrap().diff.clone();

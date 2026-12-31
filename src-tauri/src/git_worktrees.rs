@@ -7,7 +7,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use factory_board_engine::ports::{
-    BranchState, CommandEnv, CommandOutput, Sandbox, ScreenshotRequest, SeriesOutput, WorktreeInfo, Worktrees,
+    BranchState, CommandEnv, CommandOutput, Sandbox, ScreenshotRequest, WorktreeInfo, Worktrees,
 };
 use factory_board_engine::config::{MergeMethod, Service};
 use factory_board_engine::{CardId, EngineError};
@@ -676,33 +676,6 @@ impl Worktrees for GitWorktrees {
         }
         base.copy_modules();
         sh_output(&base.dir(), command, env)
-    }
-
-    fn run_series_on_base(
-        &self,
-        worktree: &str,
-        base_branch: &str,
-        build: &str,
-        measure: &str,
-        count: u32,
-        env: &CommandEnv,
-    ) -> Result<SeriesOutput, EngineError> {
-        let base = BaseCheckout::new(worktree, base_branch, "perf")?;
-        base.copy_modules();
-        let dir = base.dir();
-        let built = sh_output(&dir, build, env)?;
-        let mut runs = vec![];
-        if built.success {
-            for _ in 0..count {
-                let one = sh_output(&dir, measure, env)?;
-                let ok = one.success;
-                runs.push(one);
-                if !ok {
-                    break;
-                }
-            }
-        }
-        Ok(SeriesOutput { build: built, runs })
     }
 
     fn diff(&self, worktree: &str, base_branch: &str) -> Result<String, EngineError> {

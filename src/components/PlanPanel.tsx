@@ -13,7 +13,6 @@ import type { CardPage as Page, Codebase, ProofKind } from "@/lib/engine";
 
 export const PROOF_LABEL: Record<ProofKind, string> = {
   ui: "UI",
-  performance: "Performance",
   behaviour_or_data: "Behaviour or data",
   none: "None",
 };
@@ -206,7 +205,7 @@ export function PlanPanel({ page }: { page: Page }) {
             criterion at review.
           </p>
           <div className="flex flex-wrap items-center gap-2">
-            {(["ui", "behaviour_or_data", "performance"] as const).map((k) => (
+            {(["ui", "behaviour_or_data"] as const).map((k) => (
               <Button
                 key={k}
                 size="sm"

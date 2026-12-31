@@ -96,15 +96,7 @@ test = "npm test -- {files}"
 test_paths = ["**/*.test.ts"]
 ```
 
-For performance, `run` must print one number as its last line:
-
-```toml
-[proof.performance]
-build = "npm run build"
-run = "node scripts/measure.mjs"
-warmup = 1
-runs = 5
-```
+`[proof.performance]` is no longer used. A file that has it still opens.
 
 ## Files that need approval
 

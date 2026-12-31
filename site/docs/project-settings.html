@@ -102,13 +102,7 @@ url = &quot;http://localhost:{port}/&quot;
 test = &quot;npm test -- {files}&quot;
 test_paths = [&quot;**/*.test.ts&quot;]
 </code></pre>
-<p>For performance, <code>run</code> must print one number as its last line:</p>
-<pre><code class="language-toml">[proof.performance]
-build = &quot;npm run build&quot;
-run = &quot;node scripts/measure.mjs&quot;
-warmup = 1
-runs = 5
-</code></pre>
+<p><code>[proof.performance]</code> is no longer used. A file that has it still opens.</p>
 <h2 id="files-that-need-approval">Files that need approval</h2>
 <pre><code class="language-toml">[gates]
 migration_paths = [&quot;db/migrations/**&quot;]

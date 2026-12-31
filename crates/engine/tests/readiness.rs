@@ -114,7 +114,7 @@ fn what_the_project_file_does_not_have_is_not_set_up_and_does_not_make_it_not_re
     let (_, mut engine) = engine("[repo]\nbase_branch = \"main\"\n");
     let items = try_it(&mut engine);
 
-    for name in ["Screenshot recipes", "Behaviour proof", "Performance proof", "Checks", "Setup"] {
+    for name in ["Screenshot recipes", "Behaviour proof", "Checks", "Setup"] {
         assert_eq!(item(&items, name).state, ReadyState::NotSetUp, "{name}");
     }
     assert!(engine.readiness(DIR).unwrap().ready, "a Project with no web page is ready without a recipe");
@@ -266,28 +266,20 @@ capture = "run capture"
 test = "run tests {{files}}"
 test_paths = ["tests/*.rs"]
 
-[proof.performance]
-build = "run build"
-run = "run bench"
 "#
     );
     let (fakes, mut engine) = engine(&file);
-    fakes.worktrees.script_check("run bench", true, "median 12.5 ms");
     fakes.folders.add_file("/fake/checkouts/main-1", "tests/home.rs");
     let items = try_it(&mut engine);
 
     assert_eq!(item(&items, "Screenshot recipe home").state, ReadyState::Ready);
     assert_eq!(item(&items, "Behaviour proof").state, ReadyState::Ready);
-    assert_eq!(item(&items, "Performance proof").state, ReadyState::Ready);
     assert!(fakes.worktrees.commands().iter().any(|c| c.contains("run tests") && c.contains("tests/home.rs")));
 
-    let (fakes, mut second) = self::engine(&file);
+    let (_fakes, mut second) = self::engine(&file);
     let engine = &mut second;
-    fakes.worktrees.script_check("run bench", true, "no number here");
     let items = try_it(engine);
     assert_eq!(item(&items, "Behaviour proof").state, ReadyState::NotTried, "no test file in the repository");
-    let perf = item(&items, "Performance proof");
-    assert_eq!((perf.state, perf.ran.as_deref()), (ReadyState::NotReady, Some("run bench")));
 }
 
 #[test]

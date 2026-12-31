@@ -454,31 +454,6 @@ impl PreparedReadiness {
             }
         }
 
-        // Performance proof: build, then run once; it must print a number.
-        b.stop = stop.load(Ordering::SeqCst);
-        match &config.proof.performance {
-            None => b.not_set_up("Performance proof", "The project file has no [proof.performance]. A Card that needs it will wait."),
-            Some(recipe) => {
-                if !(files_needed(b, "Performance proof") || b.held_back("Performance proof", blocked.as_deref())) {
-                    let dir = dir.as_deref().unwrap_or("");
-                    let build = expand(&recipe.build);
-                    let run = expand(&recipe.run);
-                    match self.worktrees.run_check(dir, &build, &env) {
-                        Err(e) => b.failed("Performance proof", &build, &e.to_string(), "Fix `build` in [proof.performance]."),
-                        Ok(out) if !out.success => b.failed("Performance proof", &build, &out.output, "The build fails on the base branch. Fix it, or `build` in [proof.performance]."),
-                        Ok(_) => match self.worktrees.run_check(dir, &run, &env) {
-                            Err(e) => b.failed("Performance proof", &run, &e.to_string(), "Fix `run` in [proof.performance]."),
-                            Ok(out) if !out.success => b.failed("Performance proof", &run, &out.output, "The run fails on the base branch. Fix `run` in [proof.performance]."),
-                            Ok(out) if !out.output.split_whitespace().any(|t| t.trim_matches(|c: char| !(c.is_ascii_digit() || c == '.')).parse::<f64>().is_ok()) => {
-                                b.failed("Performance proof", &run, &out.output, "`run` has to print a number. Fix it in [proof.performance].")
-                            }
-                            Ok(_) => b.ready("Performance proof", None),
-                        },
-                    }
-                }
-            }
-        }
-
         // Never run: they may use an agent and cost money, or they are a person's.
         if config.sandbox.agent.is_some() {
             b.not_tried(

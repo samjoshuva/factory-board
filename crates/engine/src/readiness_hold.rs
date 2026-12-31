@@ -57,7 +57,6 @@ impl Engine {
                 "Project file" | "Agent" | "Commands" | "Command sandbox" | "Setup" => not_ready,
                 "Screenshot recipes" => missing && asks(ProofKind::Ui),
                 "Behaviour proof" => missing && asks(ProofKind::BehaviourOrData),
-                "Performance proof" => missing && asks(ProofKind::Performance),
                 _ if name.starts_with("Service ") => not_ready,
                 _ if name.starts_with("Check ") => not_ready && runs_checks,
                 _ if name.starts_with("Screenshot recipe ") => not_ready && asks(ProofKind::Ui),
@@ -204,7 +203,6 @@ pub(crate) fn proof_the_project_gives(config: &crate::config::ProjectConfig) -> 
     for (kind, name, have, needs) in [
         (ProofKind::Ui, "ui", !config.proof.screenshot.is_empty(), "a [[proof.screenshot]] recipe"),
         (ProofKind::BehaviourOrData, "behaviour_or_data", config.proof.behaviour.is_some(), "a [proof.behaviour] test"),
-        (ProofKind::Performance, "performance", config.proof.performance.is_some(), "a [proof.performance] recipe"),
     ] {
         if have {
             gives.push(name);

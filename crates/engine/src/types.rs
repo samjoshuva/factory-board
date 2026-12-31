@@ -597,10 +597,10 @@ pub struct ProvingRecord {
 pub enum ProofKind {
     /// Before and after screenshots.
     Ui,
-    /// Before and after numbers from a production build.
-    Performance,
     /// A failing-first test plus a query or record count.
     BehaviourOrData,
+    /// A person looks at it. Performance figures, which the board no longer takes, read as this.
+    #[serde(alias = "performance")]
     None,
 }
 
