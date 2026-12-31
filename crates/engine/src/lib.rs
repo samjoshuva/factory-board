@@ -97,7 +97,7 @@ pub use config_edit::{ConfigChange, ConfigOutline, ConfigValue, OutlineProblem};
 pub use templates::{ShippedSkill, TemplateSummary};
 pub use plans::{parse_plan};
 pub use activity::{
-    Activity, CardActivity, DayActivity, LedgerEntry, LedgerKind, PhaseTime, RunningCard, Spend,
+    Activity, CardActivity, LedgerEntry, LedgerKind, RunningCard, Spend,
 };
 pub use placement::{Placement, BOARD_VERSION};
 pub use pr::{PrReport, PreparedPr, PullRequest};

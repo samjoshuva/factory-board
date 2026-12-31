@@ -2,7 +2,7 @@
 
 use factory_board_engine::fakes::{Fakes, ScriptedRun};
 use factory_board_engine::{
-    Card, CardKind, Command, Engine, Mover, Phase, PhaseTime, Plan, PlanDraft, PlanState, ProofKind, Status,
+    Card, CardKind, Command, Engine, Mover, Phase, Plan, PlanDraft, PlanState, ProofKind, Status,
 };
 
 const DAY: u64 = 86_400;
@@ -37,23 +37,6 @@ fn ready(fakes: &Fakes, id: u64) {
     );
 }
 
-/// A plan waiting for the founder, for a card in the plan phase.
-fn proposed_plan(fakes: &Fakes, id: u64) {
-    fakes.store.saved.lock().unwrap().plans.insert(
-        id,
-        Plan {
-            summary: "s".into(),
-            proof_kinds: vec![ProofKind::None],
-            criteria: Default::default(),
-            split: Default::default(),
-            pr_group: vec![id],
-            state: PlanState::Proposed,
-            notes: vec![],
-            approved_at: None,
-        },
-    );
-}
-
 fn run_card(fakes: &Fakes, now: u64, id: u64, cost: f64, turns: u32) {
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("s", &["one", "two", "three", "four"], cost, turns));
     let mut engine = Engine::new(fakes.ports(now)).unwrap();
@@ -82,30 +65,7 @@ fn spend_is_split_into_today_this_week_and_total_with_per_card_figures() {
 }
 
 #[test]
-fn runs_per_day_covers_the_last_fourteen_days_oldest_first() {
-    let fakes = Fakes::new();
-    fakes.repo.put("factory.toml", TOML);
-    for id in [1, 2, 3] {
-        ready(&fakes, id);
-    }
-    run_card(&fakes, D0 - 20 * DAY, 1, 1.0, 1); // outside the window
-    run_card(&fakes, D0 - 2 * DAY + 5, 2, 1.0, 1);
-    run_card(&fakes, D0 + 10, 3, 1.0, 1);
-
-    let engine = Engine::new(fakes.ports(D0 + 20)).unwrap();
-    let days = engine.activity().runs_per_day;
-
-    assert_eq!(days.len(), 14);
-    assert_eq!(days[0].day, "2026-11-26");
-    assert_eq!(days[13].day, "2026-12-09");
-    assert_eq!(days[13].agent_runs, 1);
-    assert_eq!(days[11].day, "2026-12-07");
-    assert_eq!(days[11].agent_runs, 1);
-    assert_eq!(days.iter().map(|d| d.agent_runs).sum::<u32>(), 2);
-}
-
-#[test]
-fn a_running_card_is_listed_with_its_last_three_progress_lines() {
+fn a_running_card_is_listed_with_when_it_started() {
     let fakes = Fakes::new();
     fakes.repo.put("factory.toml", TOML);
     ready(&fakes, 1);
@@ -120,12 +80,11 @@ fn a_running_card_is_listed_with_its_last_three_progress_lines() {
     let running = engine.activity().running;
     assert_eq!(running.len(), 1);
     assert_eq!(running[0].card, 1);
-    assert_eq!(running[0].progress, vec!["c", "d", "e"]);
     assert_eq!(running[0].started_at, Some(D0 + 50));
 }
 
 #[test]
-fn check_pass_rate_counts_passed_over_passed_or_failed_and_ignores_skipped() {
+fn a_cards_proving_runs_are_counted() {
     let fakes = Fakes::new();
     fakes.repo.put("factory.toml", TOML);
     ready(&fakes, 1);
@@ -133,85 +92,10 @@ fn check_pass_rate_counts_passed_over_passed_or_failed_and_ignores_skipped() {
     let mut engine = Engine::new(fakes.ports(D0 + 10)).unwrap();
     engine.dispatch(Command::StartRun { card: 1, repo: "/repo".into(), prompt: None }).unwrap();
     engine.dispatch(Command::MoveCard { card: 1, to: Phase::new("Checks"), by: Mover::Agent }).unwrap();
-    assert_eq!(engine.activity().check_pass_rate, None);
 
     engine.dispatch(Command::RunProving { card: 1, repo: "/repo".into() }).unwrap();
 
-    // build passed, tests failed: one of two.
-    assert_eq!(engine.activity().check_pass_rate, Some(0.5));
     assert_eq!(engine.activity().cards[0].proving_runs, 1);
-    assert_eq!(engine.activity().runs_per_day[13].proving_runs, 1);
-}
-
-#[test]
-fn time_per_phase_and_the_average_from_inbox_to_shipped_come_from_the_timelines() {
-    let fakes = Fakes::new();
-    fakes.repo.put("factory.toml", TOML);
-    let step = |now: u64, command: Command| {
-        let mut engine = Engine::new(fakes.ports(now)).unwrap();
-        engine.dispatch(command).unwrap();
-    };
-    // Connected, so the ideas get real issue numbers (1, 2) rather than local ids.
-    step(900, Command::ConnectRepo { repo: "me/app".into() });
-    step(1_000, Command::CaptureIdea { title: "one".into() });
-    step(1_600, Command::MoveCard { card: 1, to: Phase::new("Plan"), by: Mover::Founder });
-    proposed_plan(&fakes, 1);
-    step(2_600, Command::ApprovePlan { card: 1 });
-    step(8_200, Command::MoveCard { card: 1, to: Phase::done(), by: Mover::Founder });
-    // A second card that shipped in 1 000 seconds, and a third still in Inbox.
-    step(10_000, Command::CaptureIdea { title: "two".into() });
-    step(11_000, Command::MoveCard { card: 2, to: Phase::done(), by: Mover::Founder });
-    step(12_000, Command::CaptureIdea { title: "three".into() });
-    // Cards with no run or proving are not in the per-card list, so read the first one's time
-    // through an agent-run-free path: its phases are on the activity once it has any run.
-    let engine = Engine::new(fakes.ports(20_000)).unwrap();
-
-    let activity = engine.activity();
-
-    // (8_200 - 1_000 + 1_000) / 2
-    assert_eq!(activity.avg_inbox_to_shipped_secs, Some(4_100));
-    assert!(activity.cards.is_empty());
-}
-
-#[test]
-fn a_cards_wall_time_in_each_phase_is_listed_with_its_spend() {
-    let fakes = Fakes::new();
-    fakes.repo.put("factory.toml", TOML);
-    {
-        let mut state = fakes.store.saved.lock().unwrap();
-        state.cards.push(Card {
-            id: 1,
-            title: "card 1".into(),
-            phase: Phase::inbox(),
-            status: Status::Idle,
-            kind: CardKind::Idea,
-            created_at: 1_000, origin: Default::default(), ..Default::default()
-        });
-    }
-    let step = |now: u64, command: Command| {
-        let mut engine = Engine::new(fakes.ports(now)).unwrap();
-        engine.dispatch(command).unwrap();
-    };
-    step(1_600, Command::MoveCard { card: 1, to: Phase::new("Plan"), by: Mover::Founder });
-    proposed_plan(&fakes, 1);
-    step(2_600, Command::ApprovePlan { card: 1 });
-    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("s", &["x"], 0.4, 3));
-    step(3_000, Command::StartRun { card: 1, repo: "/repo".into(), prompt: None });
-    step(8_200, Command::MoveCard { card: 1, to: Phase::new("Checks"), by: Mover::Founder });
-    let engine = Engine::new(fakes.ports(9_000)).unwrap();
-
-    let card = &engine.activity().cards[0];
-
-    assert_eq!(
-        card.phase_secs,
-        vec![
-            PhaseTime { phase: Phase::inbox(), secs: 600 },
-            PhaseTime { phase: Phase::new("Plan"), secs: 1_000 },
-            PhaseTime { phase: Phase::new("Build"), secs: 5_600 },
-            PhaseTime { phase: Phase::new("Checks"), secs: 800 },
-        ]
-    );
-    assert_eq!(card.cost_usd, 0.4);
 }
 
 #[test]
@@ -238,25 +122,4 @@ fn a_planning_run_counts_as_spend_and_a_run_in_the_ledger_has_its_wall_time() {
 
     assert_eq!(activity.spend.today, 0.1);
     assert_eq!(activity.cards[0].agent_runs, 1);
-}
-
-#[test]
-fn activity_follows_a_teams_own_phase_names() {
-    let fakes = Fakes::new();
-    fakes.repo.put(
-        "blueprint.toml",
-        "version = 2\n\n[blueprints.studio]\n\n[[blueprints.studio.steps]]\nname = \"Sketching\"\n",
-    );
-    let step = |now: u64, command: Command| {
-        let mut engine = Engine::new(fakes.ports(now)).unwrap();
-        engine.dispatch(command).unwrap();
-    };
-    step(900, Command::ConnectRepo { repo: "me/app".into() });
-    step(1_000, Command::CaptureIdea { title: "poster".into() });
-    step(1_600, Command::MoveCard { card: 1, to: Phase::new("Sketching"), by: Mover::Founder });
-    step(2_600, Command::MoveCard { card: 1, to: Phase::new("Review"), by: Mover::Founder });
-    step(4_600, Command::MoveCard { card: 1, to: Phase::done(), by: Mover::Founder });
-    let engine = Engine::new(fakes.ports(5_000)).unwrap();
-
-    assert_eq!(engine.activity().avg_inbox_to_shipped_secs, Some(3_600));
 }

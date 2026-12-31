@@ -1,7 +1,7 @@
 //! `dispatch` and the engine's read accessors.
 
 use factory_board_engine::{
-    Activity, DeliveryFigures, AsWrittenCandidate, CardPage, Command, Event, Kanban, MorningReview, SpecProgress, TimelineEntry,
+    Activity, AsWrittenCandidate, CardPage, Command, Event, Kanban, MorningReview, SpecProgress, TimelineEntry,
 };
 use tauri::{AppHandle, State};
 
@@ -81,16 +81,10 @@ pub fn card_page(engine: State<AppEngine>, card: u64) -> Result<CardPage, String
     engine.lock().card_page(card).map_err(|e| e.to_string())
 }
 
-/// Spend, runs, time per phase and pass rates.
+/// What is running and what was spent.
 #[tauri::command(async)]
 pub fn activity(engine: State<AppEngine>) -> Activity {
     engine.lock().activity()
-}
-
-/// Cost, time and stops per delivered Card over the last `days` days; `None` for all.
-#[tauri::command(async)]
-pub fn delivery_figures(engine: State<AppEngine>, days: Option<u32>) -> DeliveryFigures {
-    engine.lock().delivery_figures(days)
 }
 
 /// The full text of a stored proof file (a check log), by card, run and name.

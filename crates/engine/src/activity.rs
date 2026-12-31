@@ -3,18 +3,11 @@
 //! read accessor; nothing here changes the board except `Engine::ledger_push`, which the run
 //! and plan finishers call once per finished agent run.
 
-use std::collections::BTreeMap;
-
 use serde::{Deserialize, Serialize};
 
-use crate::{BoardState, CardId, CardKind, Engine, Phase, ResultStatus, Status, TimelineKind};
+use crate::{BoardState, CardId, CardKind, Engine, Phase, Status, TimelineKind};
 
 const DAY: u64 = 86_400;
-/// Days shown in `runs_per_day`.
-pub const DAYS_SHOWN: u64 = 14;
-/// Progress lines shown per running card.
-const PROGRESS_SHOWN: usize = 3;
-
 /// What kind of agent run a ledger entry is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -44,16 +37,12 @@ pub struct LedgerEntry {
     pub secs: u64,
 }
 
-/// A card that is running right now, with its latest progress lines.
+/// A card that is running right now, and since when.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunningCard {
     pub card: CardId,
-    pub title: String,
-    pub phase: Phase,
     /// When the current run started, from the timeline.
     pub started_at: Option<u64>,
-    /// The last few progress lines, oldest first.
-    pub progress: Vec<String>,
 }
 
 /// Spend in US dollars. Days are the founder's own; this week is the last seven
@@ -65,14 +54,7 @@ pub struct Spend {
     pub total: f64,
 }
 
-/// Seconds a card spent in one phase (summed over every visit; the current phase runs to now).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PhaseTime {
-    pub phase: Phase,
-    pub secs: u64,
-}
-
-/// What one card cost and how long it took.
+/// What one card cost.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CardActivity {
     pub card: CardId,
@@ -81,16 +63,6 @@ pub struct CardActivity {
     pub cost_usd: f64,
     pub turns: u32,
     /// Finished agent runs (builds and plans).
-    pub agent_runs: u32,
-    pub proving_runs: u32,
-    pub phase_secs: Vec<PhaseTime>,
-}
-
-/// Runs on one day, by the founder's clock.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DayActivity {
-    /// `YYYY-MM-DD`.
-    pub day: String,
     pub agent_runs: u32,
     pub proving_runs: u32,
 }
@@ -102,84 +74,6 @@ pub struct Activity {
     pub spend: Spend,
     /// Cards that spent or ran anything, most expensive first.
     pub cards: Vec<CardActivity>,
-    /// The last 14 days, oldest first, today last.
-    pub runs_per_day: Vec<DayActivity>,
-    /// Checks passed over checks passed or failed, all Proving runs; `None` before any ran.
-    /// Skipped Checks do not count.
-    pub check_pass_rate: Option<f64>,
-    /// The counts behind the rate.
-    #[serde(default)]
-    pub checks_passed: u32,
-    #[serde(default)]
-    pub checks_run: u32,
-    /// Average seconds from capture to Shipped over Ideas and Tickets that shipped.
-    pub avg_inbox_to_shipped_secs: Option<u64>,
-}
-
-/// `YYYY-MM-DD` for a count of days since 1970-01-01 (civil-from-days).
-fn day_label(days: u64) -> String {
-    let z = days as i64 + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = if m <= 2 { y + 1 } else { y };
-    format!("{y:04}-{m:02}-{d:02}")
-}
-
-/// Seconds in each phase of a card, from its timeline, and when it was shipped (if it was).
-/// The card starts in the phase it was first moved out of (Inbox for captured cards) at
-/// `created_at`.
-fn phase_times(state: &BoardState, card: &crate::Card, now: u64) -> (Vec<PhaseTime>, Option<u64>) {
-    let moves: Vec<(u64, Phase, Phase)> = state
-        .timelines
-        .get(&card.id)
-        .map(|t| {
-            t.iter()
-                .filter_map(|e| match &e.kind {
-                    TimelineKind::Moved { from, to, .. } => Some((e.at, from.clone(), to.clone())),
-                    _ => None,
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    let mut secs: BTreeMap<Phase, u64> = BTreeMap::new();
-    let mut phases: Vec<Phase> = vec![];
-    let mut add = |phase: Phase, from: u64, to: u64| {
-        if !phases.contains(&phase) {
-            phases.push(phase.clone());
-        }
-        *secs.entry(phase).or_default() += to.saturating_sub(from);
-    };
-    let mut at = card.created_at;
-    let mut shipped_at = None;
-    match moves.first() {
-        None => {
-            if !card.phase.is_done() {
-                add(card.phase.clone(), at, now);
-            }
-        }
-        Some((_, first_from, _)) => {
-            let mut current = first_from.clone();
-            for (t, _, to) in &moves {
-                add(current, at, *t);
-                at = *t;
-                current = to.clone();
-                if to.is_done() {
-                    shipped_at = Some(*t);
-                }
-            }
-            if !current.is_done() {
-                add(current, at, now);
-            }
-        }
-    }
-    let out = phases.into_iter().map(|p| PhaseTime { secs: secs[&p], phase: p }).collect();
-    (out, shipped_at)
 }
 
 impl Engine {
@@ -194,7 +88,7 @@ impl Engine {
         next.ledger.push(LedgerEntry { card, at, kind, cost_usd: cost_usd.max(0.0), turns, secs: at.saturating_sub(started) });
     }
 
-    /// Spend, runs, time per phase and pass rates over the whole board, at the clock's now.
+    /// What is running and what the whole board spent, at the clock's now.
     pub fn activity(&self) -> Activity {
         let state = &self.state;
         let now = self.ports.clock.now_unix();
@@ -207,21 +101,13 @@ impl Engine {
         let running = cards()
             .filter(|c| c.status == Status::Running)
             .map(|c| {
-                let progress = state.runs.get(&c.id).map(|r| r.progress.as_slice()).unwrap_or(&[]);
-                let skip = progress.len().saturating_sub(PROGRESS_SHOWN);
                 let started_at = state.timelines.get(&c.id).and_then(|t| {
                     t.iter()
                         .rev()
                         .find(|e| matches!(e.kind, TimelineKind::RunStarted | TimelineKind::ProvingStarted))
                         .map(|e| e.at)
                 });
-                RunningCard {
-                    card: c.id,
-                    title: c.title.clone(),
-                    phase: c.phase.clone(),
-                    started_at,
-                    progress: progress[skip..].to_vec(),
-                }
+                RunningCard { card: c.id, started_at }
             })
             .collect();
 
@@ -254,7 +140,6 @@ impl Engine {
             if entries.is_empty() && cost_usd == 0.0 && proving_runs == 0 {
                 continue;
             }
-            let (phase_secs, _) = phase_times(state, c, now);
             per_card.push(CardActivity {
                 card: c.id,
                 title: c.title.clone(),
@@ -263,7 +148,6 @@ impl Engine {
                 turns,
                 agent_runs: entries.len() as u32,
                 proving_runs,
-                phase_secs,
             });
         }
         spend.total = per_card.iter().map(|c| c.cost_usd).sum();
@@ -271,40 +155,6 @@ impl Engine {
             b.cost_usd.partial_cmp(&a.cost_usd).unwrap_or(std::cmp::Ordering::Equal).then(a.card.cmp(&b.card))
         });
 
-        let runs_per_day = (0..DAYS_SHOWN)
-            .map(|i| {
-                let day = today.saturating_sub(DAYS_SHOWN - 1 - i);
-                DayActivity {
-                    day: day_label(day),
-                    agent_runs: state.ledger.iter().filter(|e| day_of(e.at) == day).count() as u32,
-                    proving_runs: state
-                        .proving
-                        .iter()
-                        
-                        .flat_map(|(_, p)| p.runs.iter())
-                        .filter(|r| day_of(r.at) == day)
-                        .count() as u32,
-                }
-            })
-            .collect();
-
-        let (mut passed, mut failed) = (0u32, 0u32);
-        for check in state.proving.iter().flat_map(|(_, p)| p.runs.iter()).flat_map(|r| r.checks.iter()) {
-            match check.status {
-                ResultStatus::Passed => passed += 1,
-                ResultStatus::Failed => failed += 1,
-                ResultStatus::Skipped => {}
-            }
-        }
-        let check_pass_rate = (passed + failed > 0).then(|| passed as f64 / (passed + failed) as f64);
-
-        let durations: Vec<u64> = cards()
-            .filter(|c| matches!(c.kind, CardKind::Idea | CardKind::Ticket))
-            .filter_map(|c| phase_times(state, c, now).1.map(|s| s.saturating_sub(c.created_at)))
-            .collect();
-        let avg_inbox_to_shipped_secs =
-            (!durations.is_empty()).then(|| durations.iter().sum::<u64>() / durations.len() as u64);
-
-        Activity { running, spend, cards: per_card, runs_per_day, check_pass_rate, checks_passed: passed, checks_run: passed + failed, avg_inbox_to_shipped_secs }
+        Activity { running, spend, cards: per_card }
     }
 }

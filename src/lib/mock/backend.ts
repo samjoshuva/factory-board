@@ -5,8 +5,6 @@ import planTicket from "../../../crates/engine/src/template_skills/software/plan
 import triageBug from "../../../crates/engine/src/template_skills/software/triage-bug/SKILL.md?raw";
 import buildTicket from "../../../crates/engine/src/template_skills/software/build-ticket/SKILL.md?raw";
 import type {
-  DeliveryFigures,
-  StopKind,
   Codebase,
   Activity,
   Question,
@@ -50,7 +48,7 @@ import { readRepoFolder } from "@/lib/repoFolder";
 import { createOrchestrator } from "./orchestrator";
 import { createReadiness } from "./readiness";
 import { createRepos, demoFolderSlug } from "./repos";
-import { issueOrigin, pageOf, seedBoard, sinceOf, stopsOf, type Rec } from "./seed";
+import { issueOrigin, pageOf, seedBoard, sinceOf, type Rec } from "./seed";
 
 /** A stand-in screenshot, drawn from its file name: side and theme change what it shows. */
 async function demoShot(name: string): Promise<number[] | null> {
@@ -461,10 +459,6 @@ export function createMock() {
   const unprovedOf = (r: Rec) => r.criteria.filter((c) => c.state === "pending" || c.state === "unproved");
 
   // --- The Orchestrator (simulated) ---
-  const notice = (r: Rec, reason: string) => needsListeners.forEach((l) => l({ card: r.card.id, reason }));
-  /** What the Orchestrator decided on a card, on that card's timeline. */
-  const did = (r: Rec, text: string) => log(r, { type: "decision" }, text);
-
   /** What stands in the way of overriding a run's failed review, as the engine decides it. */
   const reviewOverrideBar = (r: Rec, run: number): { why: string } | { moveTo: string } | null => {
     const found = r.proving?.runs.find((x) => x.number === run);
@@ -536,36 +530,6 @@ export function createMock() {
   };
 
   // --- Activity, derived from the demo board and its ledger ---
-  const deliveryNow = (days: number | null): DeliveryFigures => {
-    const from = days === null ? 0 : (Math.floor(nowSec() / DAY) - (days - 1)) * DAY;
-    const all = [...recs.values()];
-    const done = all.flatMap((r) => {
-      if (r.card.kind !== "idea" && r.card.kind !== "ticket") return [];
-      const move = [...r.timeline].reverse().find((e) => e.kind.type === "moved");
-      const at = move?.at ?? sinceOf(r);
-      return ph(r.card) === "shipped" && at >= from ? [{ r, at }] : [];
-    });
-    const kinds = new Map<StopKind, { kind: StopKind; count: number; waited_secs: number }>();
-    let stops = 0;
-    for (const s of all.flatMap(stopsOf).filter((s) => s.started >= from)) {
-      const k = kinds.get(s.kind) ?? { kind: s.kind, count: 0, waited_secs: 0 };
-      kinds.set(s.kind, { ...k, count: k.count + 1, waited_secs: k.waited_secs + s.waited_secs });
-      stops += 1;
-    }
-    const cost = ledger.filter((e) => e.at >= from).reduce((n, e) => n + e.cost, 0);
-    const per = (n: number) => (done.length === 0 ? null : n / done.length);
-    return {
-      delivered: done.length,
-      cost_usd: cost,
-      cost_per_delivered_usd: per(cost),
-      avg_secs_to_delivered: per(done.reduce((n, d) => n + (d.at - d.r.card.created_at), 0)),
-      stops_since: Math.min(...all.map((r) => r.card.created_at)),
-      stops,
-      stops_per_delivered: per(stops),
-      kinds: [...kinds.values()].sort((a, b) => b.count - a.count || b.waited_secs - a.waited_secs),
-    };
-  };
-
   const activityNow = (): Activity => {
     const now = nowSec();
     const dayStart = (t: number) => Math.floor(t / DAY) * DAY;
@@ -576,19 +540,9 @@ export function createMock() {
     const mine = new Set(all.map((r) => r.card.id));
     const led = ledger.filter((e) => mine.has(e.card));
     const week = led.filter((e) => e.at >= today0 - 6 * DAY);
-    type Moved = Extract<TimelineKind, { type: "moved" }>;
-
     const cardsAct = all
       .map((r) => {
         const mine = led.filter((e) => e.card === r.card.id);
-        const moves = r.timeline.filter((e) => e.kind.type === "moved");
-        const trail: { phase: string; from: number }[] = [];
-        if (moves.length === 0) trail.push({ phase: r.card.phase, from: r.card.created_at });
-        else {
-          trail.push({ phase: (moves[0].kind as Moved).from, from: r.card.created_at });
-          for (const m of moves) trail.push({ phase: (m.kind as Moved).to, from: m.at });
-        }
-        const phase_secs = trail.map((t, i) => ({ phase: t.phase, secs: Math.max(0, (trail[i + 1]?.from ?? now) - t.from) }));
         return {
           card: r.card.id,
           title: r.card.title,
@@ -597,46 +551,20 @@ export function createMock() {
           turns: mine.reduce((n, e) => n + e.turns, 0),
           agent_runs: mine.length,
           proving_runs: r.proving?.runs.length ?? 0,
-          phase_secs,
         };
       })
       .filter((c) => c.agent_runs > 0 || c.proving_runs > 0)
       .sort((a, b) => b.cost_usd - a.cost_usd);
-
-    const runs_per_day = Array.from({ length: 14 }, (_, i) => {
-      const start = today0 - (13 - i) * DAY;
-      const inDay = (t: number) => t >= start && t < start + DAY;
-      return {
-        day: new Date(start * 1000).toISOString().slice(0, 10),
-        agent_runs: led.filter((e) => inDay(e.at)).length,
-        proving_runs: all.reduce((n, r) => n + (r.proving?.runs.filter((x) => inDay(x.at)).length ?? 0), 0),
-      };
-    });
-
-    const results = all.flatMap((r) => r.proving?.runs.flatMap((x) => x.checks) ?? []).filter((c) => c.status !== "skipped");
-    const shipped = all.filter((r) => ph(r.card) === "shipped" && (r.card.kind === "idea" || r.card.kind === "ticket"));
-    const spans = shipped.flatMap((r) => {
-      const end = [...r.timeline].reverse().find((e) => e.kind.type === "pull_request_merged")?.at;
-      return end ? [end - r.card.created_at] : [];
-    });
 
     return clone({
       running: all
         .filter((r) => r.card.status === "running")
         .map((r) => ({
           card: r.card.id,
-          title: r.card.title,
-          phase: r.card.phase,
           started_at: [...r.timeline].reverse().find((e) => e.kind.type === "run_started" || e.kind.type === "proving_started")?.at ?? null,
-          progress: r.timeline.filter((e) => e.kind.type === "run_progress").slice(-3).map((e) => e.text),
         })),
       spend: { today: sum(led.filter((e) => e.at >= today0)), this_week: sum(week), total: sum(led) },
       cards: cardsAct,
-      runs_per_day,
-      checks_passed: results.filter((c) => c.status === "passed").length,
-      checks_run: results.length,
-      check_pass_rate: results.length === 0 ? null : results.filter((c) => c.status === "passed").length / results.length,
-      avg_inbox_to_shipped_secs: spans.length === 0 ? null : spans.reduce((n, x) => n + x, 0) / spans.length,
     });
   };
 
@@ -1170,7 +1098,6 @@ export function createMock() {
         const hits = codebaseList.filter((c) => words.includes(c.name.toLowerCase()));
         if (hits.length === 1) planCodebase.set(q.card, { folder: hits[0].folder, reason: `You answered: ${q.answer}`, question: q.id });
       }
-      const r = get(q.card);
       orchestrator.hear();
       return delay(undefined);
     },
@@ -1906,7 +1833,6 @@ export function createMock() {
     repos,
     orchestrator,
     activity: async () => (broken ? fail() : delay(activityNow(), 80)),
-    deliveryFigures: async (days: number | null) => (broken ? fail() : delay(deliveryNow(days), 80)),
     onNeedsYou: (cb: (n: NeedsYou) => void) => {
       needsListeners.add(cb);
       return () => void needsListeners.delete(cb);

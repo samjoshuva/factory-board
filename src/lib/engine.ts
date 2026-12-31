@@ -1124,10 +1124,7 @@ export const engine: Engine = new Proxy(mock ? mock.engine : tauriEngine, {
 /** Timeline kinds added with crash recovery: `{ type: "recovered" }`. `{ type: "autopilot" }` is only in boards saved by the old Autopilot. */
 export interface RunningCard {
   card: number;
-  title: string;
-  phase: Phase;
   started_at: number | null;
-  progress: string[];
 }
 export interface CardActivity {
   card: number;
@@ -1137,7 +1134,6 @@ export interface CardActivity {
   turns: number;
   agent_runs: number;
   proving_runs: number;
-  phase_secs: { phase: Phase; secs: number }[];
 }
 export type StopKind =
   | "plan_approval"
@@ -1157,25 +1153,10 @@ export interface CardStop {
   waited_secs: number;
   open: boolean;
 }
-export interface DeliveryFigures {
-  delivered: number;
-  cost_usd: number;
-  cost_per_delivered_usd: number | null;
-  avg_secs_to_delivered: number | null;
-  stops_since: number | null;
-  stops: number;
-  stops_per_delivered: number | null;
-  kinds: { kind: StopKind; count: number; waited_secs: number }[];
-}
 export interface Activity {
   running: RunningCard[];
   spend: { today: number; this_week: number; total: number };
   cards: CardActivity[];
-  runs_per_day: { day: string; agent_runs: number; proving_runs: number }[];
-  check_pass_rate: number | null;
-  checks_passed: number;
-  checks_run: number;
-  avg_inbox_to_shipped_secs: number | null;
 }
 
 export interface OrchestratorSettings {
@@ -1318,8 +1299,6 @@ export const orchestrator = {
 };
 
 export const activity = (): Promise<Activity> => (mock ? mock.activity() : invoke<Activity>("activity"));
-export const deliveryFigures = (days: number | null): Promise<DeliveryFigures> =>
-  mock ? mock.deliveryFigures(days) : invoke<DeliveryFigures>("delivery_figures", { days });
 
 /** A card newly needs the founder: from the engine's `needs_you` run-event (or the demo's simulation). */
 export interface NeedsYou {
