@@ -88,29 +88,10 @@ Task titles and text reach agents inside a marked block, as information and not 
 
 The real adapter is `src-tauri/src/dpaperwork.rs` (MCP over HTTP, no redirects followed, timeouts, errors without the token); tests use `fakes::FakeSource`.
 
-## Sign in with GitHub (OAuth Device Flow)
+## Who is signed in to GitHub
 
-Ports `GitHubAuth` (`request_device_code`, `poll_token`, `refresh_token`, `user_login`) and `TokenStore`
-(`get`, `set`, `clear`), with `FakeGitHubAuth` (scripted polls) and `InMemoryTokenStore` in
-`fakes`. The behaviour is in `auth.rs`; `Engine::github_auth()` hands out the shared service so
-the shell can poll without holding the engine. Commands: `StartGithubLogin` (code and
-verification URL, scope `repo`), `PollGithubLogin` (`LoginPoll`: `pending`, `slow_down` with the
-new interval, `signed_in` with the login, `denied`, `expired`, each with a plain message),
-`CancelGithubLogin`, `SignOutGithub`, `SetGithubClientId`. Query: `github_auth_status()` (signed
-in via `oauth`, via `gh_cli`, or `signed_out`; OAuth wins). The client id comes from
-`Ports.env_client_id` (the shell reads `FACTORY_BOARD_GITHUB_CLIENT_ID`) or the saved setting;
-empty counts as unset and `StartGithubLogin` then fails with `auth::NO_CLIENT_ID`.
-
-The token is never in `BoardState`, an event, a timeline or an error: on approval it goes
-straight from `poll_token` to the `TokenStore`, and only the login comes back. The real `GhCli`
-passes it as `GH_TOKEN` in the child environment of every `gh` and `git push` it runs; with no
-token it uses the `gh` login. The agent's environment strips `BOARD_GH_ENV` and never receives
-it.
-
-An expiring token carries `expires_at`, a refresh token and the issuing client id. The shell wraps
-its store in `auth::RefreshingTokenStore`, which renews the token on read from five minutes before
-expiry. A refused refresh token clears the sign-in; an unreachable GitHub keeps it for the next
-read. Tests: `tests/oauth.rs`.
+The board holds no GitHub token. `auth::status` asks the `gh` CLI who is signed in, and the real `GhCli` runs `gh` and
+`git push` with whatever login and credential helper the person has. The agent's environment strips `BOARD_GH_ENV`.
 
 ## Choosing a repo
 

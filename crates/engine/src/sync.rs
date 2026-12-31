@@ -109,7 +109,7 @@ fn plain_error(e: &EngineError) -> String {
     let text = e.to_string();
     let lower = text.to_lowercase();
     if sign_in_refused(&text) {
-        "GitHub sign-in is not working. Sign in again, then retry.".to_string()
+        "GitHub sign-in is not working. Run `gh auth login` in a terminal, then retry.".to_string()
     } else if lower.contains("rate limit") {
         format!("GitHub is rate limiting the board. Wait a few minutes, then retry. ({text})")
     } else if lower.contains("404") || lower.contains("not found") {

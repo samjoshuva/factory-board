@@ -74,11 +74,9 @@ To use a different folder later, open **Settings** and press **Choose a folder**
 ## Connect a GitHub repo
 
 1. Open **Settings** and press **Choose a repo**.
-2. Sign in. If you already ran `gh auth login`, Factory uses that.
+2. Sign in: install the [GitHub CLI](https://cli.github.com), run `gh auth login` in a terminal and let it sign in Git too. If you already did, Factory uses that.
 3. Pick a repo from the list. You need write access to it.
 4. Use a copy already on your computer, press **Choose folder...** to find one, or let Factory make a new copy.
-
-**Sign in with GitHub** is a second way to sign in, without the GitHub CLI login. It asks for a Client ID from an OAuth App you create on GitHub. In GitHub, go to **Settings**, **Developer settings**, **OAuth Apps**, make one, tick **Enable Device Flow**, and paste its Client ID into Factory. The GitHub CLI must still be installed.
 
 ## Change how you work later
 

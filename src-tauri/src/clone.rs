@@ -45,26 +45,18 @@ pub fn parse_progress(line: &str) -> Option<(String, u8)> {
     (rest.contains('%') && pct <= 100).then(|| (stage.trim().to_string(), pct))
 }
 
-fn redact(text: &str, token: Option<&str>) -> String {
-    match token {
-        Some(t) if !t.is_empty() => text.replace(t, "***"),
-        _ => text.to_string(),
-    }
-}
-
 /// Plain words for the last thing git or gh said.
-pub fn plain_failure(stderr: &str, token: Option<&str>) -> String {
+pub fn plain_failure(stderr: &str) -> String {
     let last = stderr
         .split(['\r', '\n'])
         .map(str::trim)
         .rfind(|l| !l.is_empty() && parse_progress(l).is_none() && !l.starts_with("Cloning into"))
         .unwrap_or("");
-    let last = redact(last, token);
     let lower = last.to_lowercase();
     if lower.contains("not found") || lower.contains("could not read from remote") || lower.contains("repository not found") {
         "GitHub could not find this repo, or your sign-in cannot see it. Check that you are signed in as the right account.".to_string()
     } else if lower.contains("authentication") || lower.contains("bad credentials") || lower.contains("auth login") {
-        "GitHub did not accept your sign-in. Sign in with GitHub again, then retry.".to_string()
+        "GitHub did not accept your sign-in. Run `gh auth login` in a terminal, then retry.".to_string()
     } else if lower.contains("could not resolve host") || lower.contains("unable to access") {
         "Could not reach GitHub. Check your internet connection, then retry.".to_string()
     } else if last.is_empty() {
@@ -110,14 +102,10 @@ impl CloneJob {
 pub fn run_clone(
     full_name: &str,
     dest: &Path,
-    token: Option<&str>,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(&str, Option<u8>),
 ) -> Result<(), String> {
     let mut cmd = Command::new("gh");
-    if let Some(t) = token {
-        cmd.env("GH_TOKEN", t);
-    }
     // Never wait for a prompt nobody can see.
     cmd.env("GIT_TERMINAL_PROMPT", "0");
     cmd.args(["repo", "clone", full_name])
@@ -184,7 +172,7 @@ pub fn run_clone(
         Ok(())
     } else {
         let _ = std::fs::remove_dir_all(dest);
-        Err(plain_failure(&all, token))
+        Err(plain_failure(&all))
     }
 }
 
@@ -224,13 +212,12 @@ mod tests {
     }
 
     #[test]
-    fn failures_are_plain_and_never_carry_the_token() {
-        let said = "Cloning into 'x'...\nfatal: could not read Password for 'https://gho_secret@github.com'\nremote: Repository not found.\n";
-        let msg = plain_failure(said, Some("gho_secret"));
-        assert!(msg.contains("could not find this repo"), "{msg}");
-        let other = plain_failure("fatal: weird gho_secret problem", Some("gho_secret"));
-        assert!(!other.contains("gho_secret") && other.contains("***"), "{other}");
-        assert!(plain_failure("", None).contains("did not finish"));
+    fn failures_are_plain() {
+        let said = "Cloning into 'x'...
+remote: Repository not found.
+";
+        assert!(plain_failure(said).contains("could not find this repo"));
+        assert!(plain_failure("").contains("did not finish"));
     }
 
     #[test]

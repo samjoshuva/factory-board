@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { githubAuth, type GithubAuthStatus } from "@/lib/engine";
 
 // One shared copy of "who the board acts as on GitHub", so the connect dialog and the sidebar
-// chip tooltip always agree. `refreshGithubAuth` re-reads it after a sign-in or sign-out.
+// chip tooltip always agree. `refreshGithubAuth` re-reads it after a sign-in.
 let current: GithubAuthStatus | null = null;
 const listeners = new Set<(s: GithubAuthStatus | null) => void>();
 
@@ -14,11 +14,6 @@ export async function refreshGithubAuth(): Promise<GithubAuthStatus | null> {
   }
   listeners.forEach((l) => l(current));
   return current;
-}
-
-export function setGithubAuth(status: GithubAuthStatus) {
-  current = status;
-  listeners.forEach((l) => l(current));
 }
 
 /** The GitHub sign-in status; `null` while loading or when it could not be read. */

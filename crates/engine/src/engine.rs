@@ -30,16 +30,10 @@ pub struct Ports {
     pub browser: Arc<dyn crate::ports::Browser>,
     /// The folders a Project without Git gives its Cards.
     pub folders: Arc<dyn crate::ports::CardFolders>,
-    /// GitHub OAuth Device Flow (Sign in with GitHub).
-    pub auth: Arc<dyn crate::ports::GitHubAuth>,
-    /// Where the OAuth token is kept. Only the shell's adapters and the auth service touch it.
-    pub tokens: Arc<dyn crate::ports::TokenStore>,
     /// Where the secrets delivery commands need are kept (the OS keychain).
     pub secrets: Arc<dyn crate::ports::SecretStore>,
     /// Opens a Source other than the code host's issues (dpaperwork).
     pub sources: Arc<dyn crate::ports::SourceConnector>,
-    /// The OAuth App client id from `FACTORY_BOARD_GITHUB_CLIENT_ID`, read by the shell.
-    pub env_client_id: Option<String>,
     /// What a Project does about Readiness when its file says nothing: the app holds a Card for
     /// what is not ready (`Hold`), and the fakes hold nothing, so a test asks for it.
     pub before_build: crate::config::BeforeBuild,
@@ -73,7 +67,6 @@ pub struct Engine {
     pub(crate) readiness_stopped: bool,
     /// The try that is running: when it began, its stop flag and where it is at.
     pub(crate) trying: Option<(u64, std::sync::Arc<std::sync::atomic::AtomicBool>, std::sync::Arc<crate::readiness::TryProgress>)>,
-    auth: Arc<crate::auth::GithubAuthService>,
     /// The project folder the last command named, for reading the blueprint file when no command
     /// is at hand (a sync). Not saved.
     pub(crate) project_folder: Option<String>,
@@ -89,20 +82,12 @@ impl Engine {
         let state = ports.store.load()?;
         // Cards already waiting for the founder are old news; ones recovery fails now are new.
         let notified = crate::recovery::attention(&state);
-        let auth = Arc::new(crate::auth::GithubAuthService::new(
-            ports.auth.clone(),
-            ports.tokens.clone(),
-            ports.github.clone(),
-            ports.clock.clone(),
-            ports.env_client_id.clone(),
-            state.github.client_id.clone(),
-        ));
         // Its Blueprints are read from the folder, so a restart must know it before any command does.
         // The Orchestrator works without anyone opening the Project, so its checkout counts as known:
         // otherwise its Cards would start on the Blueprint as saved and not as the file has it now.
         let project_folder = state.project.as_ref().map(|p| p.folder.clone()).or_else(|| state.orchestrator.repo.clone());
         let mut engine =
-            Self { ports, state, proof_runners: crate::proving::builtin_runners(), connected: false, notified, auth, project_folder, factory_home: None, workers: Default::default(), sending_pr: Default::default(), readiness_running: false, merging: Default::default(), readiness_stopped: false, trying: None, opened: Default::default() };
+            Self { ports, state, proof_runners: crate::proving::builtin_runners(), connected: false, notified, project_folder, factory_home: None, workers: Default::default(), sending_pr: Default::default(), readiness_running: false, merging: Default::default(), readiness_stopped: false, trying: None, opened: Default::default() };
         // A board saved before cards recorded their Blueprint is brought up to date here; it is
         // written back with the next change.
         let mut migrated = engine.state.clone();
@@ -115,15 +100,9 @@ impl Engine {
         Ok(engine)
     }
 
-    /// The sign-in service. Shared, so the shell can poll GitHub without holding the engine
-    /// (a network call under the engine lock would freeze the board).
-    pub fn github_auth(&self) -> Arc<crate::auth::GithubAuthService> {
-        self.auth.clone()
-    }
-
-    /// Who the board acts as on GitHub: the OAuth token when there is one, else the gh login.
+    /// Who the board acts as on GitHub.
     pub fn github_auth_status(&self) -> crate::auth::GithubAuthStatus {
-        self.auth.status()
+        crate::auth::status(self.ports.github.as_ref())
     }
 
     /// The repos the founder can pick to connect, filtered by `query`. Read-only; no command.
@@ -829,21 +808,6 @@ impl Engine {
         emit: &mut dyn FnMut(&Event),
     ) -> Result<Vec<Event>, EngineError> {
         match command {
-            // Sign-in commands change no board state: they only talk to the auth service.
-            Command::StartGithubLogin => {
-                return Ok(vec![Event::GithubLoginStarted { login: self.auth.start()? }]);
-            }
-            Command::PollGithubLogin => {
-                return Ok(vec![Event::GithubLoginPolled { poll: self.auth.poll()? }]);
-            }
-            Command::CancelGithubLogin => {
-                self.auth.cancel();
-                return Ok(vec![]);
-            }
-            Command::SignOutGithub => {
-                self.auth.sign_out()?;
-                return Ok(vec![Event::GithubSignedOut]);
-            }
             Command::StartRun { card, repo, prompt } => {
                 return self.run_blocking(card, &repo, prompt, false, false, emit);
             }
@@ -1343,12 +1307,6 @@ impl Engine {
                 next.project = Some(crate::ProjectFolder { folder: folder.clone(), git });
                 Ok(vec![Event::FolderConnected { folder, git }])
             }
-            Command::SetGithubClientId { client_id } => {
-                let id = Some(client_id.trim().to_string()).filter(|s| !s.is_empty());
-                next.github.client_id = id.clone();
-                self.auth.set_saved_client_id(id.clone());
-                Ok(vec![Event::GithubClientIdSaved { saved: id.is_some() }])
-            }
             Command::SetImportFilter { filter } => self.set_import_filter(next, filter),
             Command::SetSourceContext { on } => self.set_source_context(next, on),
             Command::SuggestRule { card, statement } => self.suggest_rule(next, card, &statement),
@@ -1457,11 +1415,6 @@ impl Engine {
                 }
                 Ok(vec![])
             }
-            // Answered in `dispatch_inner` before any state is cloned.
-            Command::StartGithubLogin
-            | Command::PollGithubLogin
-            | Command::CancelGithubLogin
-            | Command::SignOutGithub => Ok(vec![]),
         }
     }
 

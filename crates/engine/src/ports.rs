@@ -459,7 +459,7 @@ pub struct WorktreeInfo {
 
 /// Shown when GitHub has no login for the board. Both the real adapter and the fake use it.
 pub const NOT_SIGNED_IN: &str =
-    "Not signed in to GitHub. Use Sign in with GitHub in the connect dialog, or run `gh auth login` in a terminal, then connect again.";
+    "Not signed in to GitHub. Run `gh auth login` in a terminal, then connect again.";
 
 /// One issue as GitHub reports it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -816,108 +816,6 @@ impl RunFolder {
 /// [`crate::Engine::proof_file`].
 pub fn proof_link(card: CardId, run: u32, name: &str) -> String {
     format!("proof/card-{card}/run-{run}/{name}")
-}
-
-/// What the sign-in service returns when the board asks to sign a founder in (OAuth Device
-/// Flow, RFC 8628).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DeviceCode {
-    /// The one-time code the founder types on the verification page.
-    pub user_code: String,
-    /// Where they type it (`https://github.com/login/device`).
-    pub verification_uri: String,
-    /// Secret half of the pair: only the engine holds it; it never reaches the UI.
-    pub device_code: String,
-    /// Seconds to wait between polls.
-    pub interval: u64,
-    /// Seconds until the code stops working.
-    pub expires_in: u64,
-}
-
-/// One poll of the token endpoint.
-#[derive(Clone, PartialEq, Eq)]
-pub enum TokenPoll {
-    /// `authorization_pending`: the founder has not approved yet.
-    Pending,
-    /// `slow_down`: poll less often. `interval` is the new interval when the server gave one.
-    SlowDown { interval: Option<u64> },
-    /// Approved: the access token, with its refresh token when it expires.
-    Token(TokenGrant),
-    /// `access_denied`: the founder said no.
-    Denied,
-    /// `expired_token`: the code ran out.
-    Expired,
-}
-
-impl std::fmt::Debug for TokenPoll {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Pending => write!(f, "Pending"),
-            Self::SlowDown { interval } => write!(f, "SlowDown({interval:?})"),
-            Self::Token(_) => write!(f, "Token(..)"),
-            Self::Denied => write!(f, "Denied"),
-            Self::Expired => write!(f, "Expired"),
-        }
-    }
-}
-
-/// What GitHub hands out on approval or refresh. The last three are set only for expiring
-/// tokens. Times are seconds from now.
-#[derive(Clone, Default, PartialEq, Eq)]
-pub struct TokenGrant {
-    pub token: String,
-    pub expires_in: Option<u64>,
-    pub refresh_token: Option<String>,
-}
-
-/// A grant that never expires.
-impl From<&str> for TokenGrant {
-    fn from(token: &str) -> Self {
-        Self { token: token.to_string(), ..Self::default() }
-    }
-}
-
-/// The OAuth Device Flow of the founder's own OAuth App. A desktop app cannot keep a client
-/// secret, and this flow needs none: only the public client id. Errors carry plain text and
-/// never a token.
-pub trait GitHubAuth: Send + Sync {
-    fn request_device_code(&self, client_id: &str, scope: &str) -> Result<DeviceCode, EngineError>;
-    fn poll_token(&self, client_id: &str, device_code: &str) -> Result<TokenPoll, EngineError>;
-    /// Swap a refresh token for a new grant. A device flow token needs no client secret.
-    /// `None` means GitHub refused the refresh token, so only a new sign-in will help; an
-    /// error means the question could not be asked, so it is worth trying again.
-    fn refresh_token(&self, client_id: &str, refresh_token: &str) -> Result<Option<TokenGrant>, EngineError>;
-    /// The login (`octocat`) the token belongs to.
-    fn user_login(&self, token: &str) -> Result<String, EngineError>;
-}
-
-/// The founder's OAuth credential: the token and the login it belongs to.
-#[derive(Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct StoredToken {
-    pub token: String,
-    pub login: String,
-    /// Unix time the token stops working; `None` for a token that does not expire.
-    #[serde(default)]
-    pub expires_at: Option<u64>,
-    #[serde(default)]
-    pub refresh_token: Option<String>,
-    /// The client id that issued the token; a refresh must use the same one.
-    #[serde(default)]
-    pub client_id: Option<String>,
-}
-
-impl std::fmt::Debug for StoredToken {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "StoredToken {{ login: {:?}, token: .. }}", self.login)
-    }
-}
-
-/// The only place the OAuth token lives (the macOS Keychain in the app). It is never put in
-/// the board state, an event, a timeline entry, a log or an error.
-pub trait TokenStore: Send + Sync {
-    fn get(&self) -> Result<Option<StoredToken>, EngineError>;
-    fn set(&self, token: &StoredToken) -> Result<(), EngineError>;
-    fn clear(&self) -> Result<(), EngineError>;
 }
 
 /// Where the secrets a Blueprint's delivery commands need are kept: the operating system's

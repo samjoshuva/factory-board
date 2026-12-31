@@ -1350,10 +1350,6 @@ pub struct GithubSync {
     /// optional repo that holds only issues. Empty: the connected `repo` alone, as before.
     #[serde(default)]
     pub issue_repos: Vec<String>,
-    /// The OAuth App's client id, saved from the connect dialog. A public value, not a secret.
-    /// (The OAuth token itself is never here: it lives only in the token store.)
-    #[serde(default)]
-    pub client_id: Option<String>,
     /// Which issues become cards (see `sync.rs`). Default: only those labelled `inbox`.
     #[serde(default)]
     pub import_filter: crate::sync::ImportFilter,
@@ -1797,16 +1793,6 @@ pub enum Command {
     /// Ship the approved proposals for one project: one card carries the change, an agent run
     /// in a worktree makes it, then it goes through Proving and one pull request like any card.
     ShipApprovedProposals { retro: CardId, repo: String },
-    /// Start Sign in with GitHub (OAuth Device Flow): ask GitHub for a one-time code.
-    StartGithubLogin,
-    /// Poll the sign-in once. On approval the token goes to the token store, never to the board.
-    PollGithubLogin,
-    /// Forget a sign-in under way.
-    CancelGithubLogin,
-    /// Remove the OAuth token. The gh login, if any, is untouched.
-    SignOutGithub,
-    /// Save the OAuth App's public client id (an empty id clears it).
-    SetGithubClientId { client_id: String },
 }
 
 /// Everything that happened because of a command.
@@ -1925,12 +1911,6 @@ pub enum Event {
     RetroChangesStarted { retro: CardId, ticket: CardId },
     /// A card newly needs the founder: an approval, a failure, a plan, or ready to send to review.
     NeedsYou { card: CardId, reason: String },
-    /// A sign-in started: the code to type on GitHub.
-    GithubLoginStarted { login: crate::auth::LoginStart },
-    /// One poll of a sign-in under way.
-    GithubLoginPolled { poll: crate::auth::LoginPoll },
-    GithubSignedOut,
-    GithubClientIdSaved { saved: bool },
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]

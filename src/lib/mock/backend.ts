@@ -26,8 +26,6 @@ import type {
   SourceAccount,
   SourceChoice,
   Kanban,
-  LoginPoll,
-  LoginStart,
   MorningReview,
   NeedsYou,
   PhaseCommands,
@@ -1716,67 +1714,15 @@ export function createMock() {
     }
   }
 
-  // Sign in with GitHub, simulated: the code stays pending for about five seconds, then succeeds.
-  // `?demo=noclient` has no OAuth App client id, `?demo=denied` and `?demo=expired` end the
-  // sign-in that way, `?demo=signedout` starts with no gh login.
+  // `?demo=signedout` and `?demo=noagent` start with no gh login; it turns up after some seconds.
   const flag = new URLSearchParams(location.search).get("demo");
-  let authVia: GithubAuthStatus["via"] = flag === "signedout" || flag === "noagent" ? "signed_out" : "gh_cli";
-  let authLogin: string | null = flag === "signedout" || flag === "noagent" ? null : "samjoshuva";
-  let clientId = flag === "noclient" ? "" : "demo-client-id";
-  let loginStartedAt: number | null = null;
-  const authStatus = (): GithubAuthStatus => ({
-    via: authVia,
-    login: authLogin,
-    client_id_set: clientId !== "",
-    summary:
-      authVia === "oauth"
-        ? `Signed in as @${authLogin} via OAuth`
-        : authVia === "gh_cli"
-          ? `Signed in as @${authLogin} via the gh CLI`
-          : "Not signed in to GitHub",
-  });
+  const loginAt = flag === "signedout" || flag === "noagent" ? Date.now() + 12_000 : 0;
+  const authStatus = (): GithubAuthStatus =>
+    Date.now() < loginAt
+      ? { via: "signed_out", login: null, summary: "Not signed in to GitHub" }
+      : { via: "gh_cli", login: "samjoshuva", summary: "Signed in as @samjoshuva via the gh CLI" };
   const githubAuth = {
     status: async () => delay(authStatus(), 120),
-    start: async (): Promise<LoginStart> => {
-      if (!clientId) {
-        throw new Error(
-          "Sign in with GitHub needs an OAuth App client id, and none is set. Register an OAuth App with Device Flow enabled (steps in the README, \"Sign in with GitHub\"), then set FACTORY_BOARD_GITHUB_CLIENT_ID or paste the client id here. Connecting with your gh login still works.",
-        );
-      }
-      loginStartedAt = Date.now();
-      return delay({ user_code: "WDJB-MJHT", verification_uri: "https://github.com/login/device", interval: 2, expires_in: flag === "expired" ? 6 : 900 });
-    },
-    poll: async (): Promise<LoginPoll> => {
-      if (loginStartedAt === null) throw new Error("There is no sign-in under way. Start Sign in with GitHub first.");
-      const waited = Date.now() - loginStartedAt;
-      if (flag === "denied" && waited > 4000) {
-        loginStartedAt = null;
-        return delay({ status: "denied", message: "You declined the sign-in on GitHub, so nothing was connected. Try again when you are ready." });
-      }
-      if (flag === "expired" && waited > 5500) {
-        loginStartedAt = null;
-        return delay({ status: "expired", message: "The code ran out before it was approved. Start again to get a new one." });
-      }
-      if (waited > 5000 && flag !== "denied" && flag !== "expired") {
-        loginStartedAt = null;
-        authVia = "oauth";
-        authLogin = "samjoshuva";
-        return delay({ status: "signed_in", login: "samjoshuva" });
-      }
-      return delay({ status: "pending", interval: 2 }, 60);
-    },
-    cancel: async () => {
-      loginStartedAt = null;
-    },
-    signOut: async (): Promise<GithubAuthStatus> => {
-      authVia = flag === "signedout" || flag === "noagent" ? "signed_out" : "gh_cli";
-      authLogin = flag === "signedout" || flag === "noagent" ? null : "samjoshuva";
-      return delay(authStatus());
-    },
-    setClientId: async (id: string) => {
-      clientId = id.trim();
-      return delay(undefined);
-    },
     openInBrowser: async (url: string) => {
       window.open(url, "_blank", "noopener,noreferrer");
     },
@@ -1987,7 +1933,7 @@ export function createMock() {
     syncRepo = repo;
     pushSync();
   };
-  const repos = createRepos(flag, () => authVia !== "signed_out");
+  const repos = createRepos(flag, () => authStatus().via !== "signed_out");
 
   const orchestrator = createOrchestrator(() => {
     const r = [...recs.values()].find((c) => c.card.phase === "Inbox" && c.card.kind === "ticket") ?? [...recs.values()][0];

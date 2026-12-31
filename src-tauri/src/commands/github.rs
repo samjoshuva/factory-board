@@ -1,15 +1,13 @@
-//! Sign in with GitHub, the repo picker, local clones and cloning.
+//! Who is signed in to GitHub, the repo picker, local clones and cloning.
 
 use std::sync::Arc;
 
-use factory_board_engine::auth::{GithubAuthService, GithubAuthStatus, LoginPoll, LoginStart};
+use factory_board_engine::auth::GithubAuthStatus;
 use factory_board_engine::ports::GitHub;
-use factory_board_engine::{repo_choices, Command, RepoChoice};
+use factory_board_engine::{repo_choices, RepoChoice};
 use tauri::{AppHandle, Emitter, State};
 
 use super::project::{default_clone_parent, home_dir};
-use crate::gh_cli::GhCli;
-use crate::host::AppEngine;
 use crate::{clone, github_slug, local_repos};
 
 /// The repos the founder can choose from, filtered by `query`. Read-only. It makes up to three
@@ -49,7 +47,6 @@ struct CloneProgress {
 #[tauri::command]
 pub async fn clone_repo(
     app: AppHandle,
-    gh: State<'_, Arc<GhCli>>,
     job: State<'_, Arc<clone::CloneJob>>,
     full_name: String,
     dest_parent: Option<String>,
@@ -66,10 +63,9 @@ pub async fn clone_repo(
     let dest = clone::destination(&parent, name)?;
     std::fs::create_dir_all(&parent).map_err(|e| format!("Could not create {}. {e}", parent.display()))?;
     let cancel = job.begin().ok_or("A clone is already running. Wait for it, or cancel it first.")?;
-    let token = gh.token();
     let (job, name_for_events, path) = ((*job).clone(), full_name.clone(), dest.clone());
     let result = tauri::async_runtime::spawn_blocking(move || {
-        let outcome = clone::run_clone(&name_for_events, &path, token.as_deref(), &cancel, &mut |stage, percent| {
+        let outcome = clone::run_clone(&name_for_events, &path, &cancel, &mut |stage, percent| {
             let _ = app.emit(
                 "clone-progress",
                 CloneProgress { full_name: name_for_events.clone(), stage: stage.to_string(), percent },
@@ -89,44 +85,10 @@ pub fn cancel_clone(job: State<Arc<clone::CloneJob>>) -> bool {
     job.cancel()
 }
 
-/// Who the board acts as on GitHub. Answered from the shared auth service, not the engine, so
-/// asking `gh` who it is never holds up the board.
+/// Who the board acts as on GitHub. Asks `gh` without the engine, so it never holds up the board.
 #[tauri::command(async)]
-pub fn github_auth_status(auth: State<Arc<GithubAuthService>>) -> GithubAuthStatus {
-    auth.status()
-}
-
-/// Start Sign in with GitHub: returns the one-time code to type on GitHub.
-#[tauri::command(async)]
-pub fn github_login_start(auth: State<Arc<GithubAuthService>>) -> Result<LoginStart, String> {
-    auth.start().map_err(|e| e.to_string())
-}
-
-/// Poll the sign-in once. The network call happens here, outside the engine lock.
-#[tauri::command(async)]
-pub fn github_login_poll(auth: State<Arc<GithubAuthService>>) -> Result<LoginPoll, String> {
-    auth.poll().map_err(|e| e.to_string())
-}
-
-#[tauri::command(async)]
-pub fn github_login_cancel(auth: State<Arc<GithubAuthService>>) {
-    auth.cancel();
-}
-
-/// Remove the OAuth token from the Keychain. The gh login is untouched.
-#[tauri::command(async)]
-pub fn github_sign_out(auth: State<Arc<GithubAuthService>>) -> Result<GithubAuthStatus, String> {
-    auth.sign_out().map_err(|e| e.to_string())?;
-    Ok(auth.status())
-}
-
-/// Save the OAuth App's public client id (empty clears it).
-#[tauri::command(async)]
-pub fn set_github_client_id(engine: State<AppEngine>, client_id: String) -> Result<(), String> {
-    engine.lock()
-        .dispatch(Command::SetGithubClientId { client_id })
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+pub fn github_auth_status(github: State<Arc<dyn GitHub>>) -> GithubAuthStatus {
+    factory_board_engine::auth::status(github.inner().as_ref())
 }
 
 /// Start Sign in with dpaperwork: ask the host for a code, and open the page where it is approved.

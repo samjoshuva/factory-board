@@ -20,7 +20,6 @@ mod keychain;
 mod local_repos;
 #[cfg(unix)]
 mod login_path;
-mod oauth_http;
 mod process_tree;
 mod orchestrator;
 mod platform;
@@ -73,23 +72,11 @@ pub fn run() {
             let dir = app.path().app_data_dir()?;
             let mut ports = Fakes::new().ports(0);
             ports.before_build = factory_board_engine::config::BeforeBuild::Hold;
-            // The OAuth token lives only in the Keychain; the gh adapter reads it per command.
-            // An expiring token is renewed as it is read.
-            ports.auth = Arc::new(oauth_http::HttpGitHubAuth::default());
-            let tokens: Arc<dyn factory_board_engine::ports::TokenStore> =
-                Arc::new(factory_board_engine::auth::RefreshingTokenStore::new(
-                    Arc::new(keychain::KeychainTokenStore::new()),
-                    ports.auth.clone(),
-                    Arc::new(SystemClock),
-                ));
-            ports.tokens = tokens.clone();
-            // Delivery secrets live only in the Keychain too.
+            // Delivery secrets live only in the Keychain.
             ports.secrets = Arc::new(keychain::KeychainSecretStore);
             ports.sources = Arc::new(dpaperwork::Dpaperwork::default());
-            ports.env_client_id = std::env::var(factory_board_engine::auth::CLIENT_ID_ENV).ok();
-            let gh = Arc::new(GhCli::new(LocalIssues::new(dir.join("issue-counter")), tokens));
-            ports.github = gh.clone();
-            app.manage(gh);
+            ports.github = Arc::new(GhCli::new(LocalIssues::new(dir.join("issue-counter"))));
+            std::thread::spawn(keychain::forget_github_token);
             app.manage(Arc::new(clone::CloneJob::default()));
             ports.repo = Arc::new(repo_files::FsRepoFiles);
             ports.installed = Arc::new(installed_skills::FsInstalledSkills::new());
@@ -108,7 +95,6 @@ pub fn run() {
             // Each Factory's board is saved on its own; a `board.json` from before is read once.
             let mut factories = Factories::new(ports, Arc::new(FileFactoryStore::new(dir.clone())))?;
             let engine = factories.engine_mut();
-            app.manage(engine.github_auth());
             app.manage(Arc::new(factory_board_engine::sign_in::SourceSignInService::new(
                 Arc::new(dpaperwork_sign_in::HttpSourceSignIn::default()),
                 Arc::new(keychain::KeychainSecretStore),
@@ -223,11 +209,6 @@ pub fn run() {
             commands::github::clone_repo,
             commands::github::cancel_clone,
             commands::github::github_auth_status,
-            commands::github::github_login_start,
-            commands::github::github_login_poll,
-            commands::github::github_login_cancel,
-            commands::github::github_sign_out,
-            commands::github::set_github_client_id,
             commands::browser::browser_status,
             commands::browser::install_browser,
             commands::readiness::project_readiness,
