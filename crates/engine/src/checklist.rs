@@ -1,10 +1,9 @@
 //! A step's `check` lines: one agent that did not do the work reads it and answers line by line.
 //!
-//! The last step that builds a pull request is checked in Checks, as part of a Proving run, where
-//! a person may override a failed line with a note. Any other step is checked as soon as its agent
-//! finishes: done, the card moves on; not done, the same session is told what is missing, up to
-//! the project's retry limit. Either way the agent, its question and its answer are the same, and
-//! a line only a person can meet stops the card and asks them.
+//! Only a step whose work does not go through Checks: the lines of the last step that builds a pull
+//! request are read by the reviewer there (`review.rs`). This one runs as soon as the step's agent
+//! finishes: done, the card moves on; not done, the same session is told what is missing, up to the
+//! project's retry limit. A line only a person can meet stops the card and asks them.
 //!
 //! The agent runs read-only (`GatePolicy::read_only`, the same guard planning uses). It answers
 //! with a fenced `factory-scores` JSON block ([`parse_scores`]); a line it leaves out fails. It
@@ -19,7 +18,7 @@ use crate::orchestrator::tools::defang;
 use crate::placement::Stage;
 use crate::ports::{AgentMessage, AgentRunner, RunOutcome, RunRequest, UsageLimit};
 use crate::{
-    BoardState, Card, CardId, ChecklistOverride, ChecklistResult, Engine, EngineError, Event, HeldKind, ItemScore, LedgerKind, ResultStatus,
+    BoardState, Card, CardId, ChecklistResult, Engine, EngineError, Event, HeldKind, ItemScore, LedgerKind, ResultStatus,
     RunState, Status, TimelineKind,
 };
 
@@ -170,7 +169,7 @@ impl BoardState {
     }
 }
 
-/// Items skipped because the run stopped before scoring.
+/// The lines, when nobody read them.
 pub(crate) fn skipped(items: &[String], why: &str) -> Vec<ChecklistResult> {
     items
         .iter()
@@ -348,45 +347,5 @@ End with one fenced block exactly like this, one entry per line, with your own v
         if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
             c.status = Status::Idle;
         }
-    }
-
-    /// A person overrides a failed checklist item of a Proving run. The score is kept and the
-    /// note recorded. When nothing else failed that run, it now passes: a card the retry limit
-    /// stopped is released.
-    pub(crate) fn override_checklist(
-        &self,
-        next: &mut BoardState,
-        card: CardId,
-        run: u32,
-        item: u32,
-        note: &str,
-    ) -> Result<Vec<Event>, EngineError> {
-        let invalid = |m: String| EngineError::Invalid(m);
-        let note = note.trim();
-        if note.is_empty() {
-            return Err(invalid("an override needs a note saying why. Fix: write one line.".into()));
-        }
-        let at = self.ports.clock.now_unix();
-        let record = next.proving.get_mut(&card).ok_or_else(|| invalid(format!("card #{card} has no Checks run")))?;
-        let found = record
-            .runs
-            .iter_mut()
-            .find(|r| r.number == run)
-            .ok_or_else(|| invalid(format!("card #{card} has no Checks run {run}")))?;
-        let entry = found
-            .checklist
-            .iter_mut()
-            .find(|c| c.number == item)
-            .ok_or_else(|| invalid(format!("run {run} has no checklist item {item}")))?;
-        if entry.status != ResultStatus::Failed {
-            return Err(invalid(format!("checklist item {item} did not fail, so there is nothing to override")));
-        }
-        if entry.overridden.is_some() {
-            return Err(invalid(format!("checklist item {item} is already overridden")));
-        }
-        entry.overridden = Some(ChecklistOverride { note: note.to_string(), at });
-        let name = entry.item.clone();
-
-        Ok(self.finish_override(next, card, run, format!("You overrode checklist item {item} \"{name}\" of run {run}: {note}")))
     }
 }

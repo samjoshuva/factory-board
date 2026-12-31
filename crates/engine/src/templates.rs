@@ -14,7 +14,7 @@ pub struct Template {
     pub text: &'static str,
     /// The skills it ships: each a folder of files written into the Project's `.claude/skills`.
     pub skills: &'static [ShippedSkill],
-    /// The rubrics it ships (`.claude/rubrics`): what the judge, the reviewer and the Retro look for.
+    /// The rubrics it ships (`.claude/rubrics`): what the reviewer and the Retro look for.
     pub rubrics: &'static [crate::rubrics::RubricKind],
 }
 

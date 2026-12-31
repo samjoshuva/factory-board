@@ -3,8 +3,7 @@
 
 use factory_board_engine::fakes::{Fakes, ScriptedRun};
 use factory_board_engine::blueprint::DEFAULT_BLUEPRINT;
-use factory_board_engine::ports::{AgentMessage, RunOutcome};
-use factory_board_engine::{Card, Command, Engine, Event, ItemScore, Mover, Phase, Status};
+use factory_board_engine::{Card, Command, Engine, Event, Mover, Phase, Status};
 
 /// The default Blueprint with one more step after Build.
 fn with_docs() -> String {
@@ -121,11 +120,7 @@ fn an_override_of_a_run_older_than_the_agents_work_does_not_count_as_the_checks_
     let (fakes, mut engine) = card_in("Build", true, &blueprint);
     engine.dispatch(Command::StartRun { card: 7, repo: "/repo".into(), prompt: None }).unwrap();
     moved(&mut engine, "Checks");
-    fakes.agent.scripted.lock().unwrap().push(ScriptedRun {
-        messages: vec![AgentMessage::Scores(vec![ItemScore { number: 1, pass: false, reason: "not there".into(), ask: None }])],
-        outcome: RunOutcome::Completed,
-        attempts: vec![],
-    });
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::judging(&[], 0.0).with_lines(&[(1, false, "not there")]));
     engine.dispatch(Command::RunProving { card: 7, repo: "/repo".into() }).unwrap();
     if here(&engine) != "Build" {
         moved(&mut engine, "Build");
@@ -200,11 +195,7 @@ fn an_override_after_a_run_cut_off_by_a_restart_does_not_count_as_the_checks_pas
     let (fakes, mut engine) = card_in("Build", true, &blueprint);
     engine.dispatch(Command::StartRun { card: 7, repo: "/repo".into(), prompt: None }).unwrap();
     moved(&mut engine, "Checks");
-    fakes.agent.scripted.lock().unwrap().push(ScriptedRun {
-        messages: vec![AgentMessage::Scores(vec![ItemScore { number: 1, pass: false, reason: "not there".into(), ask: None }])],
-        outcome: RunOutcome::Completed,
-        attempts: vec![],
-    });
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::judging(&[], 0.0).with_lines(&[(1, false, "not there")]));
     engine.dispatch(Command::RunProving { card: 7, repo: "/repo".into() }).unwrap();
     if here(&engine) != "Checks" {
         moved(&mut engine, "Checks");

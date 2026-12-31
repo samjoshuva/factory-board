@@ -156,10 +156,10 @@ end_when = "nothing needs to change"    # the card is Done here, with nothing de
 
 `who = "you"` makes a step a person's own, and `tools` names connected tools. `provider` and `model` on a step say which
 agent does it and on which model (`[agent] model` otherwise); `checker = { provider, model }` on the Blueprint does the same
-for the judge, the reviewer and `check` lines (`[review] model` otherwise, though a rubric's own `model` wins). A provider the
+for the reviewer and `check` lines (`[review] model` otherwise, though a rubric's own `model` wins). A provider the
 board has no adapter for is refused wherever the file is read. Tests: `tests/step_models.rs`. The board adds the rest
 (`Blueprint::places`): Inbox before the first step, **Checks** after the last step that builds when a pull request is
-delivered (project checks, Proof, criteria judge, `check` lines, reviewer), **Review** at the end of every Blueprint, then the
+delivered (project checks, Proof, reviewer), **Review** at the end of every Blueprint, then the
 delivery and Done. No step may take those names and no key leaves one out. `default_blueprint.toml` is what a Project without
 a file runs; it names no skills, since such a Project may have none.
 
@@ -261,7 +261,7 @@ Work saved to a folder: `tests/folder_blueprint.rs`.
 
 ## Rubrics (`rubrics.rs`, `rubrics/*.md`, `tests/rubrics.rs`)
 
-What the criteria judge, the reviewer and the Retro look for is read from `.claude/rubrics/{judge,reviewer,retro}.md` in the Project, else the shipped default (`RubricKind::default_text`). The Software Template writes the three into the Project (`standard_setup`). `parse` refuses a file the engine cannot act on (judge `labels` are exactly the three verdicts; reviewer `severities` are two levels and `send_back` names one; a credential; an unknown setting), with the fix; the run then does not start (judge `failure`, reviewer `NoVerdict`, Retro refused before its card is made). The engine keeps the answer formats, the read-only guard and the Retro's evidence rules (`admit`, `MAX_PROPOSALS`). A rubric's text is kept with a Card's skills in `Placement.pinned_skills` under `rubrics/<kind>`, so a started Card keeps its version and `BlueprintUpdate.changed_skills` offers the newer one (`UseCurrentBlueprint`); `Engine::rubric_for` reads the kept text, else the file. `.claude/rubrics` is a rule folder (`gates::RULE_DIRS`). `builder_brief` takes the reviewer's "sends the work back" text so builder and reviewer are told one thing. `model` in a file sets that agent's model.
+What the reviewer and the Retro look for is read from `.claude/rubrics/{reviewer,retro}.md` in the Project, else the shipped default (`RubricKind::default_text`). The Software Template writes both into the Project (`standard_setup`). `parse` refuses a file the engine cannot act on (reviewer `severities` are two levels and `send_back` names one; a credential; an unknown setting), with the fix; the run then does not start (reviewer `NoVerdict`, Retro refused before its card is made). The engine keeps the answer formats, the read-only guard and the Retro's evidence rules (`admit`, `MAX_PROPOSALS`). A rubric's text is kept with a Card's skills in `Placement.pinned_skills` under `rubrics/<kind>`, so a started Card keeps its version and `BlueprintUpdate.changed_skills` offers the newer one (`UseCurrentBlueprint`); `Engine::rubric_for` reads the kept text, else the file. `.claude/rubrics` is a rule folder (`gates::RULE_DIRS`). `builder_brief` takes the reviewer's "sends the work back" text so builder and reviewer are told one thing. `model` in a file sets that agent's model.
 
 ## File schemas (`schema.rs`, `tests/file_schemas.rs`)
 
@@ -754,9 +754,8 @@ founder, worked out from the saved state (`stop_of`), so a new way of waiting ne
 
 ## Proving: Checks, Proof and retries
 
-The order in a Proving run is Checks, Proof, criteria judge, reviewer. (A phase's written checklist is scored after the
-judge and before the reviewer.) Checks and Proof are deterministic; the [criteria judge](#criteria-judge-judgers) and
-the [reviewer](#reviewer-reviewrs) below are agent sessions that can only withhold a pass.
+The order in a Proving run is Checks, Proof, [reviewer](#reviewer-reviewrs). Checks and Proof are deterministic; the reviewer is one
+agent session that can only withhold a pass.
 
 A run passes only if at least one Check, Proof item or checklist item passed. With nothing to run, the card stops as
 Needs you without a retry.
@@ -828,7 +827,7 @@ Needs you without a retry.
 
 ### Check lines (`checklist.rs`)
 
-One agent reads a step's `check` lines, wherever the step sits: `checklist_job` builds its request and `ChecklistJob::run` reads its
+For a step whose work does not go through Checks, a fresh agent reads its `check` lines: `checklist_job` builds its request and `ChecklistJob::run` reads its
 answer. It runs with `GatePolicy { read_only: true }` (anything else it tries is on the timeline) and is given the card, what the
 founder answered, what the worker was asked and its last words. It answers with a fenced `factory-scores` list
 (`AgentMessage::Scores`): one entry per line with `pass`, a reason and, where only a person can supply what is missing, `ask`. A line
@@ -836,131 +835,52 @@ left out fails.
 
 - **In the step** (`prepare_step_check`, `finish_step_check`), as soon as its agent finishes. Failed lines go back to the same
   session as feedback for `prepare_rebuild`, up to `limits.retries`, then the founder is asked. Tests: `tests/step_check.rs`.
-- **In Checks**, for the last step that builds a pull request, after the Checks, Proof and the criteria judge. Each line is a
-  `ChecklistResult` on `ProvingRun.checklist`; a failed one fails the run. `OverrideChecklist { card, run, item, note }` (a person;
-  note required) keeps the score and records the override; the next run keeps it and reaches the reviewer. Tests: `tests/checklist.rs`.
+- **In Checks** the reviewer answers the lines of the last step that builds a pull request, with the criteria. Each is a
+  `ChecklistResult` on `ProvingRun.checklist`; one that is wrong fails the run, one not shown does not but is never merged by
+  the board. Tests: `tests/checklist.rs`.
 
 In both an `ask` stops the card with no retry spent and becomes a question to the founder (`Asker::Check`), replacing any other open
 one on the card. The answer sends the card back to the step that built the work (`check_answered`). A later run or an override that
 passes the run withdraws the question.
 
-### Criteria judge (`judge.rs`)
+### Reviewer (`review.rs`, `overrides.rs`)
 
-Checks always judges the criteria. After Checks and Proof
-pass, and before the written checklist, a fresh agent session (`GatePolicy { read_only: true }`, no resumed session, no
-builder report or plan summary in its prompt) gets the Card's title and body and, for each criterion Proof claimed
-evidence for, the criterion and that evidence: the claimed files of this run only (text inline, an image by its path via
-`ProofFolder::local_path`). It answers a fenced `factory-criteria` JSON list of `{ number, verdict, reason }`
-(`AgentMessage::Verdicts`, `parse_verdicts`). Verdicts are `CriterionJudgement`s on `ProvingRun.verdicts` and lines on
-the timeline; an older saved run loads with none. The guard keeps the judge to its evidence: the request's policy sets
-`proof_root` (`ProofFolder::local_root`) and `proof_readable` (the claimed files' paths), and Read, Glob, Grep and LS
-refuse anything else under the proof folder. Evidence that is an image the agent cannot open (`AgentRunner::can_read_images`
-false, or no path on disk) is `cannot_tell` with a reason saying so, whatever the agent answered. A Card judges by the
-Blueprint version it is pinned to.
+One fresh read-only session reads the work after Checks and Proof pass, and only then (`ReviewJob`). It is given the Card's
+title and text, the approved plan, the diff (kept as `review/diff.patch`; one too long for the prompt is cut there and read from
+the file), each criterion with the evidence Proof captured for it, the step's `check` lines, the changed test files, this run's
+files and the result of `[review] e2e`, which the board runs itself just before. It is never given the build session or its report.
+In a folder without Git it reads the finished files instead of a diff. The guard keeps it to the worktree and those files
+(`GatePolicy.read_within`, `proof_readable`).
 
-| Verdict | Criterion | Run | Next |
-|---|---|---|---|
-| `shows` | proved | unaffected | as today |
-| `does_not_show` | unproved | fails | back to the build phase, a retry |
-| `cannot_tell`, no entry | unproved | unaffected | the founder decides |
-| judge could not run | unproved | fails (environment) | Needs you, no retry |
+It answers a fenced `factory-review` block (`ReviewAnswer`): `criteria` and `lines`, each `shown`, `wrong` or `not_shown` with a
+reason (and `ask` on a line only a person can supply), then `findings` (`where`, `tried`, `happened`).
 
-An answer about a criterion Proof did not claim is ignored. The judge is skipped, and the timeline says so, when an
-earlier step failed or no criterion has evidence. `OverrideCriterion { card, run, criterion, note }` (a person; no
-agent or Orchestrator tool) keeps a rejection, records the note, and passes a run whose only failures are overridden
-(with a reviewer, the next run does; see below); the criteria judged `shows` are then proved, the overridden one is not. The board sends no pull request
-while a judged run leaves a criterion unproved.
-
-### Reviewer (`review.rs`)
-
-Checks always starts the reviewer (`src/review.rs`), in every Blueprint that delivers a pull request.
-
-A finding with `note: true` is advice: the board decides the status from the findings, so a review whose findings are
-all notes passes, and notes never reach the next build prompt. A finding without the field blocks.
-
-The loop has to converge, so builder and reviewer share one standard (`review::BLOCKING`, in `builder_brief` and the
-review prompt), and a repeat review is given the earlier blocking findings and the person's overrides. Then `settle`
-turns a finding marked `test: true` that repeats no earlier one (`earlier`) into a note; faults in the product still
-block. A card built as written is not asked for a test per criterion. The criteria judge's `does_not_show` on a Behaviour test log alone becomes `cannot_tell`, which never fails a run.
-
-A Project that is a folder without Git has no diff, so no reviewer is started and no end-to-end suite is run:
-`ProvingRun.review` is `off` with that reason, the timeline says the reviewer was skipped, and nothing else about the run
-changes. In a Git Project the reviewer is not skipped for an empty diff: a branch with no commits already fails before
-it, and one whose commits change nothing is `no_verdict`.
-
-The reviewer runs last: after Checks, Proof, the criteria judge and the
-checklist, and only when none of them failed the run. It is a new session under the judge's read-only guard that
-resumes nothing. It gets the Card's title and text, the approved plan's criteria and Proof kinds (never its summary or
-notes), the files this run stored in the proof folder (Check logs and Proof, never an earlier run's) and the diff (`Worktrees::diff`: committed work, every file as text). The diff is kept as `review/diff.patch`
-in the run's proof folder; one too long for the prompt is cut there and the reviewer is given that file to read.
-
-It is also given the changed test files to audit (changed files under `tests/`, `test/`, `__tests__/`, `e2e/`, named
-`*.test.*`, `*.spec.*`, `*_test.*`, `test_*.py` or `*_spec.rb`, or matching `[proof.behaviour] test_paths`), and the
-result of the end-to-end suite, which the board runs itself in the worktree just before (`PreparedProving::run_suite`,
-sandboxed like a Check, only when the reviewer is about to start):
-
-```toml
-[review]
-e2e = "pnpm e2e"   # may use {db} and {card}
-```
-
-The log is kept as `review/e2e.log`, and the reviewer may read it. Its exit status alone decides: a failing suite makes
-the review `failed` with the output as its first finding, whatever the reviewer answers (even nothing). A suite that
-cannot start (`run_check` returns `Err`, which includes the shell's "command not found" and "not executable") starts no reviewer and is
-`no_verdict`: an environment failure, no retry. With no command the part is skipped. `Review.e2e` holds the result
-(`skipped` when none is configured) and the timeline says it. `factory.toml` is a rule file and is scanned for secrets,
-so this command is gated like the others. Scenarios script it with `FakeWorktrees::script_check`.
-
-It answers with a fenced `factory-review` block (`AgentMessage::Review`, `parse_review`): `result` and `findings`
-(`where`, `tried`, `happened`). `ProvingRun.review` records `off`, `skipped`, `passed` (nothing found), `failed` or
-`no_verdict` (`None` for runs saved before there was a reviewer), and the timeline says the same.
-
-| answer | run | retry |
+| answer | run | next |
 | --- | --- | --- |
-| `pass` | left as it is | |
-| `fail` | fails (wrong result), findings go into the next build prompt once | spends one |
-| none, unreadable, unfinished, or result and findings disagree; empty diff | fails (environment) | none |
+| `shown` | criterion proved | |
+| `wrong`, or a finding | fails (wrong result) | back to the build step, a retry |
+| `not_shown`, or no entry | unaffected; criterion stays unproved | Review, marked not proved; the board never merges it |
+| no usable answer, unfinished, empty diff, the suite cannot start | fails (environment) | Needs you, no retry |
 
-A reviewer that cannot start, errors or gives no usable answer stops the card as Needs you. Each such reason ends with
-a "Fix: ..." sentence, the Orchestrator's `resume_worker` is refused with it, and `read_stuck` shows it.
+A criterion with no evidence can be `wrong` but never `shown`. Evidence that is an image the agent cannot open is `not_shown`.
+A finding with `note: true` is advice and never fails a run. On a repeat review the earlier findings and the person's overrides
+are given, and `settle` turns a new finding marked `test: true` into a note, so the loop converges. A missing or unreadable answer
+is asked for once more in the same session. A failing `e2e` suite fails the review whatever the reviewer answers.
 
-A review that failed or never ran leaves the card in `BoardState.unchecked`. That is set when the run starts, so a
-restart in the middle holds too, and it takes back an earlier pass. While the card is unchecked the board
-sends no pull request. No override of a check item or a criterion passes a run
-whose review did not clear it (`Review::clears`, asked by `settle_override`).
+`max_reviews` (default 2) bounds the reviewer runs per card. Past it the suite still runs, and a card whose last review did not
+pass stops for the founder with no retry spent.
 
-A reviewer session that finished with a missing or unreadable answer is resumed once and asked for its answer again, inside
-what is left of the cost cap; both are in the ledger and the timeline says so. A second unusable answer is `NoVerdict`.
-A session that did not finish (a cap, a stop, a failure) is not asked again.
+Overrides (`OverrideCriterion`, `OverrideChecklist`, `OverrideReview`; a person, with a note; no agent or Orchestrator tool) keep
+the answer and record the note. A run with nothing else failing then passes and the criteria said to be shown are proved; the
+overridden one is not. `OverrideReview` is refused while the card runs, for a run that is superseded or not the latest, when the
+card is not where that run was, and when nobody read the work (`Review.no_answer`). The card page sets `Review.can_override` and
+`Review.override_in`, so a client repeats none of this.
 
-`OverrideReview { card, run, note }` (a person; note required; no agent or Orchestrator tool) overrides a failed review.
-It keeps the findings, records the note in `Review.overridden` and on the timeline, passes a run with nothing else
-failing and records the criteria that run would have proved (`Review.held`). It is refused while the card is running,
-for a run that is superseded or not the latest, when the card is not in the phase that run was in (a failed run sends it back:
-move it there first), and when the reviewer gave no verdict, including a run failed by the end-to-end suite alone
-(`Review.no_answer`). The next Proving run reviews afresh. The card page sets `Review.can_override`, and
-`Review.override_in` when only the card's place stands in the way, so a client repeats none of these rules.
+A review that failed or never ran leaves the card in `BoardState.unchecked`, set when the run starts, so a restart holds too.
+While it is unchecked nothing sends it on, merges it or finishes it.
 
-The judge and the reviewer read only their worktree and the proof files named for them (`GatePolicy.read_within`
-with `proof_readable`): Read, Glob, Grep and LS refuse anything else, so no search from above reaches the transcripts
-and memory under the agent's home, another Card's worktree or the board's own data. A direct read of `~/.claude` was
-already refused for every run.
-
-`BoardState.reviews` holds the cards whose work needs a review before delivery (true: cleared since the last agent work;
-false: owed). Any agent work makes a passed review stale. While a review is wanting the card is refused wherever unchecked
-work is (moves to Review and to Done, merge, the Orchestrator's pull request).
-
-The reviewer is skipped when the judge or the checklist fails, so overriding that failure cannot pass the run. In a
-reviewing phase the next Proving run therefore keeps the founder's criterion and checklist overrides (`judge::Kept`):
-those of runs that are not superseded, for the criterion with the same number and words or the checklist item with the
-same words. A kept rejection no longer fails the run, so it reaches the reviewer, which must still clear it. Any agent
-run on the card drops them. Tests: `tests/reviewer.rs`.
-
-Spend: the reviewer's cost is `LedgerKind::Review`, counted like the judge's, and it may spend only what the judge and
-scorer of the same run left of the cap.
-
-Spend: the cost of the judge and of reading the check lines is entered in the ledger (`LedgerKind::Judge`, `LedgerKind::Checklist`) and added to `RunRecord.side_cost_usd`, which counts against
-`cost_usd_per_card` when a build resumes. A fresh (non-resume) build session resets it to zero. Tests: `tests/criteria_judge.rs`, `tests/checklist.rs`.
+Its cost is `LedgerKind::Review`, added to `RunRecord.side_cost_usd`, which counts against `cost_usd_per_card`.
+Tests: `tests/reviewer.rs`, `tests/criteria.rs`.
 
 ## Pull request and generated body
 
@@ -976,7 +896,7 @@ Spend: the cost of the judge and of reading the check lines is entered in the le
   board, and the body says so.
 - The body is generated, never hand-written, from stored records: `## Summary` (the plan's agent-written text,
   labelled unverified), `## Tickets` (criteria with state and evidence; an unproved criterion is bold with the
-  founder's approval recorded, or "NOT approved"), `## Proof` (latest run's items and screenshots), `## Checks`,
+  founder's approval recorded, or "look at it before you merge"), `## Proof` (latest run's items and screenshots), `## Checks`,
   `## Gates` (gated paths, gate grants, approved-unproved), `## Earlier runs` (always collapsed in `<details>`).
 - Screenshots (`.png` files of Proof items, at most 16 per Ticket) are read from the proof folder and passed as
   `PrSpec.attachments`; the body references them as `./name`. The real adapter uses `gh pr create/edit --attach`,
@@ -1135,7 +1055,7 @@ ready_label = "go"         # the ready label; default ready-for-agent
 open_pull_request = true   # when Proving passes, the board sends to review and opens the draft pull request
 ```
 
-The judge, scorer and reviewer run on `[review] model` (default `haiku`) at `[review] effort` (default `low`), with `RunRequest::lean` (no skills,
+The reviewer runs on `[review] model` (default `haiku`) at `[review] effort` (default `low`), with `RunRequest::lean` (no skills,
 no per-run prompt sections) and, in the runner, no MCP servers. `[review] max_reviews` (default 2) bounds reviewer runs per card. The cap bounds the model only: the e2e suite still runs, and a card whose last review did not pass stops for the founder with no retry spent.
 
 It never completes a person's task or a wait, approves, merges, passes a gate or approves

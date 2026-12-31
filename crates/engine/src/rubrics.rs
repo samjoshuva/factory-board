@@ -1,5 +1,5 @@
-//! Rubrics: what the criteria judge, the reviewer and the Retro look for, read from files in the
-//! Project (`.claude/rubrics/judge.md`, `reviewer.md`, `retro.md`) instead of from the code. The
+//! Rubrics: what the reviewer and the Retro look for, read from files in the
+//! Project (`.claude/rubrics/reviewer.md`, `retro.md`) instead of from the code. The
 //! app ships each default (`rubrics/*.md`); a Project with no file uses it, and the Software
 //! Template writes the defaults into the Project so a person can read and change them.
 //!
@@ -19,17 +19,15 @@ pub const RUBRICS_DIR: &str = ".claude/rubrics";
 /// Which agent a rubric steers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RubricKind {
-    Judge,
     Reviewer,
     Retro,
 }
 
 impl RubricKind {
-    pub const ALL: [RubricKind; 3] = [RubricKind::Judge, RubricKind::Reviewer, RubricKind::Retro];
+    pub const ALL: [RubricKind; 2] = [RubricKind::Reviewer, RubricKind::Retro];
 
     fn name(self) -> &'static str {
         match self {
-            RubricKind::Judge => "judge",
             RubricKind::Reviewer => "reviewer",
             RubricKind::Retro => "retro",
         }
@@ -48,7 +46,6 @@ impl RubricKind {
     /// The text the app ships.
     pub fn default_text(self) -> &'static str {
         match self {
-            RubricKind::Judge => include_str!("rubrics/judge.md"),
             RubricKind::Reviewer => include_str!("rubrics/reviewer.md"),
             RubricKind::Retro => include_str!("rubrics/retro.md"),
         }
@@ -56,7 +53,6 @@ impl RubricKind {
 
     fn who(self) -> &'static str {
         match self {
-            RubricKind::Judge => "the criteria judge",
             RubricKind::Reviewer => "the reviewer",
             RubricKind::Retro => "the Retro",
         }
@@ -68,9 +64,6 @@ impl RubricKind {
         Self::ALL.into_iter().find(|k| k.name() == name)
     }
 }
-
-/// The labels the judge's answer can hold. The engine acts on exactly these.
-const JUDGE_LABELS: [&str; 3] = ["shows", "does_not_show", "cannot_tell"];
 
 /// A rubric, read and checked.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -173,7 +166,6 @@ pub fn parse(kind: RubricKind, text: &str) -> Result<Rubric, String> {
         return Err(format!("{path} says nothing for {who} to look for. Fix: write what it should look for after the front matter."));
     }
     let known: &[&str] = match kind {
-        RubricKind::Judge => &["model", "labels"],
         RubricKind::Reviewer => &["model", "severities", "send_back"],
         RubricKind::Retro => &["model"],
     };
@@ -183,15 +175,6 @@ pub fn parse(kind: RubricKind, text: &str) -> Result<Rubric, String> {
     let model = keys.get("model").cloned().filter(|m| !m.is_empty());
     let mut rubric = Rubric { kind, model, body, severities: vec![], send_back: None };
     match kind {
-        RubricKind::Judge => {
-            let labels = words(keys.get("labels").map(String::as_str).unwrap_or_default());
-            let missing: Vec<&str> = JUDGE_LABELS.into_iter().filter(|l| !labels.iter().any(|x| x == l)).collect();
-            let strange: Vec<&String> = labels.iter().filter(|l| !JUDGE_LABELS.contains(&l.as_str())).collect();
-            if !missing.is_empty() || !strange.is_empty() {
-                let said = if strange.is_empty() { String::new() } else { format!(" It lists {}, which the board cannot act on.", strange.iter().map(|s| format!("\"{s}\"")).collect::<Vec<_>>().join(", ")) };
-                return Err(format!("{path} must declare the labels shows, does_not_show and cannot_tell.{said} Fix: write labels: shows, does_not_show, cannot_tell in the front matter."));
-            }
-        }
         RubricKind::Reviewer => {
             let levels = words(keys.get("severities").map(String::as_str).unwrap_or_default());
             let back = keys.get("send_back").cloned().unwrap_or_default();
@@ -216,7 +199,7 @@ pub fn parse(kind: RubricKind, text: &str) -> Result<Rubric, String> {
 pub(crate) fn problems_of(path: &str, text: &str) -> Vec<String> {
     match RubricKind::of_path(path) {
         Some(kind) => parse(kind, text).err().into_iter().collect(),
-        None => vec![format!("a setup may not write \"{path}\". Fix: the rubrics are judge.md, reviewer.md and retro.md in {RUBRICS_DIR}.")],
+        None => vec![format!("a setup may not write \"{path}\". Fix: the rubrics are reviewer.md and retro.md in {RUBRICS_DIR}.")],
     }
 }
 

@@ -2,8 +2,7 @@
 
 use factory_board_engine::{PlanDraft, ProofKind};
 use factory_board_engine::fakes::{Attempt, Fakes, ScriptedRun};
-use factory_board_engine::ports::{AgentMessage, RunOutcome};
-use factory_board_engine::{Card, Command, Engine, Event, ItemScore, Mover, Phase, RunState, Status};
+use factory_board_engine::{Card, Command, Engine, Event, Mover, Phase, RunState, Status};
 
 const NOTES: &str = "/notes";
 
@@ -221,11 +220,7 @@ fn a_restored_version_has_to_pass_the_checks_again() {
     run_that_writes(&fakes, "draft two");
     engine.dispatch(Command::ResumeRun { card: 7, repo: NOTES.into() }).unwrap();
     engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Checks"), by: Mover::Agent }).unwrap();
-    fakes.agent.scripted.lock().unwrap().push(ScriptedRun {
-        messages: vec![AgentMessage::Scores(vec![ItemScore { number: 1, pass: true, reason: "done".into(), ask: None }])],
-        outcome: RunOutcome::Completed,
-        attempts: vec![],
-    });
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::judging(&[], 0.0).with_lines(&[(1, true, "done")]));
     engine.dispatch(Command::RunProving { card: 7, repo: NOTES.into() }).unwrap();
     let first = engine.card_versions(7, NOTES).unwrap().last().unwrap().id.clone();
     assert_eq!(engine.state().cards[0].phase, Phase::new("Review"), "{:#?}", engine.timeline(7).iter().map(|t| &t.text).collect::<Vec<_>>());
@@ -249,11 +244,7 @@ fn a_pass_over_work_that_changed_while_it_was_proved_does_not_count() {
     engine.dispatch(Command::ResumeRun { card: 7, repo: NOTES.into() }).unwrap();
     engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Checks"), by: Mover::Agent }).unwrap();
     let first = engine.card_versions(7, NOTES).unwrap().last().unwrap().id.clone();
-    fakes.agent.scripted.lock().unwrap().push(ScriptedRun {
-        messages: vec![AgentMessage::Scores(vec![ItemScore { number: 1, pass: true, reason: "done".into(), ask: None }])],
-        outcome: RunOutcome::Completed,
-        attempts: vec![],
-    });
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::judging(&[], 0.0).with_lines(&[(1, true, "done")]));
 
     let prepared = engine.start_proving(7, NOTES).unwrap();
     let report = prepared.execute(&mut |_| {}, &mut |_| vec![]);
@@ -263,11 +254,7 @@ fn a_pass_over_work_that_changed_while_it_was_proved_does_not_count() {
     let events = engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Review"), by: Mover::Founder }).unwrap();
     assert!(events.iter().any(|e| matches!(e, Event::MoveRefused { reason, .. } if reason.contains("checks"))), "{events:?}");
     // It can be proved again as it now stands.
-    fakes.agent.scripted.lock().unwrap().push(ScriptedRun {
-        messages: vec![AgentMessage::Scores(vec![ItemScore { number: 1, pass: true, reason: "done".into(), ask: None }])],
-        outcome: RunOutcome::Completed,
-        attempts: vec![],
-    });
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::judging(&[], 0.0).with_lines(&[(1, true, "done")]));
     engine.dispatch(Command::RunProving { card: 7, repo: NOTES.into() }).unwrap();
     assert_eq!(engine.state().cards[0].phase, Phase::new("Review"));
 }

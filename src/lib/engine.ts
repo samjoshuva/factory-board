@@ -502,13 +502,13 @@ export interface ProofItem {
   failure?: FailureClass | null;
 }
 
-/** A person's override of a failed checklist item. The score itself is kept. */
+/** A person's override of something found wrong. The answer itself is kept. */
 export interface ChecklistOverride {
   note: string;
   at: number;
 }
 
-/** One item of a checks phase's written checklist, scored by a second agent. */
+/** One `check` line of the step that built the work, answered by the reviewer. `skipped`: not shown. */
 export interface ChecklistResult {
   number: number;
   item: string;
@@ -517,13 +517,13 @@ export interface ChecklistResult {
   overridden: ChecklistOverride | null;
 }
 
-/** What the criteria judge says one criterion's evidence does. */
+/** What the reviewer says of one criterion: shown, wrong, or not shown (the saved words are older). */
 export type CriterionVerdict = "shows" | "does_not_show" | "cannot_tell";
 
-/** The criteria judge's verdict on one criterion of a Proving run. A rejection can be overridden; the verdict itself is kept. */
+/** The reviewer's answer on one criterion of a Proving run. A rejection can be overridden; the verdict itself is kept. */
 export interface CriterionJudgement {
   number: number;
-  /** The criterion's words as judged; absent or empty for runs saved before they were kept. */
+  /** The criterion's words as read; absent or empty for runs saved before they were kept. */
   criterion?: string;
   verdict: CriterionVerdict;
   /** One sentence naming what was seen. */
@@ -556,8 +556,6 @@ export interface Review {
   overridden?: ChecklistOverride | null;
   /** The suite failed and the reviewer gave no verdict: nobody read the work, so it cannot be overridden. */
   no_answer?: boolean;
-  /** Criteria (number, evidence link) the run would have proved had the review not failed. */
-  held?: [number, string][];
   /** Whether a person may override this review now. Set on the card page. */
   can_override?: boolean;
   /** The checks phase to move the card to first, when nothing else stands in the way of an override. */
@@ -572,7 +570,7 @@ export interface ProvingRun {
   checks: CheckResult[];
   proofs: ProofItem[];
   checklist: ChecklistResult[];
-  /** Empty when the phase does not judge, the judge did not run, or the run is older than judging. */
+  /** Empty when the reviewer did not run. */
   verdicts: CriterionJudgement[];
   /** Absent for a phase that is not a checks phase and for runs older than the reviewer. */
   review?: Review;

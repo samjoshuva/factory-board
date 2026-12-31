@@ -173,21 +173,21 @@ function Overridable({
   );
 }
 
-/** One checklist item: the scorer's verdict and reason. */
+/** One `check` line of the step: the reviewer's answer and reason. */
 function ChecklistRow({ card, run, c }: { card: number; run: number; c: ChecklistResult }) {
   const actions = useActions();
   return (
     <Overridable
       heading={
         <>
-          <ResultBadge status={c.status} />
+          <VerdictBadge verdict={c.status === "passed" ? "shows" : c.status === "failed" ? "does_not_show" : "cannot_tell"} />
           <span className="font-medium">{c.item}</span>
         </>
       }
       overridden={c.overridden}
       canOverride={c.status === "failed" && !c.overridden}
-      placeholder="Why this item is fine as it is"
-      noteLabel={`Note for overriding item ${c.number}`}
+      placeholder="Why this line is fine as it is"
+      noteLabel={`Note for overriding line ${c.number}`}
       onOverride={(note) => actions.overrideChecklist(card, run, c.number, note)}
     >
       <Markdown text={c.reason} className="text-muted-foreground" />
@@ -196,9 +196,9 @@ function ChecklistRow({ card, run, c }: { card: number; run: number; c: Checklis
 }
 
 const VERDICT: Record<CriterionVerdict, { label: string; tone: string; icon: typeof CheckCircle2 }> = {
-  shows: { label: "Shows", tone: "bg-status-success-muted text-status-success-fg", icon: CheckCircle2 },
-  does_not_show: { label: "Does not show", tone: "bg-status-danger-muted text-status-danger-fg", icon: XCircle },
-  cannot_tell: { label: "Cannot tell", tone: "bg-status-warning-muted text-status-warning-fg", icon: HelpCircle },
+  shows: { label: "Shown", tone: "bg-status-success-muted text-status-success-fg", icon: CheckCircle2 },
+  does_not_show: { label: "Wrong", tone: "bg-status-danger-muted text-status-danger-fg", icon: XCircle },
+  cannot_tell: { label: "Not shown", tone: "bg-status-warning-muted text-status-warning-fg", icon: HelpCircle },
 };
 
 export function VerdictBadge({ verdict }: { verdict: CriterionVerdict }) {
@@ -211,7 +211,7 @@ export function VerdictBadge({ verdict }: { verdict: CriterionVerdict }) {
   );
 }
 
-/** One criterion beside the criteria judge's verdict and reason; a rejection can be overridden with a note. */
+/** One criterion with the reviewer's answer and reason; a rejection can be overridden with a note. */
 function JudgementRow({ card, run, j, text }: { card: number; run: number; j: CriterionJudgement; text: string }) {
   const actions = useActions();
   return (
@@ -391,14 +391,14 @@ export function ProvingPanel({ page }: { page: CardPage }) {
               {r.review?.e2e && <CheckRow key="review-e2e" card={card.id} run={r.number} c={r.review.e2e} />}
             </ul>
             {r.checklist.length > 0 && (
-              <ul className="mt-2 divide-y border-t" aria-label="Checklist">
+              <ul className="mt-2 divide-y border-t" aria-label="Lines to hold">
                 {r.checklist.map((c) => (
                   <ChecklistRow key={c.number} card={card.id} run={r.number} c={c} />
                 ))}
               </ul>
             )}
             {(r.verdicts ?? []).length > 0 && (
-              <ul className="mt-2 divide-y border-t" aria-label="Criteria judge">
+              <ul className="mt-2 divide-y border-t" aria-label="Criteria">
                 {r.verdicts.map((j) => (
                   <JudgementRow key={j.number} card={card.id} run={r.number} j={j} text={criteria.find((c) => c.number === j.number)?.text ?? ""} />
                 ))}

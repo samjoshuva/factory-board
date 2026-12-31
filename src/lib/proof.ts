@@ -75,8 +75,8 @@ export function verdictOf(tickets: CardPage[], unread: number[]): ProofVerdict {
     for (const check of run.checks) if (check.status !== "passed") gap(`Check "${check.name}" ${check.status === "skipped" ? "was skipped" : "failed"}.`);
     for (const proof of run.proofs) if (proof.status !== "passed") gap(`${proof.name}: ${proof.summary}`);
     for (const item of run.checklist) {
-      if (item.overridden) verdict.overrides.push({ ticket, text: `Checklist "${item.item}": ${item.overridden.note}` });
-      else if (item.status !== "passed") gap(`Checklist "${item.item}" ${item.status === "skipped" ? "was not scored" : "failed"}.`);
+      if (item.overridden) verdict.overrides.push({ ticket, text: `"${item.item}": ${item.overridden.note}` });
+      else if (item.status !== "passed") gap(`"${item.item}" ${item.status === "skipped" ? "is not shown" : "does not hold"}.`);
     }
     const pairs = shotPairs(run.number, run.proofs);
     for (const pair of pairs) {

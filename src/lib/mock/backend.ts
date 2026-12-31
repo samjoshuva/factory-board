@@ -474,13 +474,11 @@ export function createMock() {
 
   /**
    * One Proving run; true when it passed. With the reviewer on, a card's first review finds
-   * something and sends it back, and a later one finds nothing. The founder's criterion and
-   * checklist overrides are kept, as the engine keeps them; a review override never is.
+   * something and sends it back, and a later one finds nothing.
    */
   const proveNow = (r: Rec): boolean => {
     const record = (r.proving = r.proving ?? { runs: [], retries_used: 0, stopped: null, approved_unproved: [] });
     const reviews = record.runs.some((x) => x.review && x.review.status !== "off");
-    const before = reviews ? [...record.runs].reverse().find((x) => !x.superseded) : undefined;
     const found = reviews && !record.runs.some((x) => x.review?.status === "passed" || x.review?.status === "failed");
     const number = record.runs.length + 1;
     const finding = { where: "src/lib/age.ts:12", tried: "Read a timestamp one second in the future", happened: "It shows \"-1 minutes ago\"." };
@@ -490,8 +488,10 @@ export function createMock() {
       at: nowSec(),
       checks: [{ name: "build", command: "pnpm build", status: "passed", log: "", log_tail: "" }],
       proofs: [],
-      checklist: clone((before?.checklist ?? []).filter((c) => c.overridden)),
-      verdicts: clone((before?.verdicts ?? []).filter((v) => v.overridden)),
+      checklist: [],
+      verdicts: !reviews
+        ? []
+        : r.criteria.map((c) => ({ number: c.number, criterion: c.text, verdict: c.evidence ? "shows" : "cannot_tell", reason: c.evidence ? "The evidence shows it." : "Nothing was captured that shows it, so this is yours to judge.", evidence: c.evidence, overridden: null })),
       review: !reviews
         ? undefined
         : {
@@ -499,7 +499,6 @@ export function createMock() {
             reason: found ? "Problems found." : "Nothing found.",
             findings: found ? [finding] : [],
             e2e,
-            held: found ? r.criteria.flatMap((c): [number, string][] => (c.evidence && c.state !== "proved" ? [[c.number, c.evidence]] : [])) : [],
           },
       passed: !found,
       explanation: found ? `The reviewer found problems:\n- ${finding.where}: tried ${finding.tried}; happened: ${finding.happened}` : null,
@@ -512,10 +511,7 @@ export function createMock() {
       log(r, { type: "moved", from: nm("proving"), to: nm("building"), by: "agent" }, `Moved from ${nm("proving")} to ${nm("building")} by the agent.`);
       place(r, "building", "idle");
     } else {
-      for (const [n, link] of before?.review?.held ?? []) {
-        const c = r.criteria.find((x) => x.number === n);
-        if (c) Object.assign(c, { state: "proved", evidence: link });
-      }
+      if (reviews) for (const c of r.criteria) if (c.evidence) c.state = "proved";
       r.card.status = "needs_you";
       log(r, { type: "proving_passed" }, `Checks run ${number} passed.`);
     }
@@ -1104,10 +1100,10 @@ export function createMock() {
     overrideChecklist: async (card, run, item, note) => {
       const r = get(card);
       const entry = r.proving?.runs.find((x) => x.number === run)?.checklist.find((x) => x.number === item);
-      if (!entry || entry.status !== "failed") throw new Error(`Checklist item ${item} did not fail`);
+      if (!entry || entry.status !== "failed") throw new Error(`Line ${item} did not fail`);
       if (!note.trim()) throw new Error("An override needs a note saying why.");
       entry.overridden = { note: note.trim(), at: nowSec() };
-      log(r, { type: "proof_recorded" }, `You overrode checklist item ${item} "${entry.item}" of run ${run}: ${note.trim()}`);
+      log(r, { type: "proof_recorded" }, `You overrode line ${item} "${entry.item}" of run ${run}: ${note.trim()}`);
       return delay(undefined);
     },
     overrideCriterion: async (card, run, criterion, note) => {
@@ -1117,7 +1113,7 @@ export function createMock() {
       if (!found || !entry || entry.verdict !== "does_not_show" || entry.overridden) throw new Error(`Criterion ${criterion} has no rejection to override`);
       if (!note.trim()) throw new Error("An override needs a note saying why.");
       entry.overridden = { note: note.trim(), at: nowSec() };
-      log(r, { type: "proof_recorded" }, `You overrode the criteria judge on criterion ${criterion} of run ${run}: ${note.trim()}`);
+      log(r, { type: "proof_recorded" }, `You overrode criterion ${criterion} of run ${run}: ${note.trim()}`);
       // The run passes once every rejection is overridden and nothing else failed.
       const otherFailure =
         found.checks.some((c) => c.status === "failed") ||
@@ -1132,7 +1128,7 @@ export function createMock() {
         found.failure = null;
         const latest = r.proving?.runs[r.proving.runs.length - 1]?.number === run;
         if (latest && r.proving) {
-          // Mirror the engine: what the judge showed is proved, and a card the retry limit stopped is released.
+          // Mirror the engine: what was shown is proved, and a card the retry limit stopped is released.
           for (const v of found.verdicts) {
             const c = r.criteria.find((x) => x.number === v.number);
             if (v.verdict === "shows" && c && v.evidence) {
@@ -1168,12 +1164,9 @@ export function createMock() {
         found.passed = true;
         found.explanation = null;
         found.failure = null;
-        for (const [number, link] of review.held ?? []) {
-          const c = r.criteria.find((x) => x.number === number);
-          if (c) {
-            c.state = "proved";
-            c.evidence = link;
-          }
+        for (const v of found.verdicts) {
+          const c = r.criteria.find((x) => x.number === v.number);
+          if (v.verdict === "shows" && c && v.evidence) Object.assign(c, { state: "proved", evidence: v.evidence });
         }
         if (r.proving.stopped) {
           r.proving.stopped = null;

@@ -102,29 +102,18 @@ impl ScriptedRun {
         }
     }
 
-    /// A criteria judge run that answers with these verdicts, costing `cost_usd` over 2 turns.
+    /// A reviewer that says this about the criteria and finds nothing else, costing `cost_usd`.
     pub fn judging(verdicts: &[(u32, crate::Verdict, &str)], cost_usd: f64) -> Self {
-        let list = verdicts
-            .iter()
-            .map(|(number, verdict, reason)| crate::CriterionJudgement {
-                number: *number,
-                criterion: String::new(),
-                verdict: *verdict,
-                reason: (*reason).into(),
-                evidence: None,
-                overridden: None,
-            })
-            .collect();
-        Self {
-            messages: vec![AgentMessage::Verdicts(list), AgentMessage::Usage { cost_usd, turns: 2 }],
-            outcome: RunOutcome::Completed,
-            attempts: vec![],
-        }
+        Self::reviewing(verdicts, &[], cost_usd)
     }
 
-    /// A reviewer run that answers with this result and these findings (where, tried, happened),
-    /// costing `cost_usd` over 4 turns.
-    pub fn reviewing(result: crate::ReviewResult, findings: &[(&str, &str, &str)], cost_usd: f64) -> Self {
+    /// A reviewer that says this about the criteria and these are its findings (where, tried,
+    /// happened), costing `cost_usd` over 4 turns.
+    pub fn reviewing(verdicts: &[(u32, crate::Verdict, &str)], findings: &[(&str, &str, &str)], cost_usd: f64) -> Self {
+        let criteria = verdicts
+            .iter()
+            .map(|(number, answer, reason)| crate::ReviewVerdict { number: *number, answer: *answer, reason: (*reason).into(), ask: None })
+            .collect();
         let findings = findings
             .iter()
             .map(|(location, tried, happened)| crate::ReviewFinding {
@@ -138,12 +127,30 @@ impl ScriptedRun {
             .collect();
         Self {
             messages: vec![
-                AgentMessage::Review(Ok(crate::ReviewAnswer { result, findings })),
+                AgentMessage::Review(Ok(crate::ReviewAnswer { criteria, lines: vec![], findings })),
                 AgentMessage::Usage { cost_usd, turns: 4 },
             ],
             outcome: RunOutcome::Completed,
             attempts: vec![],
         }
+    }
+
+    /// The same reviewer's answer on each `check` line: number, whether it holds, why.
+    pub fn with_lines(mut self, lines: &[(u32, bool, &str)]) -> Self {
+        for m in &mut self.messages {
+            if let AgentMessage::Review(Ok(answer)) = m {
+                answer.lines = lines
+                    .iter()
+                    .map(|(number, holds, reason)| crate::ReviewVerdict {
+                        number: *number,
+                        answer: if *holds { crate::Verdict::Shown } else { crate::Verdict::Wrong },
+                        reason: (*reason).into(),
+                        ask: None,
+                    })
+                    .collect();
+            }
+        }
+        self
     }
 
     /// A run that opens a session and then tries these tool calls through the guard.
@@ -288,7 +295,7 @@ impl AgentRunner for FakeAgentRunner {
                 && request.prompt.starts_with("Review the change made for card #")
                 && !s.first().is_some_and(|r| r.messages.iter().any(|m| matches!(m, AgentMessage::Review(_))));
             if unscripted_review {
-                ScriptedRun::reviewing(crate::ReviewResult::Pass, &[], 0.0)
+                ScriptedRun::reviewing(&[], &[], 0.0)
             } else if s.is_empty() {
                 ScriptedRun { messages: vec![], outcome: RunOutcome::Completed, attempts: vec![] }
             } else {
@@ -315,8 +322,7 @@ impl AgentRunner for FakeAgentRunner {
                 | AgentMessage::Retro(_)
                 | AgentMessage::Setup(_)
                 | AgentMessage::Scores(_)
-                | AgentMessage::Verdicts(_)
-                | AgentMessage::Review(_)
+                    | AgentMessage::Review(_)
                 | AgentMessage::ToolCall { .. }
                 | AgentMessage::ModelRejected => {}
             }

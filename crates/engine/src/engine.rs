@@ -530,11 +530,11 @@ impl Engine {
             }),
             proving: self.state.proving.get(&card).cloned().map(|mut record| {
                 for run in &mut record.runs {
-                    let bar = crate::judge::review_override_bar(&self.state, card, run.number);
+                    let bar = crate::overrides::review_override_bar(&self.state, card, run.number);
                     if let Some(review) = &mut run.review {
                         review.can_override = bar.is_none();
                         review.override_in = match bar {
-                            Some(crate::judge::OverrideBar::MoveTo(phase)) => Some(phase),
+                            Some(crate::overrides::OverrideBar::MoveTo(phase)) => Some(phase),
                             _ => None,
                         };
                     }

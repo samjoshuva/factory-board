@@ -37,7 +37,7 @@
               "type": "null"
             }
           ],
-          "description": "The agent and model of the judge, the reviewer and whoever reads a `check` line. Absent:\nthe project's `[review]` settings."
+          "description": "The agent and model of the reviewer and whoever reads a `check` line. Absent:\nthe project's `[review]` settings."
         },
         "deliver": {
           "anyOf": [

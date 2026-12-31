@@ -38,7 +38,7 @@ pub struct PreparedRun {
     resume: Option<(String, Option<String>)>,
     database: String,
     spent_cost: f64,
-    /// What the card's Proving agents (criteria judge, checklist scorer) spent: counted against the cap.
+    /// What the card's Proving agents spent: counted against the cap.
     side_cost: f64,
     spent_turns: u32,
     gate: GatePolicy,
@@ -346,7 +346,6 @@ impl PreparedRun {
             | AgentMessage::Retro(_)
             | AgentMessage::Setup(_)
             | AgentMessage::Scores(_)
-            | AgentMessage::Verdicts(_)
             | AgentMessage::Review(_)
             | AgentMessage::ModelRejected => true,
             // A Worker holds one tool, and the run answers it: the report goes on the card when
@@ -565,7 +564,7 @@ impl Engine {
             Some(r) if resume || resume_from.is_some() => (r.cost_usd, r.turns),
             _ => (0.0, 0),
         };
-        // A fresh build session starts its own count; the judge's and scorer's spend of earlier
+        // A fresh build session starts its own count; the reviewer's spend of earlier
         // sessions is not carried into it.
         let fresh = !resume && resume_from.is_none();
         let side_cost = if fresh { 0.0 } else { self.state.runs.get(&card).map(|r| r.side_cost_usd).unwrap_or(0.0) };

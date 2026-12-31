@@ -24,7 +24,7 @@ pub trait AgentRunner: Send + Sync {
     fn gate_canary(&self, request: &RunRequest) -> Result<bool, EngineError>;
 
     /// Whether the agent can open an image file with its read tool under the read-only guard. The
-    /// criteria judge answers `cannot_tell` for an image it cannot open.
+    /// reviewer cannot call a criterion shown by an image it cannot open.
     fn can_read_images(&self) -> bool {
         true
     }
@@ -100,7 +100,7 @@ pub struct RunRequest {
     /// A sandboxed run's copy of the repo has nothing installed: the project's setup commands, to
     /// run in there once before the agent. Empty for a run on the host.
     pub setup: Vec<String>,
-    /// A run that only reads and answers (the judge, scorer, reviewer and the Orchestrator): the
+    /// A run that only reads and answers (the reviewer, a step's check and the Orchestrator): the
     /// agent is started without skills, slash commands or the parts of its prompt that change
     /// from run to run, so each run starts from a small, cacheable prompt.
     pub lean: bool,
@@ -127,8 +127,6 @@ pub enum AgentMessage {
     Setup(crate::SetupAnswer),
     /// The verdict on each `check` line of a step.
     Scores(Vec<crate::ItemScore>),
-    /// A criteria judge run's verdict on each criterion it was given.
-    Verdicts(Vec<crate::CriterionJudgement>),
     /// A reviewer's `factory-review` block, or why the block it wrote cannot be read. The last
     /// one wins, so a broken answer after a pass cancels it.
     Review(Result<crate::ReviewAnswer, String>),

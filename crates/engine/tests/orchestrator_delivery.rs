@@ -7,7 +7,7 @@ mod support;
 
 use factory_board_engine::fakes::{Attempt, Fakes, ScriptedRun};
 use factory_board_engine::{
-    Actor, Card, CardKind, Command, Engine, Event, IssueState, Phase, Plan, PlanDraft, PlanState, ProofKind, ReviewResult, Status,
+    Actor, Card, CardKind, Command, Engine, Event, IssueState, Phase, Plan, PlanDraft, PlanState, ProofKind, Status,
     TimelineKind,
 };
 use serde_json::json;
@@ -207,7 +207,7 @@ fn where_the_project_allows_it_it_opens_the_draft_pull_request_and_leaves_the_me
     run_on(&mut engine);
 
     let prs = fakes.github.pull_requests();
-    assert_eq!(prs.len(), 1);
+    assert_eq!(prs.len(), 1, "{:#?}", engine.timeline(7).iter().map(|e| e.text.clone()).collect::<Vec<_>>());
     assert!(prs[0].draft, "the board always opens it as a draft");
     assert_eq!(orchestrator_turns(&fakes), 0, "a rule does it");
     assert_eq!(at(&engine, 7), (Phase::new("Review"), Status::Idle));
@@ -275,7 +275,7 @@ fn work_the_agent_itself_calls_unfinished_goes_back_to_it_and_is_not_sent() {
         let mut scripted = fakes.agent.scripted.lock().unwrap();
         scripted.push(ScriptedRun::clean("s1", &["I ran out of time: the export writes no file yet."], 0.1, 2));
         // Every command passes. It is the reviewer who reads the work against the criteria.
-        scripted.push(ScriptedRun::reviewing(ReviewResult::Fail, &[("src/export.rs", "Exported the board", "No file is written")], 0.1));
+        scripted.push(ScriptedRun::reviewing(&[], &[("src/export.rs", "Exported the board", "No file is written")], 0.1));
     }
     let build = engine.take_ready_jobs().jobs.remove(0);
     let report = build.execute(&mut |_| {}, &mut |_| vec![]);

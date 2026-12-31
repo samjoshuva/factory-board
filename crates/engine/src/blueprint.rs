@@ -2,7 +2,7 @@
 //!
 //! A step is written once and says what to do; the board adds the rest. A card waits in Inbox
 //! before the first step. After the last step that builds, a Blueprint that delivers by pull
-//! request puts it in **Checks** (the project's own checks, the criteria judge and the reviewer).
+//! request puts it in **Checks** (the project's own checks and the reviewer).
 //! Then comes **Review**, where a person decides, then delivery, then Done. Those four are places
 //! the board keeps for every Blueprint, so no step may take their names and no file can leave
 //! them out: see [`Blueprint::places`].
@@ -55,7 +55,7 @@ pub struct Blueprint {
     /// approve it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deliver: Option<Deliver>,
-    /// The agent and model of the judge, the reviewer and whoever reads a `check` line. Absent:
+    /// The agent and model of the reviewer and whoever reads a `check` line. Absent:
     /// the project's `[review]` settings.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checker: Option<AgentPick>,

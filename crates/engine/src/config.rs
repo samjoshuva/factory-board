@@ -101,7 +101,7 @@ pub struct ReviewSection {
     /// The project's agentic end-to-end suite. The board runs it in the card's worktree before
     /// the reviewer starts; its exit status alone says whether it passed. May use `{db}` and `{card}`.
     pub e2e: Option<String>,
-    /// The model of the judge, the checklist scorer and the reviewer. They read and answer, so a
+    /// The model of the reviewer and of whoever reads a step's `check` lines. They read and answer, so a
     /// small one does: absent means `haiku`, not the model that builds.
     #[serde(default)]
     pub model: Option<String>,

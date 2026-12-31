@@ -8,7 +8,7 @@ use factory_board_engine::fakes::{Fakes, ScriptedRun, FAKE_HEAD};
 use factory_board_engine::ports::{CiState, Clock, ReviewState};
 use factory_board_engine::{
     Card, CardKind, Command, CriterionPlan, Engine, EngineError, Event, Mover, Phase, Plan, PlanState, ProofContext, ProofItem,
-    ProofKind, ProofOutcome, ProofRunner, ResultStatus, ReviewResult, Status, TimelineKind, Verdict, IssueMirror, LOCAL_ID_BASE, SETTLE_SECS,
+    ProofKind, ProofOutcome, ProofRunner, ResultStatus, Status, TimelineKind, Verdict, IssueMirror, LOCAL_ID_BASE, SETTLE_SECS,
 };
 
 const BODY: &str = "Export the board.\n\n## Acceptance criteria\n\n1. Export writes a file\n";
@@ -122,13 +122,13 @@ fn board_with(extra: &str, changed: &[&str], on_github: bool, criteria_proved: b
     script(&fakes, ScriptedRun::clean("s", &["Built it"], 0.1, 3));
     engine.dispatch(Command::StartRun { card: id, repo: "/repo".into(), prompt: None }).unwrap();
     engine.dispatch(Command::MoveCard { card: id, to: Phase::new("Checks"), by: Mover::Agent }).unwrap();
-    script(&fakes, ScriptedRun::judging(&[(1, if criteria_proved { Verdict::Shows } else { Verdict::CannotTell }, "The file is export.csv")], 0.1));
-    script(&fakes, ScriptedRun::reviewing(ReviewResult::Pass, &[], 0.1));
+    script(&fakes, ScriptedRun::judging(&[(1, if criteria_proved { Verdict::Shown } else { Verdict::NotShown }, "The file is export.csv")], 0.1));
+    script(&fakes, ScriptedRun::reviewing(&[], &[], 0.1));
     engine.dispatch(Command::RunProving { card: id, repo: "/repo".into() }).unwrap();
     let run = engine.card_page(id).unwrap().proving.unwrap().runs.last().unwrap().clone();
     assert!(run.passed, "{:?}", run.explanation);
-    // Proved and with no GitHub, it went to review by itself.
-    if on_github || !criteria_proved {
+    // With no GitHub it went to review by itself.
+    if on_github {
         engine.dispatch(Command::SendToReview { card: id, approve_unproved: !criteria_proved }).unwrap();
     }
     engine.dispatch(Command::ConnectFolder { folder: "/repo".into() }).unwrap();

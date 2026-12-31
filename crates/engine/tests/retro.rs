@@ -397,7 +397,6 @@ fn a_follow_up_idea_proposal_captures_an_idea_when_approved() {
 fn through_the_gates(engine: &mut Engine, ticket: u64) -> u64 {
     engine.dispatch(Command::MoveCard { card: ticket, to: Phase::new("Checks"), by: Mover::Agent }).unwrap();
     engine.dispatch(Command::RunProving { card: ticket, repo: REPO.into() }).unwrap();
-    engine.dispatch(Command::SendToReview { card: ticket, approve_unproved: true }).unwrap();
     engine.dispatch(Command::OpenPullRequest { card: ticket, repo: REPO.into() }).unwrap();
     *engine.state().pull_requests.keys().next().expect("a pull request")
 }

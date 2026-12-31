@@ -62,7 +62,6 @@ fn in_review(fakes: &Fakes, method: &str) -> Engine {
     engine.dispatch(Command::StartRun { card: CARD, repo: "/repo".into(), prompt: None }).unwrap();
     engine.dispatch(Command::MoveCard { card: CARD, to: Phase::new("Checks"), by: Mover::Agent }).unwrap();
     engine.dispatch(Command::RunProving { card: CARD, repo: "/repo".into() }).unwrap();
-    engine.dispatch(Command::SendToReview { card: CARD, approve_unproved: true }).unwrap();
     engine
 }
 
@@ -188,7 +187,7 @@ fn proved_by_the_board(verdict: Verdict) -> (Fakes, Engine) {
 
 #[test]
 fn without_github_a_fully_proved_card_goes_to_review_by_itself() {
-    let (fakes, engine) = proved_by_the_board(Verdict::Shows);
+    let (fakes, engine) = proved_by_the_board(Verdict::Shown);
 
     let card = &engine.state().cards[0];
     assert_eq!((card.phase.clone(), card.status), (Phase::new("Review"), Status::Idle));
@@ -198,9 +197,10 @@ fn without_github_a_fully_proved_card_goes_to_review_by_itself() {
 }
 
 #[test]
-fn without_github_a_card_with_an_unproved_criterion_still_waits_for_the_founder() {
-    let (_, engine) = proved_by_the_board(Verdict::CannotTell);
+fn without_github_a_card_with_an_unproved_criterion_goes_to_review_and_says_so() {
+    let (_, engine) = proved_by_the_board(Verdict::NotShown);
 
     let card = &engine.state().cards[0];
-    assert_eq!((card.phase.clone(), card.status), (Phase::new("Checks"), Status::NeedsYou));
+    assert_eq!((card.phase.clone(), card.status), (Phase::new("Review"), Status::Idle));
+    assert!(engine.timeline(CARD).iter().any(|e| e.text.contains("criteria 1 are not proved, so look at those yourself")));
 }

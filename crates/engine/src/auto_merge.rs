@@ -229,6 +229,9 @@ impl Engine {
         if !run.weakened.is_empty() {
             return Some(run.weakened.join(" "));
         }
+        if let Some(line) = run.checklist.iter().find(|l| l.status != crate::ResultStatus::Passed && l.overridden.is_none()) {
+            return Some(format!("Not shown to hold: {}", line.item));
+        }
         if run.review.as_ref().is_none_or(|r| r.status != ReviewStatus::Passed) {
             return Some("No reviewer cleared it in its last Checks run.".into());
         }

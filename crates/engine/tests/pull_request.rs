@@ -93,7 +93,7 @@ fn reviewed(fakes: &Fakes, tickets: Vec<(Card, String, Plan)>) -> Engine {
     for (card, _, _) in &tickets {
         let id = card.id;
         fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("s", &["Built it"], 0.1, 3));
-        fakes.agent.scripted.lock().unwrap().push(ScriptedRun::judging(&[(1, factory_board_engine::Verdict::Shows, "ok")], 0.0));
+        fakes.agent.scripted.lock().unwrap().push(ScriptedRun::judging(&[(1, factory_board_engine::Verdict::Shown, "ok")], 0.0));
         engine.dispatch(Command::StartRun { card: id, repo: "/repo".into(), prompt: None }).unwrap();
         engine.dispatch(Command::MoveCard { card: id, to: Phase::new("Checks"), by: Mover::Agent }).unwrap();
         engine.dispatch(Command::RunProving { card: id, repo: "/repo".into() }).unwrap();
@@ -228,17 +228,17 @@ fn an_unproved_criterion_is_bold_with_the_founders_approval_recorded() {
 }
 
 #[test]
-fn the_body_shows_the_judges_verdict_and_reason_under_each_criterion() {
+fn the_body_shows_the_reviewers_verdict_and_reason_under_each_criterion() {
     let fakes = Fakes::new();
     let mut engine = two_tickets(&fakes);
     open(&mut engine);
     let body = fakes.github.pull_request(review_of(&engine)).body;
     let tickets_section = body.split("## Tickets").nth(1).unwrap().split("## Proof").next().unwrap();
 
-    assert!(tickets_section.contains("  - Criteria judge: shows. ok"), "{tickets_section}");
-    // Criterion 2 of #7 had no evidence, so the judge was never asked about it.
+    assert!(tickets_section.contains("  - Reviewer: shown. ok"), "{tickets_section}");
+    // Criterion 2 of #7 had no evidence, so it is not shown.
     let export = tickets_section.split("### #8").next().unwrap();
-    assert_eq!(export.matches("Criteria judge:").count(), 1, "{export}");
+    assert_eq!(export.matches("Reviewer: shown").count(), 1, "{export}");
 }
 
 #[test]
@@ -251,7 +251,7 @@ fn an_overridden_rejection_shows_the_verdict_and_the_founders_note() {
         run.verdicts = vec![factory_board_engine::CriterionJudgement {
             criterion: String::new(),
             number: 1,
-            verdict: factory_board_engine::Verdict::DoesNotShow,
+            verdict: factory_board_engine::Verdict::Wrong,
             reason: "The screenshot shows a blank page".into(),
             evidence: None,
             overridden: Some(factory_board_engine::ChecklistOverride { note: "Loads slowly in CI".into(), at: 5 }),
@@ -263,7 +263,7 @@ fn an_overridden_rejection_shows_the_verdict_and_the_founders_note() {
     let body = fakes.github.pull_request(review_of(&engine)).body;
 
     assert!(
-        body.contains("  - Criteria judge: does not show. The screenshot shows a blank page. Overridden by the founder: Loads slowly in CI"),
+        body.contains("  - Reviewer: does not hold. The screenshot shows a blank page. Overridden by the founder: Loads slowly in CI"),
         "{body}"
     );
 }
@@ -278,7 +278,7 @@ fn a_rework_edits_the_same_pr_to_show_the_latest_run_and_collapse_the_earlier_on
 
     // Rework on #7: back to Checks, proved again (run 2), sent to review again.
     engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Checks"), by: Mover::Founder }).unwrap();
-    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::judging(&[(1, factory_board_engine::Verdict::Shows, "ok")], 0.0));
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::judging(&[(1, factory_board_engine::Verdict::Shown, "ok")], 0.0));
     engine.dispatch(Command::RunProving { card: 7, repo: "/repo".into() }).unwrap();
     engine.dispatch(Command::SendToReview { card: 7, approve_unproved: true }).unwrap();
     let events = engine.dispatch(Command::UpdatePullRequest { card: review, repo: "/repo".into() }).unwrap();
@@ -375,7 +375,7 @@ fn the_agents_credential_cannot_merge_or_open_pull_requests() {
             Verdict::Deny { .. }
         ));
         assert!(matches!(gates::guard(&request.gate, &tool("gh pr merge 12 --admin")), Verdict::Deny { .. }));
-        // A read-only run (the criteria judge) is not even asked: it is refused.
+        // A read-only run (the reviewer) is not even asked: it is refused.
         let create = gates::guard(&request.gate, &tool("gh pr create --draft"));
         assert!(if request.gate.read_only { matches!(create, Verdict::Deny { .. }) } else { matches!(create, Verdict::Ask { .. }) });
         assert!(matches!(gates::guard(&request.gate, &tool("git push origin main")), Verdict::Deny { .. }));

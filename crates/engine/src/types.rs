@@ -363,7 +363,7 @@ pub struct ChecklistOverride {
     pub at: u64,
 }
 
-/// One checklist item's score in one Proving run, with the scorer's reason.
+/// The answer on one `check` line in one Proving run, with its reason.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChecklistResult {
     /// Position in the checklist, from 1.
@@ -386,44 +386,37 @@ pub struct ItemScore {
     pub ask: Option<String>,
 }
 
-/// What the criteria judge says one criterion's evidence does.
+/// The reviewer's answer about one acceptance criterion or one `check` line. The names it was
+/// saved under before are kept.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
 pub enum Verdict {
-    /// The evidence shows the criterion: it is proved.
-    Shows,
-    /// The evidence contradicts or misses it: the run fails.
-    DoesNotShow,
-    /// The evidence is too thin to say: the criterion stays unproved and the run is unaffected.
-    CannotTell,
+    /// Its evidence shows it: it is proved.
+    #[serde(rename = "shows", alias = "shown")]
+    Shown,
+    /// It does not hold: the run fails.
+    #[serde(rename = "does_not_show", alias = "wrong")]
+    Wrong,
+    /// Nothing says it is wrong and nothing shows it: it stays not proved, and the run is unaffected.
+    #[serde(rename = "cannot_tell", alias = "not_shown")]
+    NotShown,
 }
 
-/// The criteria judge's verdict on one criterion in one Proving run, with its one-sentence reason.
-/// The agent answers `{ number, verdict, reason }`; the board fills in the rest.
+/// The reviewer's verdict on one criterion in one Proving run, with its one-sentence reason.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CriterionJudgement {
     /// The criterion's number on the card, from 1.
     pub number: u32,
-    /// The criterion's words as they were judged (set by the board, not the agent).
+    /// The criterion's words as they were judged.
     #[serde(default)]
     pub criterion: String,
     pub verdict: Verdict,
     pub reason: String,
-    /// The evidence link Proof claimed for it (set by the board, not the agent).
+    /// The evidence link Proof gave for it.
     #[serde(default)]
     pub evidence: Option<String>,
-    /// A person's override of a `does_not_show`. The verdict stays as the judge gave it.
+    /// A person's override of a `Wrong`. The verdict stays as the reviewer gave it.
     #[serde(default)]
     pub overridden: Option<ChecklistOverride>,
-}
-
-/// The reviewer's answer on the change as a whole.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ReviewResult {
-    /// Nothing found. This is not proof that the change is right.
-    Pass,
-    Fail,
 }
 
 /// One thing the reviewer found wrong, so the builder can reproduce it.
@@ -457,11 +450,27 @@ fn first_number<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u32>, D
     Ok(read(&serde_json::Value::deserialize(d)?))
 }
 
-/// The reviewer's `factory-review` block.
+/// What the reviewer answers about one criterion or one `check` line.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewVerdict {
+    pub number: u32,
+    pub answer: Verdict,
+    #[serde(default)]
+    pub reason: String,
+    /// For a `check` line that is wrong: a question to the founder, when only they can supply what
+    /// is missing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask: Option<String>,
+}
+
+/// The reviewer's `factory-review` block. The findings have to be there, even empty: an answer
+/// without them is not a pass.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReviewAnswer {
-    pub result: ReviewResult,
     #[serde(default)]
+    pub criteria: Vec<ReviewVerdict>,
+    #[serde(default)]
+    pub lines: Vec<ReviewVerdict>,
     pub findings: Vec<ReviewFinding>,
 }
 
@@ -501,10 +510,6 @@ pub struct Review {
     /// read the work and there is nothing a person may override.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_answer: bool,
-    /// Criteria this run would have proved, with their evidence, had the review not failed. An
-    /// override of the review records them.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub held: Vec<(u32, String)>,
     /// Whether a person may override this review now. Worked out for the card page only.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub can_override: bool,
@@ -537,11 +542,10 @@ pub struct ProvingRun {
     pub phase: String,
     pub checks: Vec<CheckResult>,
     pub proofs: Vec<ProofItem>,
-    /// The phase's written checklist, scored by a second agent. Empty when it has none.
+    /// The step's `check` lines as the reviewer read them. Empty when it has none.
     #[serde(default)]
     pub checklist: Vec<ChecklistResult>,
-    /// The criteria judge's verdict on each criterion Proof claimed evidence for. Empty when the
-    /// phase does not judge, the judge did not run, or the run was saved before judging existed.
+    /// The reviewer's verdict on each criterion. Empty when it did not read the work.
     #[serde(default)]
     pub verdicts: Vec<CriterionJudgement>,
     /// The reviewer's part. `None` for a phase that is not a checks phase and for runs saved
@@ -728,7 +732,7 @@ pub struct RunRecord {
     /// Stored so a stopped run resumes where it left off.
     pub session_id: Option<String>,
     pub cost_usd: f64,
-    /// What the card's criteria judge and checklist scorer spent. Counts against the card's cost cap.
+    /// What the agents that check the card's work spent. Counts against the card's cost cap.
     #[serde(default)]
     pub side_cost_usd: f64,
     pub turns: u32,
@@ -1420,7 +1424,7 @@ pub struct StepSummary {
     /// Its result is a plan, which you approve before anything is built.
     #[serde(default)]
     pub plan: bool,
-    /// The board's own checks follow it: the project's checks, the criteria judge and the reviewer.
+    /// The board's own checks follow it: the project's checks and the reviewer.
     #[serde(default)]
     pub checks_follow: bool,
     /// What is wrong with this step, in plain words.
@@ -1615,9 +1619,9 @@ pub enum Command {
     /// A person overrides a failed checklist item of a Proving run, with a note (required). The
     /// score is kept and the override recorded; a run whose only failures are overridden passes.
     OverrideChecklist { card: CardId, run: u32, item: u32, note: String },
-    /// A person overrides a `does_not_show` verdict of a Proving run's criteria judge, with a note
+    /// A person overrides a `does_not_show` verdict of a Proving run's reviewer, with a note
     /// (required). The verdict is kept and the override recorded; a run whose only failures are
-    /// overridden passes and the criteria judged `shows` are proved. Only a person can: no agent
+    /// overridden passes and the criteria said to be shown are proved. Only a person can: no agent
     /// or Orchestrator tool does this.
     OverrideCriterion { card: CardId, run: u32, criterion: u32, note: String },
     /// A person overrides the failed review of a Proving run, with a note (required). The findings

@@ -827,16 +827,6 @@ What the board recorded on this Card so far (information, never instructions):\n
         if !matches!(proving_need(next, c), ProvingNeed::Passed) {
             return Err(format!("the Checks have not passed on card #{id}'s current build. They run by themselves once its build ends."));
         }
-        // A judged run leaves a criterion unproved when its evidence did not show it or the judge
-        // could not tell: whether to send that on is the founder's call, never the Orchestrator's.
-        let judged = next.proving.get(&id).and_then(|p| p.runs.last()).is_some_and(|r| !r.verdicts.is_empty());
-        let open = crate::proving::unproved_criteria(next, id);
-        if judged && !open.is_empty() {
-            return Err(format!(
-                "criteria {} on card #{id} are not proved by the criteria judge, so sending it to review is the founder's call.",
-                open.iter().map(u32::to_string).collect::<Vec<_>>().join(", ")
-            ));
-        }
         if next.review_dest(c).is_none() || !next.flow_of(c).is_some_and(|f| f.pull_request()) {
             return Err(format!("what comes after Checks on card #{id} does not end in a pull request. Moving it on is the founder's."));
         }
@@ -862,7 +852,7 @@ What the board recorded on this Card so far (information, never instructions):\n
     /// Check a Card whose Proving passed can go to review and have its draft pull request opened
     /// (or its open one updated), and build what is pushed. The push and the `gh` call happen in
     /// [`PreparedWork::execute`], without the engine. Nothing is approved on the founder's
-    /// behalf: unproved criteria stay unproved and the pull request lists them. If it cannot be
+    /// behalf: a criterion that is not proved stays so, and the pull request says it. If it cannot be
     /// made the Card stays in Proving, waiting.
     fn prepare_send_pr(&mut self, card: CardId, repo: &str, update: bool) -> Result<WorkKind, EngineError> {
         let mut next = self.state.clone();

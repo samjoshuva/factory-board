@@ -159,7 +159,7 @@ function TicketProof({ page, onOpenCard }: { page: CardPage; onOpenCard: (id: nu
         <div className="flex flex-col gap-1">
           <Results what="proof" items={others.map((p) => ({ name: p.name, status: p.status, detail: p.summary }))} />
           <Results what="check" items={run.checks.map((c) => ({ name: c.name, status: c.status, detail: c.command, log: c.log_tail }))} />
-          <Results what="checklist item" items={run.checklist.map((c) => ({ name: c.item, status: c.status, detail: c.overridden ? `Overridden by you: ${c.overridden.note}` : c.reason }))} />
+          <Results what="line" items={run.checklist.map((c) => ({ name: c.item, status: c.status, detail: c.overridden ? `Overridden by you: ${c.overridden.note}` : c.reason }))} />
         </div>
       ) : (
         <p className="text-sm text-muted-foreground">Nothing was checked on this ticket.</p>

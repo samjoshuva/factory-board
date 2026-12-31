@@ -309,10 +309,6 @@ pub fn parse_line(line: &str) -> Parsed {
                         if let Some(scores) = factory_board_engine::checklist::parse_scores(full) {
                             out.push(AgentMessage::Scores(scores));
                         }
-                        // The criteria judge ends with a fenced factory-criteria block.
-                        if let Some(verdicts) = factory_board_engine::judge::parse_verdicts(full) {
-                            out.push(AgentMessage::Verdicts(verdicts));
-                        }
                         // The reviewer ends with a fenced factory-review block. A broken one is
                         // reported too, so it cannot leave an earlier answer standing.
                         if let Some(review) = factory_board_engine::review::parse_review(full) {
@@ -446,8 +442,8 @@ fn offer_tools_to_sandbox<'a>(
 }
 
 /// For a run offered no board tools: an `--mcp-config` with no servers. With `--strict-mcp-config`
-/// the agent then loads none of the user's own MCP servers and plugins. Without it every judge,
-/// scorer and reviewer run was handed their whole tool list (hundreds of definitions, a few
+/// the agent then loads none of the user's own MCP servers and plugins. Without it every
+/// reviewer run was handed their whole tool list (hundreds of definitions, a few
 /// hundred thousand tokens written to the cache per run) and used none of them.
 fn write_no_mcp(dir: &Path) -> Result<std::path::PathBuf, EngineError> {
     let failed = |e: std::io::Error| EngineError::Agent(format!("could not write the agent's empty tool list: {e}"));
@@ -841,24 +837,12 @@ mod tests {
 
     #[test]
     fn a_fenced_factory_review_block_becomes_a_review() {
-        let text = "Done.\\n```factory-review\\n{\\\"result\\\": \\\"fail\\\", \\\"findings\\\": [{\\\"where\\\": \\\"a.rs:1\\\", \\\"tried\\\": \\\"An empty board\\\", \\\"happened\\\": \\\"No file\\\"}]}\\n```";
+        let text = "Done.\\n```factory-review\\n{\\\"findings\\\": [{\\\"where\\\": \\\"a.rs:1\\\", \\\"tried\\\": \\\"An empty board\\\", \\\"happened\\\": \\\"No file\\\"}]}\\n```";
         let line = format!(r#"{{"type":"assistant","message":{{"content":[{{"type":"text","text":"{text}"}}]}}}}"#);
         let Parsed::Messages(messages) = parse_line(&line) else { panic!("not parsed") };
         let review = messages.iter().find_map(|m| if let AgentMessage::Review(r) = m { Some(r.clone()) } else { None });
         let review = review.expect("a Review message").expect("a readable block");
-        assert_eq!(review.result, factory_board_engine::ReviewResult::Fail);
         assert_eq!(review.findings[0].location, "a.rs:1");
-    }
-
-    #[test]
-    fn a_fenced_factory_criteria_block_becomes_verdicts() {
-        let text = "Done.\\n```factory-criteria\\n[{\\\"number\\\": 2, \\\"verdict\\\": \\\"does_not_show\\\", \\\"reason\\\": \\\"The page lists nothing.\\\"}]\\n```";
-        let line = format!(r#"{{"type":"assistant","message":{{"content":[{{"type":"text","text":"{text}"}}]}}}}"#);
-        let Parsed::Messages(messages) = parse_line(&line) else { panic!("not parsed") };
-        let verdicts = messages.iter().find_map(|m| if let AgentMessage::Verdicts(v) = m { Some(v.clone()) } else { None });
-        let verdicts = verdicts.expect("a Verdicts message");
-        assert_eq!((verdicts[0].number, verdicts[0].verdict), (2, factory_board_engine::Verdict::DoesNotShow));
-        assert_eq!(verdicts[0].reason, "The page lists nothing.");
     }
 
     #[test]

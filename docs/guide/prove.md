@@ -9,14 +9,14 @@ An agent saying "done" is not proof. Factory checks the work itself, in this ord
 
 1. **Checks.** Your own commands, such as your tests. The first failure stops the rest.
 2. **Proof.** Screenshots, measurements or a test, whichever the plan asked for.
-3. **Criteria.** A fresh agent looks at the evidence for each thing you asked for, and says whether it shows it, does not show it, or cannot tell.
-4. **Reviewer.** Another fresh agent reads the change against what you asked for.
+3. **Reviewer.** One fresh agent, which only reads, looks at the change and its proof. For each thing you asked for it says **Shown**, **Wrong** or **Not shown**, with the reason. Then it lists anything else that is wrong.
 
-The two agents can only hold work back. They can never pass something that failed a check.
+The reviewer can only hold work back. It can never pass something that failed a check.
 
-When the only evidence is the output of your tests, the criteria agent can say it shows something or that it cannot tell. It cannot fail the card for what the output leaves out.
+- **Wrong** sends the card back to be fixed.
+- **Not shown** means nothing looks wrong, but nothing proves it either. The card goes on to your review marked "not proved", and Factory never merges it by itself.
 
-Which of these run depends on your steps. The ready-made Software way of working uses all four.
+Which of these run depends on your steps. The ready-made Software way of working uses all three.
 
 ## The three kinds of proof
 
@@ -42,6 +42,6 @@ The builder is told these rules before it starts. When a card comes back for ano
 
 ## When you disagree
 
-You can overrule the reviewer or the criteria check. Press **Override**, write why, and press **Override with note**. Your note is kept on the card. Once nothing else is open, the card goes on as if the check had passed.
+You can overrule the reviewer on a criterion, a `check` line or the whole review. Press **Override**, write why, and press **Override with note**. Your note is kept on the card. Once nothing else is open, the card goes on as if the check had passed.
 
-Press **Send to review** when you are satisfied. If some criteria are not proved, the button says **Send to review anyway**, and the pull request lists what was not proved.
+Where your project lets Factory open pull requests, a card that passes goes to Review by itself, and the pull request lists what was not proved. Otherwise press **Send to review** when you are satisfied. If some criteria are not proved, the button says **Send to review anyway**.

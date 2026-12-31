@@ -1,9 +1,9 @@
-//! A step's own `check` lines in Checks: a second, read-only agent scores the work against them.
+//! A step's own `check` lines in Checks: the reviewer reads the work against them.
 
 use factory_board_engine::fakes::{Attempt, Fakes, ScriptedRun};
-use factory_board_engine::ports::{AgentMessage, RunOutcome};
+use factory_board_engine::ports::AgentMessage;
 use factory_board_engine::{
-    Command, CriterionPlan, Engine, ItemScore, Mover, Phase, PlanDraft, ProofKind, ResultStatus, Status,
+    Command, CriterionPlan, Engine, Mover, Phase, PlanDraft, ProofKind, ResultStatus, Status,
     TimelineKind,
 };
 
@@ -27,20 +27,13 @@ check = ["Has a title", "Cites a source", "No jargon"]
 const REPO: &str = "/repo";
 
 fn scores(list: &[(u32, bool, &str)]) -> ScriptedRun {
-    ScriptedRun {
-        messages: vec![AgentMessage::Scores(
-            list.iter().map(|(n, pass, why)| ItemScore { number: *n, pass: *pass, reason: (*why).into(), ask: None }).collect(),
-        )],
-        outcome: RunOutcome::Completed,
-        attempts: vec![],
-    }
+    ScriptedRun::judging(&[], 0.0).with_lines(list)
 }
 
 fn scoring_card() -> (Fakes, Engine) {
     let fakes = Fakes::new();
     fakes.repo.put("factory.toml", FACTORY_TOML);
     fakes.repo.put("blueprint.toml", BLUEPRINT);
-    fakes.agent.reviewer_finds_nothing();
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
     engine.dispatch(Command::ConnectRepo { repo: "me/app".into() }).unwrap();
     fakes.github.file_issue("Essay", "Write it.\n\n## Acceptance criteria\n\n1. Reads well\n", &["inbox"]);
@@ -81,8 +74,7 @@ fn each_item_shows_a_pass_or_fail_with_a_reason() {
     let seen: Vec<_> = run.checklist.iter().map(|i| (i.item.as_str(), i.status, i.reason.as_str())).collect();
     assert_eq!(seen[1], ("Cites a source", ResultStatus::Passed, "Cites the 2024 report"));
     assert_eq!(seen.len(), 3);
-    // The reviewer reads the change after the lines are scored.
-    let prompt = fakes.agent.requests.lock().unwrap().iter().rev().nth(1).unwrap().prompt.clone();
+    let prompt = fakes.agent.requests.lock().unwrap().last().unwrap().prompt.clone();
     assert!(prompt.contains("1. Has a title") && prompt.contains("3. No jargon"), "{prompt}");
 }
 
@@ -101,17 +93,17 @@ fn a_failed_item_sends_the_card_back_with_the_reasons() {
 }
 
 #[test]
-fn an_item_the_scorer_left_out_does_not_pass() {
+fn a_line_the_reviewer_left_out_is_not_shown_and_does_not_send_the_card_back() {
     let (fakes, mut engine) = scoring_card();
     fakes.agent.scripted.lock().unwrap().push(scores(&[(1, true, "ok")]));
     score(&mut engine);
     let run = &engine.card_page(1).unwrap().proving.unwrap().runs[0];
-    assert!(!run.passed);
-    assert_eq!(run.checklist[2].status, ResultStatus::Failed);
+    assert!(run.passed, "{:?}", run.explanation);
+    assert_eq!(run.checklist[2].status, ResultStatus::Skipped);
 }
 
 #[test]
-fn the_scoring_agent_cannot_change_the_work() {
+fn the_reviewer_cannot_change_the_work() {
     let (fakes, mut engine) = scoring_card();
     let mut run = scores(&[(1, true, "ok"), (2, true, "ok"), (3, true, "ok")]);
     run.attempts = vec![Attempt::tool("Write", serde_json::json!({ "file_path": "draft.md" }))];
@@ -120,7 +112,7 @@ fn the_scoring_agent_cannot_change_the_work() {
 
     let request = fakes.agent.requests.lock().unwrap().last().unwrap().clone();
     assert!(request.gate.read_only);
-    assert!(engine.timeline(1).iter().any(|e| e.text.contains("scoring agent tried")), "the attempt is recorded");
+    assert!(engine.timeline(1).iter().any(|e| e.text.contains("The reviewer tried")), "the attempt is recorded");
 }
 
 #[test]
@@ -143,38 +135,20 @@ fn a_person_overrides_a_failed_item_with_a_note_and_it_is_recorded() {
     let item = &record.runs[1].checklist[1];
     assert_eq!(item.status, ResultStatus::Failed, "the score itself is kept");
     assert_eq!(item.overridden.as_ref().unwrap().note, note);
-    // The reviewer had not read that work yet, so the next run keeps the override and reaches it.
-    assert!(!record.runs[1].passed);
-    fakes.agent.scripted.lock().unwrap().push(scores(&[(1, true, "ok"), (2, false, "No source"), (3, true, "ok")]));
-    score(&mut engine);
-    let record = engine.card_page(1).unwrap().proving.unwrap();
-    assert!(record.runs[2].passed && record.stopped.is_none(), "{:?}", record.runs[2].explanation);
+    assert!(record.runs[1].passed && record.stopped.is_none(), "{:?}", record.runs[1].explanation);
     assert!(engine.timeline(1).iter().any(|e| matches!(e.kind, TimelineKind::ProofRecorded) && e.text.contains(note)));
     // The run passed with the override, so the checks count as passed and the card may be sent on.
     engine.dispatch(Command::SendToReview { card: 1, approve_unproved: true }).unwrap();
     assert_eq!(engine.state().cards[0].phase, Phase::new("Review"));
 }
 
-#[test]
-fn the_scorers_cost_is_entered_in_the_ledger() {
-    let (fakes, mut engine) = scoring_card();
-    let mut run = scores(&[(1, true, "ok"), (2, true, "ok"), (3, true, "ok")]);
-    run.messages.push(AgentMessage::Usage { cost_usd: 0.4, turns: 3 });
-    fakes.agent.scripted.lock().unwrap().push(run);
-
-    score(&mut engine);
-
-    let card = engine.activity().cards.into_iter().find(|c| c.card == 1).unwrap();
-    assert!((card.cost_usd - 0.6).abs() < 1e-9, "plan 0.1, build 0.1 and scorer 0.4, got {}", card.cost_usd);
-    assert_eq!(card.agent_runs, 4, "the reviewer is the fourth");
-}
 
 #[test]
 fn a_line_only_a_person_can_meet_asks_them_and_the_answer_goes_to_the_builder() {
     let (fakes, mut engine) = scoring_card();
     let mut run = scores(&[(1, true, "ok"), (2, false, "No source is named"), (3, true, "ok")]);
-    if let AgentMessage::Scores(list) = &mut run.messages[0] {
-        list[1].ask = Some("Which report may we cite?".into());
+    if let AgentMessage::Review(Ok(answer)) = &mut run.messages[0] {
+        answer.lines[1].ask = Some("Which report may we cite?".into());
     }
     fakes.agent.scripted.lock().unwrap().push(run);
     score(&mut engine);
@@ -194,15 +168,13 @@ fn a_line_only_a_person_can_meet_asks_them_and_the_answer_goes_to_the_builder() 
 fn letting_the_line_through_withdraws_the_question() {
     let (fakes, mut engine) = scoring_card();
     let mut run = scores(&[(1, true, "ok"), (2, false, "No source is named"), (3, true, "ok")]);
-    if let AgentMessage::Scores(list) = &mut run.messages[0] {
-        list[1].ask = Some("Which report may we cite?".into());
+    if let AgentMessage::Review(Ok(answer)) = &mut run.messages[0] {
+        answer.lines[1].ask = Some("Which report may we cite?".into());
     }
     fakes.agent.scripted.lock().unwrap().push(run);
     score(&mut engine);
     engine.dispatch(Command::OverrideChecklist { card: 1, run: 1, item: 2, note: "None is needed".into() }).unwrap();
-    fakes.agent.scripted.lock().unwrap().push(scores(&[(1, true, "ok"), (2, false, "No source"), (3, true, "ok")]));
-    score(&mut engine);
 
     assert!(engine.founder_questions().is_empty());
-    assert!(engine.card_page(1).unwrap().proving.unwrap().runs[1].passed);
+    assert!(engine.card_page(1).unwrap().proving.unwrap().runs[0].passed);
 }

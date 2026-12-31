@@ -16,7 +16,7 @@ check = ["The change holds only what the card asked for"]
 
 A Card waits in Inbox, goes through the steps in order, stops in Review for the person, and is Done. The board adds these itself, so never write a step for them:
 
-- Checks, after the last step that builds, when `deliver = "pull request"`: the project's own checks, a fresh agent that judges each acceptance criterion, and a fresh agent that reviews the change. Work that falls short goes back to be fixed, up to the retry limit.
+- Checks, after the last step that builds, when `deliver = "pull request"`: the project's own checks, a fresh agent that says whether each acceptance criterion is shown, and a fresh agent that reviews the change. Work that falls short goes back to be fixed, up to the retry limit.
 - Review, always: the person reads the result and approves it before anything is delivered.
 
 What a step may have:

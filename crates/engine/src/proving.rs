@@ -17,8 +17,6 @@
 
 use std::sync::Arc;
 
-use crate::checklist::ChecklistJob;
-use crate::judge::{JudgeJob, Kept};
 use crate::review::ReviewJob;
 use crate::config::ProjectConfig;
 use crate::ports::{CommandEnv, ProofFolder, RunFolder, RunRequest, Worktrees};
@@ -96,19 +94,14 @@ pub struct PreparedProving {
     browser: Arc<dyn crate::ports::Browser>,
     folder: RunFolder,
     store: Arc<dyn ProofFolder>,
-    /// The `check` of the step that built it, scored by a second agent.
-    checklist: Option<ChecklistJob>,
-    /// The phase's criteria judge, when `judge_criteria` is set.
-    judge: Option<JudgeJob>,
-    /// The phase's reviewer, when `review` is set and the project has a diff to read.
+    /// The one agent that reads the work: each criterion, each `check` line, and the change.
+    /// `None` once it has used up its looks.
     reviewer: Option<ReviewJob>,
-    /// Why there is no reviewer.
-    no_review: &'static str,
+    /// The `check` lines of the step that built it.
+    lines: Vec<String>,
     /// Set when the reviewer is left out only because it used up `[review] max_reviews`: true
     /// when its last look did not pass. The cap bounds what a model costs, never what runs code.
     capped: Option<bool>,
-    /// A person's overrides this run keeps, so that it can reach the reviewer. Empty without one.
-    kept: Kept,
 }
 
 /// What [`PreparedProving::execute`] found, to be recorded by [`Engine::finish_proving`].
@@ -128,19 +121,17 @@ pub struct ProvingReport {
     held_for_review: bool,
     /// What a `check` line needs that only a person can supply, as a question to them.
     asks: Option<String>,
-    /// What the guard refused the scoring agent or the criteria judge, and which overrides were kept.
-    scorer_notes: Vec<String>,
-    /// What the judge and scorer spent: ledger kind, dollars, turns.
-    spend: Vec<(crate::LedgerKind, f64, u32)>,
-    /// The judge's own earlier-step line when it did not run, or the reason it could not.
-    judge_note: Option<String>,
-    /// The diff the reviewer was given could not be stored next to the run.
-    review_notes: Vec<String>,
+    /// What Proof could not show, what the guard refused the reviewer, what could not be stored.
+    notes: Vec<String>,
+    /// What the reviewer spent: dollars and turns.
+    spent: Option<(f64, u32)>,
     /// The usage limit stopped one of its agents, so the run says nothing about the work.
     limited: Option<crate::ports::UsageLimit>,
 }
 
 const LOG_TAIL_CHARS: usize = 4000;
+
+const USED_UP: &str = "The reviewer has already looked at this card the most times the project file allows ([review] max_reviews). You review it at the gate.";
 
 /// How a Proving run's explanation starts when the card's branch holds nothing to deliver.
 const NO_COMMITS: &str = "The branch has no commits beyond";
@@ -238,7 +229,7 @@ impl PreparedProving {
         let mut could_not_start = None;
         let mut timed_out = None;
         let mut environment_proof = false;
-        let mut proof_notes = vec![];
+        let mut notes = vec![];
         let unfinished = self.unfinished_work();
         // Checks and Proof run the project, so what it runs on has to be up first.
         let service_down = if unfinished.is_none() {
@@ -312,8 +303,8 @@ impl PreparedProving {
         }
 
         if why.is_none() {
-            let (items, claimed, failure, notes) = self.prove_all(&env);
-            proof_notes = notes;
+            let (items, claimed, failure, unseen) = self.prove_all(&env);
+            notes = unseen;
             if failure.is_some() && items.iter().any(|i| i.failure == Some(FailureClass::Environment)) {
                 // Only the machine's own failure ends the run as one; a wrong result alongside it still counts.
                 environment_proof = !items.iter().any(|i| i.failure == Some(FailureClass::Wrong));
@@ -322,73 +313,24 @@ impl PreparedProving {
             proved = claimed;
             why = failure;
         }
-        let mut scorer_notes = proof_notes;
-        let mut spend = vec![];
-        let mut limited = None;
-        let mut judge_note = None;
-        let earlier_failed = why.is_some();
-        let mut judge_could_not_run = false;
-        if let Some(job) = &self.judge {
-            if earlier_failed {
-                judge_note = Some("Criteria judge skipped: an earlier step failed.".to_string());
-            } else if proved.is_empty() {
-                judge_note = Some("Criteria judge skipped: no criterion has evidence from this run.".to_string());
-            } else {
-                let mut judged = job.run(&proved);
-                limited = limited.or(judged.limited);
-                scorer_notes.extend(judged.notes);
-                spend.push((crate::LedgerKind::Judge, judged.cost_usd, judged.turns));
-                if let Some(failure) = judged.failure {
-                    judge_could_not_run = true;
-                    why = Some(failure);
-                } else {
-                    scorer_notes.extend(self.kept.on_verdicts(&mut judged.verdicts));
-                    why = crate::judge::rejection_text(&judged.verdicts);
-                    // The judge can only withhold: only what it says shows the criterion is proved.
-                    proved.retain(|(n, _)| judged.verdicts.iter().any(|v| v.number == *n && v.verdict == crate::Verdict::Shows));
-                    run.verdicts = judged.verdicts;
-                }
-            }
-        }
-        // A rejection is the judge's answer, not a step that failed: the checklist is still scored,
-        // so a person's override of the rejections can pass the whole run.
-        let mut asks = None;
-        let checklist_blocked = earlier_failed || judge_could_not_run;
-        if let Some(job) = &self.checklist {
-            if checklist_blocked {
-                run.checklist = crate::checklist::skipped(&job.items, "Not scored: an earlier step failed.");
-            } else {
-                let mut scored = job.run(&mut |_| {});
-                limited = limited.or(scored.limited);
-                scorer_notes.extend(self.kept.on_checklist(&mut scored.results));
-                asks = scored.ask();
-                scorer_notes.extend(scored.notes);
-                spend.push((crate::LedgerKind::Checklist, scored.cost_usd, scored.turns));
-                let scoring = scored.failure.or_else(|| crate::checklist::failure_text(&scored.results));
-                why = match (why, scoring) {
-                    (Some(a), Some(b)) => Some(format!("{a} {b}")),
-                    (a, b) => a.or(b),
-                };
-                run.checklist = scored.results;
-            }
-        }
-        // A pass has to rest on something: a Check, a Proof or a checklist item that passed.
-        let verified = run.checks.iter().map(|c| c.status).chain(run.proofs.iter().map(|p| p.status)).chain(run.checklist.iter().map(|c| c.status));
-        // An item a person overrode counts too: they have said it is met.
-        let accepted = run.checklist.iter().any(|c| c.overridden.is_some());
-        let nothing_to_run = why.is_none() && !accepted && !verified.into_iter().any(|s| s == ResultStatus::Passed);
+        // A pass has to rest on something: a Check or a Proof that passed, or a `check` line to read.
+        let verified = run.checks.iter().map(|c| c.status).chain(run.proofs.iter().map(|p| p.status)).any(|s| s == ResultStatus::Passed);
+        let nothing_to_run = why.is_none() && !verified && self.lines.is_empty();
         if nothing_to_run {
-            why = Some("Nothing verified this card: there is no Check, Proof or checklist item to run.".into());
+            why = Some("Nothing verified this card: there is no Check, Proof or check line to run.".into());
         }
         // Last, and only on work that everything before it let through.
-        let mut review_notes = vec![];
         let mut review_could_not_run = false;
         let mut held_for_review = false;
+        let mut spent = None;
+        let mut limited = None;
+        let mut asks = None;
+        run.checklist = crate::checklist::skipped(&self.lines, "Not read: the reviewer did not run.");
         run.review = Some(match &self.reviewer {
             None if self.capped.is_some() && why.is_none() => {
                 let (suite, note) = self.run_suite(&env);
-                review_notes.extend(note);
-                let mut review = crate::review::not_run(crate::ReviewStatus::Off, self.no_review);
+                notes.extend(note);
+                let mut review = crate::review::not_run(crate::ReviewStatus::Off, USED_UP);
                 if suite.result.status == ResultStatus::Failed {
                     if suite.could_not_start {
                         could_not_start = Some("End-to-end suite".to_string());
@@ -408,40 +350,40 @@ impl PreparedProving {
                 review.e2e = Some(suite.result);
                 review
             }
-            None => crate::review::not_run(crate::ReviewStatus::Off, self.no_review),
+            None => crate::review::not_run(crate::ReviewStatus::Off, USED_UP),
             Some(_) if why.is_some() => crate::review::not_run(crate::ReviewStatus::Skipped, "An earlier step failed."),
             Some(job) => {
-                let before: f64 = spend.iter().map(|(_, cost, _): &(crate::LedgerKind, f64, u32)| cost.max(0.0)).sum();
                 let (suite, note) = self.run_suite(&env);
-                review_notes.extend(note);
+                notes.extend(note);
                 // What this run itself stored: its Check logs and Proof. Never an earlier run's.
                 let own = crate::ports::proof_link(self.card, self.run, "");
                 let links = run.checks.iter().map(|c| &c.log).chain(run.proofs.iter().flat_map(|p| &p.files));
                 let evidence: Vec<&str> = links.filter_map(|l| l.strip_prefix(&own)).collect();
-                let done = job.run(before, suite, &evidence);
-                limited = limited.or(done.limited);
-                scorer_notes.extend(done.guard_notes);
-                review_notes.extend(done.store_note);
-                if let Some((cost, turns)) = done.spent {
-                    spend.push((crate::LedgerKind::Review, cost, turns));
-                }
+                let done = job.run(suite, &proved, &evidence);
+                limited = done.limited;
+                spent = done.spent;
+                notes.extend(done.guard_notes);
+                notes.extend(done.store_note);
                 review_could_not_run = done.review.status == crate::ReviewStatus::NoVerdict;
-                why = crate::review::failure_text(&done.review);
-                let mut review = done.review;
-                if review.status == crate::ReviewStatus::Failed {
-                    review.held = proved.clone();
-                }
-                review
+                let faults = [crate::review::wrong_text(&done.verdicts), crate::checklist::failure_text(&done.lines), crate::review::failure_text(&done.review)];
+                let faults: Vec<String> = faults.into_iter().flatten().collect();
+                why = (!faults.is_empty()).then(|| faults.join("\n"));
+                asks = done.ask;
+                run.verdicts = done.verdicts;
+                run.checklist = done.lines;
+                done.review
             }
         });
+        // Only what the reviewer says is shown is proved.
+        proved.retain(|(n, _)| run.verdicts.iter().any(|v| v.number == *n && v.verdict == crate::Verdict::Shown));
         run.held_for_review = held_for_review;
         if let Some(reason) = why {
             run.passed = false;
             run.explanation = Some(reason);
-            run.failure = Some(if no_service || could_not_start.is_some() || timed_out.is_some() || environment_proof || nothing_to_run || judge_could_not_run || review_could_not_run { FailureClass::Environment } else { FailureClass::Wrong });
+            run.failure = Some(if no_service || could_not_start.is_some() || timed_out.is_some() || environment_proof || nothing_to_run || review_could_not_run { FailureClass::Environment } else { FailureClass::Wrong });
             proved.clear();
         }
-        ProvingReport { run, proved, fails_on_base, could_not_start, timed_out, nothing_to_run, held_for_review, asks, scorer_notes, spend, judge_note, review_notes, limited }
+        ProvingReport { run, proved, fails_on_base, could_not_start, timed_out, nothing_to_run, held_for_review, asks, notes, spent, limited }
     }
 
     /// The project's end-to-end suite, run fresh for the reviewer. Its exit status alone decides
@@ -683,32 +625,17 @@ impl Engine {
             })?;
         let phase = found.phase.to_string();
         let config = self.card_config(card, repo)?;
-        let checklist = self.checked_in_checks(card).map(|step| self.checklist_job(card, &config, &worktree, step));
+        let lines: Vec<String> = self.checked_in_checks(card).map(|step| step.check.iter().map(|c| c.trim().to_string()).collect()).unwrap_or_default();
         let next_run = number_of_next_run(&self.state, card);
-        let judge = Some(self.judge_job(card, repo, next_run, &config, &worktree));
-        // A folder without Git has no diff, so a reviewer there could only stop every card.
-        let no_diff = self.is_card_folder_project(repo);
         // Each Proving run asks the reviewer again; a card kept on rework would be reviewed for ever.
-        let looked = self.state.proving.get(&card).map_or(0, |p| p.runs.iter().filter(|r| r.review.as_ref().is_some_and(|v| v.status != crate::ReviewStatus::Off && v.status != crate::ReviewStatus::Skipped)).count() as u32);
-        let used_up = !no_diff && looked >= config.review.max_reviews();
-        let capped = used_up.then(|| {
-            let last = self.state.proving.get(&card).and_then(|p| {
-                p.runs.iter().rev().filter_map(|r| r.review.as_ref()).find(|v| v.status != crate::ReviewStatus::Off && v.status != crate::ReviewStatus::Skipped)
-            });
-            last.is_some_and(|v| v.status != crate::ReviewStatus::Passed && v.overridden.is_none())
-        });
-        let reviewer = (!no_diff && !used_up).then(|| self.review_job(card, repo, next_run, &config, &worktree));
-        let no_review = if no_diff {
-            "This project is not a Git repository, so there is no change to read."
-        } else if used_up {
-            "The reviewer has already looked at this card the most times the project file allows ([review] max_reviews). You review it at the gate."
-        } else {
-            "Review is off."
-        };
-        // Without a reviewer an override passes its run at once, so a later run judges afresh.
-        let kept = if reviewer.is_some() { Kept::of(&self.state, card) } else { Kept::default() };
-        // Checks and Proof spend nothing at Claude, so only a phase that uses an agent waits.
-        if judge.is_some() || checklist.is_some() || reviewer.is_some() {
+        let looks: Vec<&ProvingRun> = self.state.proving.get(&card).into_iter().flat_map(|p| &p.runs).filter(|r| {
+            r.review.as_ref().is_some_and(|v| !matches!(v.status, crate::ReviewStatus::Off | crate::ReviewStatus::Skipped))
+        }).collect();
+        let used_up = looks.len() as u32 >= config.review.max_reviews();
+        let capped = used_up.then(|| looks.last().is_some_and(|r| !r.passed));
+        let reviewer = (!used_up).then(|| self.review_job(card, repo, next_run, &config, &worktree, &lines));
+        // Checks and Proof spend nothing at Claude, so only a run with a reviewer waits.
+        if reviewer.is_some() {
             self.hold_if_paused(card, repo, crate::HeldKind::Proving)?;
         }
         let plan = self.state.plans.get(&card).filter(|p| p.state == crate::PlanState::Approved);
@@ -755,11 +682,8 @@ impl Engine {
             browser: self.ports.browser.clone(),
             folder: RunFolder::new(self.ports.proof.clone(), card, number),
             store: self.ports.proof.clone(),
-            checklist,
-            judge,
             reviewer,
-            no_review,
-            kept,
+            lines,
             capped,
         })
     }
@@ -776,16 +700,19 @@ impl Engine {
     /// The reviewer's job: a fresh read-only session in the card's worktree that resumes nothing.
     /// It is given what was asked and what was changed, never the build session, the plan's
     /// summary or the builder's report.
-    fn review_job(&self, card: CardId, repo: &str, run: u32, config: &ProjectConfig, worktree: &str) -> ReviewJob {
+    fn review_job(&self, card: CardId, repo: &str, run: u32, config: &ProjectConfig, worktree: &str, lines: &[String]) -> ReviewJob {
+        let body = self.state.github.issues.get(&card).map(|m| m.body.clone()).unwrap_or_default();
         ReviewJob {
             card,
             run,
             title: self.state.cards.iter().find(|c| c.id == card).map(|c| c.title.clone()).unwrap_or_default(),
-            body: self.state.github.issues.get(&card).map(|m| m.body.clone()).unwrap_or_default(),
+            criteria: crate::engine::parse_criteria(&body),
+            body,
+            lines: lines.to_vec(),
             plan: crate::review::plan_text(self.state.plans.get(&card), config.proof.behaviour.is_some()),
             earlier: self.earlier_findings(card),
             settled: self.settled_by_founder(card),
-            base_branch: config.repo.base_branch.clone(),
+            base_branch: (!self.is_card_folder_project(repo)).then(|| config.repo.base_branch.clone()),
             test_paths: config.proof.behaviour.as_ref().map(|b| b.test_paths.clone()).unwrap_or_default(),
             team: self.state.source_context_text(card),
             request: self.read_only_request(card, config, worktree),
@@ -809,13 +736,20 @@ impl Engine {
         out
     }
 
-    /// The overrides a person made on this card's runs, with the note they wrote.
+    /// What the founder answered about this card, and the overrides they made on its runs with the
+    /// note they wrote.
     fn settled_by_founder(&self, card: CardId) -> Vec<String> {
-        let mut out = vec![];
+        let answers = self.card_questions(card).into_iter().filter(|q| q.to == crate::orchestrator::questions::Addressee::Founder);
+        let mut out: Vec<String> = answers.filter_map(|q| q.answer.map(|a| format!("Asked: {} The founder answered: {a}", q.text))).collect();
         for run in self.state.proving.get(&card).into_iter().flat_map(|p| &p.runs) {
             for v in &run.verdicts {
                 if let Some(o) = &v.overridden {
                     out.push(format!("Criterion \"{}\": {}", v.criterion, o.note));
+                }
+            }
+            for c in &run.checklist {
+                if let Some(o) = &c.overridden {
+                    out.push(format!("Line \"{}\": {}", c.item, o.note));
                 }
             }
             if let Some(o) = run.review.as_ref().and_then(|r| r.overridden.as_ref()) {
@@ -854,25 +788,6 @@ impl Engine {
         }
     }
 
-    /// The criteria judge's job: a fresh read-only session in the card's worktree that resumes
-    /// nothing. Its prompt is built once Proof has said which criteria it claimed.
-    fn judge_job(&self, card: CardId, repo: &str, run: u32, config: &ProjectConfig, worktree: &str) -> JudgeJob {
-        let title = self.state.cards.iter().find(|c| c.id == card).map(|c| c.title.clone()).unwrap_or_default();
-        let body = self.state.github.issues.get(&card).map(|m| m.body.clone()).unwrap_or_default();
-        let request = self.read_only_request(card, config, worktree);
-        JudgeJob {
-            card,
-            run,
-            criteria: crate::engine::parse_criteria(&body),
-            title,
-            body,
-            request,
-            rubric: self.rubric_for(crate::rubrics::RubricKind::Judge, Some(card), repo),
-            agent: self.ports.agent.clone(),
-            store: self.ports.proof.clone(),
-        }
-    }
-
     /// The usage limit stopped one of the run's agents. Nothing was found wrong, so there is no
     /// result to record and no retry to spend: the whole run goes again after the reset.
     fn proving_interrupted(
@@ -883,17 +798,17 @@ impl Engine {
     ) -> Result<Vec<Event>, EngineError> {
         let card = prepared.card;
         let mut next = self.state.clone();
-        for (kind, cost, turns) in &report.spend {
-            self.ledger_push(&mut next, card, *kind, *cost, *turns);
+        if let Some((cost, turns)) = report.spent {
+            self.ledger_push(&mut next, card, crate::LedgerKind::Review, cost, turns);
             next.runs.entry(card).or_default().side_cost_usd += cost.max(0.0);
         }
-        for note in report.scorer_notes.iter().chain(&report.review_notes) {
+        for note in &report.notes {
             self.record(&mut next, card, TimelineKind::ProofRecorded, note.clone());
         }
         let paused = self.pause_for_usage(&mut next, limit);
         self.hold_work(&mut next, card, &prepared.repo, crate::HeldKind::Proving);
         let text = format!(
-            "Claude's usage limit stopped Checks run {} before its reviewing agents finished. No retry was spent. It runs again by itself when the limit resets.",
+            "Claude's usage limit stopped Checks run {} before its reviewer finished. No retry was spent. It runs again by itself when the limit resets.",
             report.run.number
         );
         self.record(&mut next, card, TimelineKind::UsageLimit, text);
@@ -941,34 +856,31 @@ impl Engine {
             self.record(&mut next, card, TimelineKind::ProofRecorded, format!("{}: {}", p.name, p.summary));
         }
         for c in &run.checklist {
-            let text = match c.status {
-                ResultStatus::Passed => format!("Checklist item {} \"{}\" passed: {}", c.number, c.item, c.reason),
-                ResultStatus::Failed => format!("Checklist item {} \"{}\" failed: {}", c.number, c.item, c.reason),
-                ResultStatus::Skipped => format!("Checklist item {} \"{}\" was not scored", c.number, c.item),
+            let word = match c.status {
+                ResultStatus::Passed => "holds",
+                ResultStatus::Failed => "does not hold",
+                ResultStatus::Skipped => "is not shown",
             };
-            self.record(&mut next, card, TimelineKind::CheckFinished, text);
+            self.record(&mut next, card, TimelineKind::CheckFinished, format!("Line {} \"{}\" {word}: {}", c.number, c.item, c.reason));
         }
         for v in &run.verdicts {
-            let text = match v.verdict {
-                crate::Verdict::Shows => format!("Criteria judge: criterion {} is shown: {}", v.number, v.reason),
-                crate::Verdict::DoesNotShow => format!("Criteria judge: criterion {} is not shown: {}", v.number, v.reason),
-                crate::Verdict::CannotTell => format!("Criteria judge: cannot tell for criterion {}: {}", v.number, v.reason),
+            let word = match v.verdict {
+                crate::Verdict::Shown => "is shown",
+                crate::Verdict::Wrong => "does not hold",
+                crate::Verdict::NotShown => "is not shown",
             };
-            self.record(&mut next, card, TimelineKind::CheckFinished, text);
-        }
-        if let Some(note) = &report.judge_note {
-            self.record(&mut next, card, TimelineKind::CheckFinished, note.clone());
+            self.record(&mut next, card, TimelineKind::CheckFinished, format!("Criterion {} {word}: {}", v.number, v.reason));
         }
         if let Some(review) = &run.review {
             for line in crate::review::timeline_lines(review) {
                 self.record(&mut next, card, TimelineKind::CheckFinished, line);
             }
         }
-        for note in report.scorer_notes.iter().chain(&report.review_notes) {
+        for note in &report.notes {
             self.record(&mut next, card, TimelineKind::ProofRecorded, note.clone());
         }
-        for (kind, cost, turns) in &report.spend {
-            self.ledger_push(&mut next, card, *kind, *cost, *turns);
+        if let Some((cost, turns)) = report.spent {
+            self.ledger_push(&mut next, card, crate::LedgerKind::Review, cost, turns);
             next.runs.entry(card).or_default().side_cost_usd += cost.max(0.0);
         }
         let mut proof_note = None;
@@ -1207,11 +1119,11 @@ impl Engine {
         self.leave_finished_phase(next, card)
     }
 
-    /// Move a local Card with every criterion proved on to its approval phase, when that is the
+    /// Move a local Card whose Checks passed on to its approval phase, when that is the
     /// only way forward and nothing holds it. Anything else is left to the founder.
     fn send_proved_local_card(&self, next: &mut BoardState, card: CardId) -> Option<Event> {
         let found = next.cards.iter().find(|c| c.id == card)?.clone();
-        if next.github.repo.is_some() || !crate::sync::is_local(next, &found) || !unproved_criteria(next, card).is_empty() {
+        if next.github.repo.is_some() || !crate::sync::is_local(next, &found) {
             return None;
         }
         if Self::group_of(next, card).len() > 1 {
@@ -1222,15 +1134,21 @@ impl Engine {
             return None;
         }
         let from = found.phase.clone();
+        let open = unproved_criteria(next, card);
         next.put_card(card, &to);
         if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
             c.status = Status::Idle;
         }
+        let why = if open.is_empty() {
+            "every criterion is proved and there is no GitHub repo, so merging it is the next step.".to_string()
+        } else {
+            format!("criteria {} are not proved, so look at those yourself before you merge it.", numbers(&open))
+        };
         self.record(
             next,
             card,
             TimelineKind::Moved { from: from.clone(), to: to.phase.clone(), by: Mover::Agent },
-            format!("Moved from {from} to {}: every criterion is proved and there is no GitHub repo, so merging it is the next step.", to.phase),
+            format!("Moved from {from} to {}: {why}", to.phase),
         );
         Some(Event::CardMoved { card, from, to: to.phase, by: Mover::Agent })
     }
