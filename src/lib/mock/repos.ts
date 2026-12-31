@@ -3,8 +3,6 @@ import type { CloneProgress, DemoFolder, LocalClone, RepoChoice } from "../engin
 const delay = <T>(value: T, ms = 90): Promise<T> => new Promise((resolve) => setTimeout(() => resolve(value), ms));
 const daysAgo = (d: number) => new Date(Date.now() - d * 86400_000).toISOString();
 
-const NOT_SIGNED_IN =
-  "Not signed in to GitHub. Run `gh auth login` in a terminal, then connect again.";
 const READ_ONLY =
   "You only have read access to this repo. The board pushes branches and opens pull requests as you, so it needs write access.";
 
@@ -72,10 +70,9 @@ const filter = (rows: RepoChoice[], query?: string) => {
 };
 
 /**
- * The simulated GitHub repo list, local clone search, folder list and clone. `?demo=norepos`
- * returns no repos; `?demo=cloneerror` makes a clone stop part way with a plain error.
+ * The simulated GitHub repo list, local clone search, folder list and clone.
  */
-export function createRepos(flag: string | null, signedIn: () => boolean) {
+export function createRepos() {
   const listeners = new Set<(p: CloneProgress) => void>();
   let cancelled = false;
   let running = false;
@@ -84,8 +81,6 @@ export function createRepos(flag: string | null, signedIn: () => boolean) {
   return {
     list: async (query?: string): Promise<RepoChoice[]> => {
       await delay(null, 700);
-      if (!signedIn()) throw new Error(NOT_SIGNED_IN);
-      if (flag === "norepos") return [];
       return filter(structuredClone(REPOS), query);
     },
     findLocalClones: async (fullName: string): Promise<LocalClone[]> => delay(structuredClone(CLONES[fullName] ?? []), 500),
@@ -112,13 +107,10 @@ export function createRepos(flag: string | null, signedIn: () => boolean) {
       try {
         const stages = ["Counting objects", "Receiving objects", "Resolving deltas"];
         emit({ full_name: fullName, stage: "Starting", percent: null });
-        for (const [i, stage] of stages.entries()) {
+        for (const stage of stages) {
           for (let pct = 0; pct <= 100; pct += 10) {
             await delay(null, 90);
             if (cancelled) throw new Error("Clone cancelled. Nothing was kept.");
-            if (flag === "cloneerror" && i === 1 && pct >= 60) {
-              throw new Error("Could not reach GitHub. Check your internet connection, then retry.");
-            }
             emit({ full_name: fullName, stage, percent: pct });
           }
         }

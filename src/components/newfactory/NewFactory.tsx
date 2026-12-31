@@ -19,7 +19,7 @@ import { LogoMark } from "@/components/LogoMark";
 import { LinkedCodebasesStep, LinkedSourceStep, LinkedBlueprintStep } from "@/components/newfactory/LinkedSteps";
 import { FindAgents } from "@/components/newfactory/FindAgents";
 import { ProjectStep, ReviewStep, SourceStep, StartStep, BlueprintStep, type StepProps } from "@/components/newfactory/steps";
-import { factories, type DraftStep, type DraftView, type FactoryCommand } from "@/lib/engine";
+import { type DraftStep, type DraftView, type FactoryCommand } from "@/lib/engine";
 import { message } from "@/lib/message";
 import { navigate } from "@/lib/route";
 import { repoName, writeConnection } from "@/lib/repoFolder";

@@ -24,8 +24,6 @@ interface Deps {
   useSource: (source: SourceChoice) => void;
   /** Put another Factory's board in place of the open one's (`fresh`: a Factory just made, with an empty board). */
   switchBoard: (from: string, to: string, fresh?: boolean) => void;
-  /** `?demo=factories`: a second Factory exists from the start. */
-  several: boolean;
 }
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -117,56 +115,22 @@ export function createFactories(deps: Deps) {
   /** The words draft, kept apart from the draft as the engine keeps it inside it. */
   let words: Words | null = null;
   let run = 0;
-  let failNext = new URLSearchParams(location.search).get("demo") === "setuperror";
   const listeners = new Set<(news: SetupNews) => void>();
   const tell = (news: SetupNews) => listeners.forEach((l) => l(news));
   let created = false;
   /** The dpaperwork token, held for Create only; a real draft never saves it. */
   let draftToken: string | null = null;
-  // The demo board is the first Factory. `?demo=factories` has a second one with a board of its own.
+  // The demo board is the first Factory.
   const made: FactorySummary[] = deps.empty
     ? []
     : [
-        { id: "factory-1", name: deps.several ? "Issue tracker factory" : "Factory demo", description: "Everything that builds and ships the issue tracker.", codebases: [{ name: "factory-demo", folder: "/demo/factory-demo", git: true, owns: "" }], home: null },
-        ...(deps.several
-          ? [{ id: "factory-2", name: "SEO/AEO factory", description: "Articles that answer what people ask.", codebases: [{ name: "site", folder: "/demo/seo-site", git: false, owns: "The articles and their images." }], home: "/demo/seo-site" }]
-          : []),
+        { id: "factory-1", name: "Factory demo", description: "Everything that builds and ships the issue tracker.", codebases: [{ name: "factory-demo", folder: "/demo/factory-demo", git: true, owns: "" }], home: null },
       ];
   let open = made[0]?.id ?? "";
-  const flag = new URLSearchParams(location.search).get("demo");
-
-  // `?demo=newfactory`: a draft part way, at the Blueprint step.
-  if (new URLSearchParams(location.search).get("demo") === "newfactory") {
-    draft = {
-      ...blank(),
-      step: "blueprint",
-      furthest: "blueprint",
-      home: { type: "local", folder: "/Users/demo/factories/issue-tracker" },
-      name: "Issue tracker factory",
-      description: "Everything that builds and ships the issue tracker.",
-      codebases: [{ name: "app", folder: "/demo/factory-demo", owns: "The React app: screens and styles." }],
-    };
-  }
 
   const linked = (d: FactoryDraft) => d.start.type === "link";
   const absent = (d: FactoryDraft) => (linked(d) ? d.codebases.filter((c) => !onThisMachine(c.folder)).map((c) => c.folder) : []);
 
-  // `?demo=multicodebase`: two Codebases at the Factory step, one repo and one folder, one with no sentence yet.
-  if (flag === "multicodebase") {
-    draft = {
-      ...blank(),
-      step: "factory",
-      furthest: "factory",
-      home: { type: "local", folder: "/Users/demo/factories/issue-tracker" },
-      name: "Issue tracker factory",
-      description: "Everything that builds and ships the issue tracker.",
-      codebases: [
-        { name: "web", folder: "/demo/factory-demo", repo: "acme/web", owns: "The React app: screens, components and styles." },
-        { name: "api", folder: "/Users/demo/factory-board/repos/api", repo: "acme/api", owns: "" },
-        { name: "docs", folder: "/Users/demo/work/docs", repo: null, owns: "" },
-      ],
-    };
-  }
   const chosen = (d: FactoryDraft) => d.template !== null || d.blueprint_in_home || (words !== null && words.state !== "drafting" && words.text !== "");
 
   const hasStep = (d: FactoryDraft, step: DraftStep) => (step === "blueprint" ? chosen(d) : has(d, step));
@@ -361,13 +325,7 @@ export function createFactories(deps: Deps) {
         draft = { ...draft, drafting_owns: chosen.map((x) => x.name) };
         await wait(1400);
         const drafted: string[] = [];
-        const failed: [string, string][] = [];
         for (const x of chosen) {
-          // `?demo=ownserror`: the agent cannot be started, and the person types the sentences.
-          if (flag === "ownserror") {
-            failed.push([x.name, "The agent could not run: Claude Code is not signed in. Fix: check that Claude Code is installed and signed in (run `claude` once in a terminal), or type the sentence yourself."]);
-            continue;
-          }
           const now = draft?.codebases.find((y) => y.name === x.name && y.folder === x.folder);
           if (now && now.owns === x.owns) {
             now.owns = `The ${x.name} Codebase: ${x.repo ? `the code of ${x.repo}` : "the files in this folder"}.`;
@@ -377,7 +335,7 @@ export function createFactories(deps: Deps) {
         if (draft) {
           draft = { ...draft, drafting_owns: [], ...(drafted.length ? { reviewed: null, step: draft.step === "review" ? "source" : draft.step } : {}) };
         }
-        return [{ type: "owns_drafted", drafted, failed }];
+        return [{ type: "owns_drafted", drafted, failed: [] }];
       }
       case "choose_draft_template":
         if (!deps.templates.some((t) => t.id === c.template)) return fail(`there is no template "${c.template}". Fix: pick one from the list.`);
@@ -462,11 +420,6 @@ export function createFactories(deps: Deps) {
         tell({ type: "progress", text: step });
       }
       if (!words || run !== mine) return;
-      if (failNext) {
-        failNext = false;
-        words = { ...words, state: "failed", failure: "Claude Code stopped before it finished: the connection was lost. Fix: check you are online, then try again." };
-        return tell({ type: "changed" });
-      }
       const first = before.text === "";
       const sentence = said.trim().replace(/\s+/g, " ");
       const text = first ? addCheck(t.text, sentence) : addCheck(before.text, sentence);

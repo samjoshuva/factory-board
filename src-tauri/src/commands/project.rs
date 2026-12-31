@@ -41,11 +41,6 @@ pub fn read_config(engine: State<AppEngine>, folder: String) -> Result<ConfigFil
 }
 
 #[tauri::command(async)]
-pub fn check_config(engine: State<AppEngine>, text: String) -> Vec<String> {
-    engine.lock().config_problems(&text)
-}
-
-#[tauri::command(async)]
 pub fn config_outline_of(engine: State<AppEngine>, text: String) -> factory_board_engine::ConfigOutline {
     engine.lock().config_outline_of(&text)
 }
@@ -63,11 +58,6 @@ pub fn check_blueprint(engine: State<AppEngine>, folder: String) -> Option<Strin
 #[tauri::command(async)]
 pub fn read_blueprint(engine: State<AppEngine>, folder: String) -> Result<ConfigFile, String> {
     engine.lock().blueprint_source(folder.trim()).map_err(|e| e.to_string())
-}
-
-#[tauri::command(async)]
-pub fn blueprint_outline(engine: State<AppEngine>, folder: String) -> factory_board_engine::BlueprintOutline {
-    engine.lock().blueprint_outline(folder.trim())
 }
 
 #[tauri::command(async)]

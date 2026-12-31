@@ -995,8 +995,6 @@ const tauriEngine = {
   /** Say which Codebase a card is built in. Rejects once its first run has started. */
   setCardCodebase: (card: number, folder: string) =>
     invoke("dispatch", { command: { type: "set_card_codebase", card, folder } }),
-  /** Add a Codebase to the open Factory. Rejects when its folder is already one. */
-  addCodebase: (codebase: Codebase) => invoke<void>("add_codebase", { codebase }),
   /** Record the decision, then resume the run with it. `repo` is the local checkout folder. */
   decideGate: (card: number, repo: string, decision: GateDecision) =>
     invoke("decide_gate", { card, repo, decision }),
@@ -1028,7 +1026,6 @@ const tauriEngine = {
   acceptSetup: (repo: string, number: number) => invoke("dispatch", { command: { type: "accept_setup", repo, number } }),
   discardSetup: () => invoke("dispatch", { command: { type: "discard_setup" } }),
   readConfig: (folder: string) => invoke<ConfigFile>("read_config", { folder }),
-  checkConfig: (text: string) => invoke<string[]>("check_config", { text }),
   /** factory.toml text as form fields, saved or not. */
   configOutlineOf: (text: string) => invoke<ConfigOutline>("config_outline_of", { text }),
   /** The text with one setting changed; comments and other lines stay. */
@@ -1036,8 +1033,6 @@ const tauriEngine = {
   /** What is wrong with the repo's blueprint.toml, or null. */
   checkBlueprint: (folder: string) => invoke<string | null>("check_blueprint", { folder }),
   readBlueprint: (folder: string) => invoke<ConfigFile>("read_blueprint", { folder }),
-  /** The Blueprints as a list of phases, read from the file the board runs. Writes nothing. */
-  blueprintOutline: (folder: string) => invoke<BlueprintOutline>("blueprint_outline", { folder }),
   /** The same list for text being edited, saved or not. With `folder`, a phase naming a skill the Project lacks or cannot use shows it as a problem. */
   blueprintOutlineOf: (text: string, folder?: string | null) => invoke<BlueprintOutline>("blueprint_outline_of", { text, folder: folder ?? null }),
   /** The built-in Templates, each with its phases. */
