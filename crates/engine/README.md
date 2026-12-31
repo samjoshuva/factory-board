@@ -27,13 +27,11 @@ let state: &BoardState = engine.state();         // current board
 
 The draft of a Factory being made lives in `FactoryIndex.draft` (so a reload finds it) and `Factories::dispatch` takes `StartDraft`, `GoToStep`, `SetDraftHome`, `SetDraftFactory`, `SetDraftCodebases`, `ChooseDraftTemplate`, `ChooseDraftSource`, `ReviewDraft`, `CreateFactory` and `DiscardDraft`. Only `CreateFactory` writes. Reads: `draft_view()` (the files in full and the commands, read by the board from the drafted files, the steps done, what stops Create) and `first_visit()` (nothing set up: the app opens the flow). `ReviewDraft` notes what each file holds on disk; any change to the draft clears the review; `CreateFactory` is refused when a reviewed file changed on disk, when the files to write are no longer the reviewed ones, or when the home already holds a Factory file. It writes the Codebase files and skills first and `.factory/factory.toml` last, makes a new `Engine` on its own board, connects the first Codebase, and approves the commands that were shown. An empty Factory that stood in for a first visit is replaced. Local path only so far: start from scratch, a home on this machine, a Template, no Source. **Link a home** (`DraftStart::Link { folder }`, `tests/new_factory_link.rs`): `StartDraft` reads the home's `.factory/factory.toml` into the draft (name, description, Codebases, Source; `blueprint_in_home` when `.factory/blueprint.toml` is there); a home with none is refused in words. The file's Codebase folders came from another machine, so the Factory step is not done (`codebases_confirmed`) until `SetDraftCodebases` gives each a folder that exists here (`DraftView.absent_folders` lists the missing ones). The home cannot be changed, the "already holds a Factory" check is skipped, and the Factory file and Blueprints file the home has are never rewritten (a Template is only needed when it has no Blueprints file); the review still reads the home's Blueprint for its commands.
 
-**GitHub home** (`tests/new_factory_github_home.rs`): `DraftHome` is `Local`, `ExistingRepo { repo, folder }` or `NewRepo { folder, private }`; the Factory always runs from `folder` on this machine. `Factories::home_repo_choices` lists repos marked usable or not with the reason (archived, read-only), and signed out fails with `NOT_SIGNED_IN`. `SetDraftHome` and `ReviewDraft` only read GitHub; the `DraftView` has `new_repo_name` and `home_effect`. `CreateFactory` makes a new repo first (`GitHub::create_repo`; a refusal writes nothing), writes the files, then publishes the home folder's files: `publish_first_commit` for a new repo, `open_files_pull_request` (branch `factory/<name>` off the default branch, never pushed itself) for an existing one. A publish failure does not undo the Factory: `FactoryEvent::HomePublishFailed` and `FactorySummary.home_repo.problem` say why. Success is `HomePublished` and `home_repo`.
+**The Blueprint from words.** `DraftFactorySetup { words }` drafts it through the one setup path (see Setup below); `factories/draft_words.rs` only says where the files go (`draft_place`) and keeps the draft in `FactoryDraft.setup`. The shell uses `Factories::start_draft_setup`, `FactorySetupJob::execute` and `finish_draft_setup`, and `stop_setup` stops it. A Template and words are alternatives: choosing one drops the other, and changing the home or the Codebases drops a draft read from the old ones. Tests: `tests/new_factory_setup.rs`.
 
-**Setup in words across every Codebase** (`factories/draft_words.rs`, `setup/factory.rs`, `tests/new_factory_setup.rs`): `DraftFactorySetup { words }` (blocking; the shell uses `Factories::start_draft_setup` / `FactorySetupJob::execute` / `finish_draft_setup`, so nothing is held while the agent works, and `stop_setup` stops it) drafts the Blueprint from words, the draft kept in `FactoryDraft.setup` (a `SetupDraft`; a Template and words are alternatives, choosing one drops the other, and changing the home or the Codebases drops a draft read from the old ones). The agent reads every Codebase read-only (a throwaway checkout of each Git Codebase's base branch, the folder itself without Git; `GatePolicy.read_also` lets the read guard allow the extra folders) and answers with `.factory/blueprint.toml`, `.factory/orchestrator/<blueprint>.md`, `codebase/<name>/project.toml` and `.claude/skills/...`. Inside, the draft uses the paths a Project's Setup uses, so the same checks and the one retry apply; `FactoryDisk` reads them from `.factory/` (old places as fallback). A Codebase file that exists is dropped from the first draft and may be drafted again only once the person has asked for a change (shown against what is on disk); each Git Codebase without one starts with a drafted file; skills are copied into each Codebase that lacks them. Review reads files and commands from the drafted files, as for a Template. A skill that exists in only one Codebase is not copied to the others (not done).
+`CreateFactory` tells the new board its Codebases, as opening a Factory does. `FactoryCommand::AddCodebase` adds a Codebase to the open Factory (refused when its folder is one already), saves the index and tells the board with `Command::SetCodebases` (`BoardState.codebases`; `Factories` also does this on load and on `OpenFactory`). Each Card is built in one Codebase (`codebases.rs`): `BoardState.card_codebase` (card to folder) says which, the first Codebase when a Card has none, and `Command::SetCardCodebase` changes it until the Card has a run (refused after). With fewer than two Codebases nothing changes: the folder a command names is used. With several, the engine puts the Card's folder in place of `repo` in every command that names a Card and a folder (`in_cards_codebase`, in `dispatch_with`) and at the top of each `prepare_*` (`card_folder`), so the worktree and its guard (`workspace`), `card_config` (Checks, Services, Proof), planning, proving and the pull request all come from that folder. A try of a plan's proof is kept per folder, so what one Codebase lacks stops only the plans of its own Cards. Reads: `Engine::card_codebase`, `CardPage.codebase`, `Kanban.codebases` (names, empty unless there are several). Tests: `tests/codebases.rs`. The plan names the Codebase (`plan_codebase.rs`): with two or more Codebases the planning prompt lists each one's folder and `owns`, `PlanDraft.codebase` / `codebase_reason` come back, and `BoardState.plan_codebase` keeps them (`CardPage.plan_codebase`) until `ApprovePlan` copies the folder to `card_codebase`. `SetCardCodebase` before approval changes what the plan shows; a Codebase a person set before planning is not overruled. A draft with no Codebase, or a name that is none, is undecided: the Orchestrator asks the founder a Question, the Card stays `NeedsYou`, and `ApprovePlan` is refused until a pick or an answer naming one Codebase (a whole word). A split plan and a one-Codebase Factory skip it. Tests: `tests/plan_codebase.rs`.
 
-`FactoryCommand::AddCodebase` adds a Codebase to the open Factory (refused when its folder is one already), saves the index and tells the board with `Command::SetCodebases` (`BoardState.codebases`; `Factories` also does this on load and on `OpenFactory`). Each Card is built in one Codebase (`codebases.rs`): `BoardState.card_codebase` (card to folder) says which, the first Codebase when a Card has none, and `Command::SetCardCodebase` changes it until the Card has a run (refused after). With fewer than two Codebases nothing changes: the folder a command names is used. With several, the engine puts the Card's folder in place of `repo` in every command that names a Card and a folder (`in_cards_codebase`, in `dispatch_with`) and at the top of each `prepare_*` (`card_folder`), so the worktree and its guard (`workspace`), `card_config` (Checks, Services, Proof), planning, proving and the pull request all come from that folder. A try of a plan's proof is kept per folder, so what one Codebase lacks stops only the plans of its own Cards. Reads: `Engine::card_codebase`, `CardPage.codebase`, `Kanban.codebases` (names, empty unless there are several). Tests: `tests/codebases.rs`. The plan names the Codebase (`plan_codebase.rs`): with two or more Codebases the planning prompt lists each one's folder and `owns`, `PlanDraft.codebase` / `codebase_reason` come back, and `BoardState.plan_codebase` keeps them (`CardPage.plan_codebase`) until `ApprovePlan` copies the folder to `card_codebase`. `SetCardCodebase` before approval changes what the plan shows; a Codebase a person set before planning is not overruled. A draft with no Codebase, or a name that is none, is undecided: the Orchestrator asks the founder a Question, the Card stays `NeedsYou`, and `ApprovePlan` is refused until a pick or an answer naming one Codebase (a whole word). A split plan and a one-Codebase Factory skip it. Tests: `tests/plan_codebase.rs`.
-
-**The Factory file** (`factory_file.rs`): `.factory/factory.toml` in the Factory's home (`SetFactoryHome`, else the first Codebase's folder) holds name, description, `default_blueprint`, `[[codebase]]` (name, folder, repo, owns), `[source]` and `[orchestrator]` (ready label, build as written, open draft pull request, routine by rules). `SaveFactoryFile` writes it and takes name, description and Codebases from it; `Factories::factory_file()` reads it, and a bad file is an error naming the line and the fix. The Orchestrator reads its permissions from the `[orchestrator]` section (`orchestrator_permissions`); with no Factory file, or none of that section, the Codebase file's `[autopilot]` still decides, and a Factory file that cannot be read gives the Orchestrator no permissions. Blueprints are `.factory/blueprint.toml` and Orchestrator instructions `.factory/orchestrator/<blueprint>.md`; the old `blueprint.toml` and `.claude/orchestrator/` are still read (`.factory/` wins), and a change is written where the file already is, or to `.factory/` once the Factory has a file of its own. All three are rule paths (`gates::RULE_FILES`, `RULE_DIRS`). Tests: `tests/factories.rs`, `tests/factory_permissions.rs`, `tests/factory_files_in_dot_factory.rs`.
+**The Factory file** (`factory_file.rs`): `.factory/factory.toml` in the Factory's home (`SetFactoryHome`, else the first Codebase's folder) holds name, description, `default_blueprint`, `[[codebase]]` (name, folder, repo, owns), `[source]` and `[orchestrator]` (ready label, build as written, open draft pull request, routine by rules). `SaveFactoryFile` writes it and takes name, description and Codebases from it; `Factories::factory_file()` reads it, and a bad file is an error naming the line and the fix. The Orchestrator reads its permissions from the `[orchestrator]` section (`orchestrator_permissions`); with no Factory file, or none of that section, the Codebase file's `[autopilot]` still decides, and a Factory file that cannot be read gives the Orchestrator no permissions. Blueprints are `.factory/blueprint.toml`; the old `blueprint.toml` is still read (`.factory/` wins), and a change is written where the file already is, or to `.factory/` once the Factory has a file of its own. All are rule paths (`gates::RULE_FILES`, `RULE_DIRS`). Tests: `tests/factories.rs`, `tests/factory_permissions.rs`, `tests/factory_files_in_dot_factory.rs`.
 
 ## Adapters (`ports.rs`)
 
@@ -169,7 +167,7 @@ Blueprint by the card's labels. A card whose labels two Blueprints claim is refu
 The app shows `blueprint_problem(repo)` before a run needs the file, and edits it through `blueprint_source`,
 `blueprint_text_problems` and `SaveBlueprint`, which writes only a file the board can run.
 
-A diff that changes `factory.toml`, `blueprint.toml` (`gates::RULE_FILES`) or anything under a skill folder (`gates::RULE_DIRS`, `.claude/skills/` and `.claude/orchestrator/`) is a gated path (`Gate::RuleChange`),
+A diff that changes `factory.toml`, `blueprint.toml` (`gates::RULE_FILES`) or anything under a skill folder (`gates::RULE_DIRS`, `.claude/skills/` and `.claude/rubrics/`) is a gated path (`Gate::RuleChange`),
 so the founder approves it before the merge or a save to a folder (`ApproveMergeGate` on a card without a pull request approves that card's own paths; folder runs have no diff, so no paths there); no project file can turn this off. The guard also refuses a run's writes to `.claude/` (skills included) with or without Git; the founder's own edits in the app go through `SaveSkill` and need no approval. Design: `docs/adr/0002-workflow-is-a-data-file.md`. Tests: `tests/blueprint_file.rs`.
 
 ## Phases and placements (`placement.rs`)
@@ -224,7 +222,7 @@ phases name: `BoardState.blueprint_skills` holds the current text per Blueprint,
 `Placement.pinned_skills` when it leaves the Inbox. A run (and a planning run) is given the Card's copy through
 `skills_brief_for_card`, so editing or deleting a skill changes nothing for a started Card; a skill the copy never held
 (missing or invalid then) refuses the run and the Card offers the newer version; it is never read live.  `BlueprintUpdate.changed_skills` names skills that differ, and
-`UseCurrentBlueprint` moves the copy too. Orchestrator instructions (`orchestrator/instructions.rs`, one file `.claude/orchestrator/<blueprint>.md` per Blueprint, `SaveOrchestratorInstructions`, read with `orchestrator_instructions(repo)`) are kept the same way: `BoardState.blueprint_instructions` holds the current text ("" for none), a Card copies it into `Placement.pinned_instructions` when it leaves the Inbox (a board saved before this fills it in at the next save), `BlueprintUpdate.instructions_changed` offers the newer version, and `UseCurrentBlueprint` moves it. `prepare_turn` appends each started Card's own copy, grouped by Blueprint, after the Orchestrator's fixed rules and says it cannot widen them; the tool list and guard are built before and without that text, so no instruction can approve, merge, deliver or turn off the guard (`tests/orchestrator_instructions.rs`). Credential-like text is refused without repeating it. Tests:
+`UseCurrentBlueprint` moves the copy too. Tests:
 `tests/pinning.rs`, `tests/skill_pinning.rs`. Moving forward into an agent phase
 queues the card, backward does not; delivering is only reached through an approval and Done.
 
@@ -243,7 +241,7 @@ and only the cards placed in it, plus `blueprint`, `blueprints` (default first) 
 default. A card in the Inbox whose labels match two Blueprints has no placement it can leave the Inbox with: `MoveCard` and
 `PromoteToTicket` refuse it naming both, and it shows in every Blueprint's Inbox and in `Kanban.conflicts`. Morning review
 and `need_you` span every Blueprint. The UI keeps the chosen Blueprint in a preference (`kanban.blueprint`); the switcher shows
-only when `blueprints.len() > 1`. Tests: `tests/blueprint_switch.rs`. Demo: `?demo=blueprints`.
+only when `blueprints.len() > 1`. Tests: `tests/blueprint_switch.rs`.
 
 `Engine::blueprint_outline(repo) -> BlueprintOutline` is the read accessor for showing Blueprints as lists of steps
 (`BlueprintSummary`: name, `is_default`, `labels`, `deliver`, and per step the step as written, whether it is the plan,
@@ -336,17 +334,23 @@ Setup, from `package.json` (npm, pnpm, yarn or bun by lockfile), `Cargo.toml`, C
 script already runs; a step's `working-directory` and plain `env` values come with it, and a command whose job starts a
 service or uses a CI expression is left out with a note) and rules files (`connect.rs`). Tests: `tests/config.rs`.
 
-The Project settings page edits that text as fields: `config_outline_of(text)` returns the values, which settings are
+The Project settings page edits the everyday settings as fields and the rest as text: `config_outline_of(text)` returns the values, which settings are
 written in the text and the problems by section; `edit_config_text(text, change)` rewrites one setting and keeps
 comments (`config_edit.rs`). Saving is `Command::SaveConfig`.
 
 ## Setup (`setup/`)
 
 How a Project comes to have its files, and how a person changes them (ADR 0013). `DraftSetup { repo, words }` has an agent
-read the Project and draft `blueprint.toml`, `factory.toml`, skills and Orchestrator instructions; the shell runs it as
+read the Project and draft the Blueprint, the Codebase file and skills; the shell runs it as
 `prepare_setup`, `PreparedSetup::execute`, `finish_setup`. `StandardSetup { repo, template }` makes the draft from a Template
 with no agent. The draft is `BoardState.setup`; nothing is in the Project until `AcceptSetup { repo, number }`.
 `DiscardSetup` drops it.
+
+A new Factory and a later change take the same path. `Place` (`setup/place.rs`) says which file of a draft goes in which
+folder, for one Codebase or several, and what is on disk there now; `prepare_draft`, the prompt (`setup/prompt.rs`), the
+checks and the one retry are shared. The agent reads every Codebase read-only (`GatePolicy.read_also`). A Codebase file that
+exists is only drafted again once the person has asked for a change; each Git Codebase without one starts with a drafted
+file; in a new Factory skills are copied into each Codebase that lacks them.
 
 - Read with `setup_view(repo)` (the words, the files with what they replace, the problems, and the draft as a
   `WayOfWorking`) and `way_of_working(repo)` (the same summary of the files on disk). Both are read from the files, never
@@ -439,7 +443,7 @@ Grep otherwise and searches through Bash, which the guard refuses such a run.
 ### Orchestrator
 
 `src/orchestrator/`. One agent that stays with the Project and has no switch (`docs/adr/0023-the-orchestrator-is-one-ongoing-agent.md`). The board makes the routine moves; the Orchestrator is woken for judgement. One turn is `prepare_turn`, `PreparedTurn::execute` (no engine held) and
-`finish_turn`; `WakeOrchestrator` does all three. It is woken by news it must judge or by hand, and a
+`finish_turn`; `WakeOrchestrator` does all three. It is woken by news it must judge or by the founder's words, and a
 turn left running by a crash is reported on the next start.
 
 The run is read-only in a throwaway checkout of the base branch, with the canary first. It is
@@ -463,10 +467,10 @@ run, not from the arguments), and is told the brief plus the plan and the Card's
 run keeps it and its tool, a run the founder starts has neither. Later is `Status::Later`, set by
 `Command::SetLater`; nothing starts a Later Card. Tests: `tests/orchestrator_workers.rs`.
 
-Messages (`orchestrator/messages.rs`). `Command::SendInstruction` records a standing instruction, wakes the Orchestrator and puts
-every instruction (latest 20) in each later turn's prompt, so a fresh session honours it too. `Command::AskWhatIsStuck` records the question and answers at once from the board (`Event::StuckReported`, `stuck_cards()`:
-Failed, NeedsYou and blocked Cards with the reason), and wakes it. The Orchestrator holds `read_stuck` and `reply_to_founder`;
-its replies are recorded in `OrchestratorState.messages` (`orchestrator_messages()`). When the founder's words (or a wake by hand)
+Messages (`orchestrator/messages.rs`). A standing instruction is a message the founder began with "from now on" and the Orchestrator
+kept (`keep_instruction`); every one (latest 20) goes into each later turn's prompt, so a fresh session honours it too. Instructions
+a saved board held per Blueprint become standing instructions once, when it is loaded (`keep_file_instructions`). The Orchestrator holds `reply_to_founder`;
+its replies are recorded in `OrchestratorState.messages` (`orchestrator_messages()`). When the founder's words
 started a turn that ends without `reply_to_founder`, its closing words (`RunResult.said`) are recorded as the reply, so it never stops in silence.
 
 The chat (`tests/orchestrator_chat.rs`). `Command::SendMessage { text, card }` records the founder's message and starts a turn (`Wake.chat`). A turn that answers a
@@ -494,8 +498,7 @@ accept-unproved are not tools, so they are refused like any other name. Tests: `
 Wakes and failures. Comments enter only through `AddComment`, which is
 the founder's own, so only those carry the founder's authority. A turn that fails puts its batch back into `wakes` so the founder's
 words reach the next turn, and `orchestrator_wanted()` stays false until a turn works, so a failing agent is not woken in a loop:
-the founder wakes it by hand. `hold_back` is kept in `orchestrator.held_back`; `start_worker` is refused for that Card while the
-Card it waits behind is running. Later refuses only Orchestrator starts (`prepare_run_as`); the founder's own run still works.
+the founder writes to it again. Later refuses only Orchestrator starts (`prepare_run_as`); the founder's own run still works.
 Known limitation: a Worker's question is recorded only when its run ends. A read-only run holding no board tools cannot use
 `ToolSearch`.
 
@@ -511,13 +514,9 @@ Worker is told its answer in the prompt of its next run. An answer, a Worker's q
 turn runs, the shell then calls `prepare_turn` (`wake_if_wanted`), and the wakes go into that turn's prompt, the founder's
 words marked as such and a Worker's as information. Tests: `tests/orchestrator_questions.rs`.
 
-Choosing across the board (`orchestrator/notes.rs`, `start_worker` in `workers.rs`). It chooses among all eligible Cards up to
-`[limits] concurrency`. `start_worker` refuses a Card while an earlier startable Card in the founder's `waiting_order` waits, unless
-the call passes a `reason`, which is kept as a Decision on the Card's timeline. `hold_back(card, behind, reason)` records on a waiting
-Card that it overlaps a running one (refused when `behind` is not running). `keep_notes(notes)` replaces
-`OrchestratorState.notes`, one page of at most 4,000 characters that every later turn is given as information. Tests: `tests/orchestrator_board.rs`.
-
-Founder's check with the real command: `docs/orchestrator-manual-check.md`.
+Choosing across the board (`start_worker` in `workers.rs`). It chooses among all eligible Cards up to `[limits] concurrency`; the
+prompt tells it the founder's `waiting_order`, which `read_board` returns, and `read_board` gives each Card that cannot go on by
+itself its reason in `stuck`. Tests: `tests/orchestrator_board.rs`.
 
 ## Manual check with the real command
 
@@ -940,7 +939,7 @@ Tests: `tests/reviewer.rs`, `tests/criteria.rs`.
   - A browser that is not installed is an environment failure (`Install the browser in Settings`) found before
     anything is started. The shell's `ChromeBrowser` (`src-tauri/src/browser.rs`) downloads Chrome for Testing into
     `<app data>/browser/` and drives it over the DevTools protocol (Tauri commands `browser_status`, `install_browser`,
-    event `browser-status`); its calls are untested, see `docs/proof-manual-check.md`.
+    event `browser-status`); its calls are untested.
   - PNG only, no video, at most 8 before-and-after pairs per Ticket (extras are ignored with a note item). A base that
     cannot be captured makes the item `Skipped` with the reason; no before is invented. A failing after capture fails
     the proof. Files: `ui/<name>-<before|after>-<theme>.png`.
@@ -1177,13 +1176,6 @@ sandboxed yet.
 ## Orchestrator status and spending limit
 
 `Engine::orchestrator_status()` reads the Orchestrator as working, waiting or stopped (`StatusKind`), with the reason when stopped (a failed turn, or the daily limit) and its own spend today and in all. `orchestrator_view()` is the state plus that status, which is what the shell sends to the UI. Its spend is kept in `OrchestratorState` (`spend_day`, `spend_today_usd`, `spend_total_usd`), added from each turn's reported cost in `finish_turn`; Worker spend stays on the runs. `Command::SetOrchestratorLimit { cents }` sets `settings.daily_limit_usd` ($5 at first; `None` removes it); like the agent and model it is not a board tool. A turn may spend at most what is left of the day (it lowers `max_budget_usd`). When spend today reaches the limit, `finish_turn` adds `Event::OrchestratorLimitReached`, `prepare_turn` refuses with the reason and the status is stopped. The day is UTC and is read from the clock, so the next day it runs again with nothing to reset. Tests: `tests/orchestrator_settings.rs`.
-
-## Steps by form (`step_edit.rs`)
-
-`Engine::step_change(repo, &StepEdit)` returns the blueprint file before and after one step is added or changed, and
-`Engine::step_reshape(repo, blueprint, step, StepMove)` the same for moving a step a place (`up`, `down`) or taking it out
-(`remove`). `StepEdit.step` is the whole step as it is to be. Neither writes: the person reads the change, then
-`SaveBlueprint` writes it. Only the lines concerned are rewritten, so comments stay as written. Tests: `tests/step_form.rs`.
 
 ## Merging in the background
 

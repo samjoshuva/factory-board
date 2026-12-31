@@ -3,7 +3,7 @@ title: Project settings
 description: Your tests, limits, proof and permissions, kept in the Codebase file (project.toml).
 group: Make it yours
 ---
-Open **Codebase file** to fill in a form, or edit the text. Both change the same file, `project.toml`, in your project.
+Open **Settings**, then **Codebase file**. The settings people change most have fields: checks, limits, where work runs, the agent and its model, the repository, the reviewer and the Orchestrator. Everything else on this page is edited with **Edit as text**. Both change the same file, `project.toml`, in your project.
 
 > [!IMPORTANT]
 > Never put passwords, keys or the address of a live database in this file.

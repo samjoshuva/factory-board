@@ -1,6 +1,6 @@
 # Setup is described in words
 
-Status: accepted. It replaces the visual editor, the test Card and the schedule in ADR 0008. The rest of 0008 stands.
+Status: accepted. It replaces the visual editor, the test Card and the schedule in ADR 0008. The rest of 0008 stands. Orchestrator instructions are no longer drafted (see ADR 0023), and a new Factory and a later change use the same path.
 
 The point of the board is that a person says how they work and then work gets done that way. Setting it up meant learning it first: a form per phase, a project file to approve, skills to write or move over, and a test Card to find out whether it was right. We decided the person writes how they work in their own words, an agent reads the Project and drafts every file, and the person reads a plain summary and says what is wrong until it is right. The same box changes a Project already set up.
 

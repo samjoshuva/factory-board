@@ -34,7 +34,7 @@ A second guard is available and does not depend on the agent: run the agent in t
 
 | Agent | Entry | Notes |
 | --- | --- | --- |
-| Claude Code | `claude-agent-acp` adapter (repo owner listed differently on two ACP pages: check) | Adapter over the Agent SDK, not the `claude` binary's own mode. Billing: the existing note in `agents-run.md` about SDK sign-in still applies |
+| Claude Code | `claude-agent-acp` adapter (repo owner listed differently on two ACP pages: check) | Adapter over the Agent SDK, not the `claude` binary's own mode. |
 | Codex | `codex-acp` adapter | Adapter. Ticket #81 still needs the real run |
 | OpenCode | `opencode acp` | Built in. No ticket exists yet |
 | Pi | `pi-acp` (community, `svkozak/pi-acp`) | Adapter built around Zed; its README says other clients may vary. Pi has no built-in ACP; a request is open in its repo |

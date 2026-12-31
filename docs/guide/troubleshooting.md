@@ -3,7 +3,7 @@ title: Troubleshooting
 description: What to do when something does not move.
 group: Reference
 ---
-If you use the Orchestrator and are not sure why work has stopped, press **What is stuck?** in the Orchestrator panel. It lists each stopped card and the reason.
+A card that has stopped says why on its tile. You can also ask the Orchestrator "What is stuck?".
 
 ## My computer will not open Factory
 
@@ -47,7 +47,7 @@ You have reached your Claude usage limit. Work carries on by itself when it rese
 
 ## The Orchestrator has stopped
 
-Open the Orchestrator from the title bar: it says why there. It may have reached its daily limit, or its last run failed. After a failure it tries again by itself. Press **Wake** to try now.
+Open the Orchestrator from the title bar: it says why there. It may have reached its daily limit, or its last run failed. After a failure it tries again by itself. Write to it to try now.
 
 ## GitHub refused the merge
 

@@ -17,7 +17,7 @@ Write in the box and press **Send**.
 - Say what to start, plan or send back.
 - Open a card and press **Discuss** to talk about that card. For a dpaperwork Task it also reads what people wrote on it, if you turned on [context](/docs/dpaperwork#give-agents-what-your-team-knows).
 
-It remembers the recent conversation and keeps one page of its own notes about the project, also after a restart. You see each step while it works, and **Stop** ends it.
+It remembers the recent conversation, also after a restart. You see each step while it works, and **Stop** ends it.
 
 Pick the provider, model and effort under the message box. The same choice is in its settings, and it applies from the next answer. Claude is the only provider today.
 
@@ -38,10 +38,9 @@ It cannot approve a plan, merge, deliver work or mark your own tasks as done. No
 
 ## Give it directions
 
-- Begin a message with "from now on", such as "From now on finish the billing cards first", and it keeps it for every later turn. **Drop** under the message ends that.
-- **What is stuck?**, the question mark at the top of the panel, lists each stopped card and the reason, straight from the board.
-- **Instructions** holds standing directions for each way of working, such as "Rework a failed card once, then ask me".
-- **Wake** makes it look at the board now.
+Begin a message with "from now on", such as "From now on rework a failed card once, then ask me", and it keeps it for every later turn. **Drop** under the message ends that.
+
+If you are not sure why work has stopped, ask it "What is stuck?".
 
 ## Let it go further
 
