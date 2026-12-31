@@ -36,7 +36,7 @@ fn put(fakes: &Fakes, id: u64, phase: &str, waiting: bool) {
                 proof_kinds: vec![ProofKind::None],
                 criteria: vec![],
                 split: Default::default(),
-                pr_group: vec![],
+                decisions: vec![], pr_group: vec![],
                 state: PlanState::Approved,
                 notes: vec![],
                 approved_at: Some(1),

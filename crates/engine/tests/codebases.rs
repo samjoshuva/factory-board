@@ -200,7 +200,7 @@ fn each_ticket_of_a_cross_codebase_spec_opens_its_own_pull_request_from_its_own_
                 proof_kinds: vec![factory_board_engine::ProofKind::None],
                 criteria: vec![],
                 split: Default::default(),
-                pr_group: vec![id],
+                decisions: vec![], pr_group: vec![id],
                 state: factory_board_engine::PlanState::Approved,
                 notes: vec![],
                 approved_at: Some(1),

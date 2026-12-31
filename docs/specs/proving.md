@@ -55,7 +55,7 @@ A project says how one test is run (`[proof.behaviour] test`, with `{file}` and 
 
 ### 4. One reviewer
 
-One fresh read-only agent replaces the criteria judge, the scorer of `check` lines and the reviewer. It is given the request, the approved plan, the diff, each criterion's own evidence and the step's `check` lines. It is not given the build session or its report.
+One fresh read-only agent replaces the criteria judge, the scorer of `check` lines and the reviewer. It is given the request, the approved plan's decisions and proof, the diff, each criterion's own evidence and the step's `check` lines. It is not given the build session or its report.
 
 It answers, for each criterion and `check` line, `shown`, `not shown` or `wrong`, with a reason, then lists faults in the change. A remark about a test is a fault only when the test would still pass with the behaviour broken and nothing else shows it. Any other is a note.
 

@@ -102,6 +102,7 @@ export function PlanPanel({ page }: { page: Page }) {
   const planning = stage === "planning";
   const waiting = plan?.state === "proposed" && planning;
   const split = plan?.split ?? [];
+  const decisions = plan?.decisions ?? [];
   const links = plan?.criteria ?? [];
   const others = plan?.pr_group.filter((id) => id !== card.id) ?? [];
 
@@ -143,6 +144,18 @@ export function PlanPanel({ page }: { page: Page }) {
       {plan ? (
         <>
           <Markdown text={plan.summary || "Approved as written: the ticket itself is the plan."} />
+          {decisions.length > 0 && (
+            <div>
+              <h4 className={cn(heading, "mb-1 text-muted-foreground")}>{waiting ? "Decisions you approve with it" : "Decisions"}</h4>
+              <ul className="list-disc pl-5 text-sm">
+                {decisions.map((d, i) => (
+                  <li key={i}>
+                    <Markdown inline text={d} />
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           {split.length > 0 && (
             <div>
               <h4 className={cn(heading, "mb-1 text-muted-foreground")}>{split.some((t) => t.codebase) ? "Needs several Codebases: one ticket for each, in this order" : "Too big for one run: split into"}</h4>

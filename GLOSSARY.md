@@ -114,7 +114,7 @@ The screenshots, test results or output that show what a ticket changed, each ke
 _Avoid_: Evidence, results
 
 **Reviewer**:
-The one fresh read-only agent session that reads finished work in Checks, after the project's commands and the Proof pass. It answers `shown`, `wrong` or `not shown` for each acceptance criterion and each `check` line of the step, then lists what else is wrong in the change. It is given the request, the approved plan, the change and the evidence, never the build session or its report. It can only withhold: `wrong` sends the work back, `not shown` goes to Review marked not proved and is never merged by the board. It cannot approve, merge or deliver, and a person may override it with a note. It is not Review, where a person approves.
+The one fresh read-only agent session that reads finished work in Checks, after the project's commands and the Proof pass. It answers `shown`, `wrong` or `not shown` for each acceptance criterion and each `check` line of the step, then lists what else is wrong in the change. It is given the request, the approved plan's decisions and proof, the change and the evidence, never the build session or its report. It can only withhold: `wrong` sends the work back, `not shown` goes to Review marked not proved and is never merged by the board. It cannot approve, merge or deliver, and a person may override it with a note. It is not Review, where a person approves.
 _Avoid_: Judge, verifier, grader, scorer, auditor
 
 **Board browser**:

@@ -121,7 +121,7 @@ fn an_approved_plan_lets_the_card_wait_in_the_build_column() {
                 proof_kinds: vec![],
                 criteria: vec![],
                 split: vec![],
-                pr_group: vec![1],
+                decisions: vec![], pr_group: vec![1],
                 state: PlanState::Approved,
                 notes: vec![],
                 approved_at: Some(1),

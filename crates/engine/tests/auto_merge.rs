@@ -100,7 +100,7 @@ fn board_with(extra: &str, changed: &[&str], on_github: bool, criteria_proved: b
                 proof_kinds: vec![ProofKind::Ui],
                 criteria: vec![CriterionPlan { number: 1, proof: ProofKind::Ui, recipe: Some("a".into()), page: None, ..Default::default() }],
                 split: Default::default(),
-                pr_group: vec![],
+                decisions: vec![], pr_group: vec![],
                 state: PlanState::Approved,
                 notes: vec![],
                 approved_at: Some(1),

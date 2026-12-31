@@ -110,6 +110,21 @@ fn a_ticket_that_cannot_be_planned_yet_says_why_and_has_no_plan_to_approve() {
 }
 
 #[test]
+fn what_a_plan_settles_is_kept_on_it_and_told_to_the_next_planner() {
+    let (fakes, mut engine) = board(vec![card(7, Phase::new("Plan"), Status::Idle)]);
+    let settled = PlanDraft { decisions: vec![" Done cards\n are exported too. ".into(), "  ".into()], ..draft(&[ProofKind::None], &[]) };
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::planning("p", settled));
+    engine.dispatch(plan_cmd(7)).unwrap();
+    assert!(fakes.agent.requests.lock().unwrap().last().unwrap().prompt.contains("Put in \"decisions\""));
+    assert_eq!(engine.card_page(7).unwrap().plan.unwrap().decisions, vec!["Done cards are exported too."]);
+
+    engine.dispatch(Command::DenyPlan { card: 7, note: "Leave done cards out".into() }).unwrap();
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::planning("q", draft(&[ProofKind::None], &[])));
+    engine.dispatch(plan_cmd(7)).unwrap();
+    assert!(fakes.agent.requests.lock().unwrap().last().unwrap().prompt.contains("- Done cards are exported too."));
+}
+
+#[test]
 fn a_group_without_the_card_still_includes_it_and_an_empty_group_means_alone() {
     let (fakes, mut engine) = board(vec![
         card(1, Phase::new("Plan"), Status::Idle),
@@ -280,7 +295,7 @@ fn approved(cards: Vec<Card>) -> (Fakes, Engine) {
     {
         let mut state = fakes.store.saved.lock().unwrap();
         for id in state.cards.iter().map(|c| c.id).collect::<Vec<_>>() {
-            let plan = factory_board_engine::Plan { summary: "Do it".into(), proof_kinds: vec![ProofKind::None], criteria: vec![], split: vec![], pr_group: vec![], state: PlanState::Approved, notes: vec![], approved_at: Some(1) };
+            let plan = factory_board_engine::Plan { summary: "Do it".into(), proof_kinds: vec![ProofKind::None], criteria: vec![], split: vec![], decisions: vec![], pr_group: vec![], state: PlanState::Approved, notes: vec![], approved_at: Some(1) };
             state.plans.insert(id, plan);
         }
     }

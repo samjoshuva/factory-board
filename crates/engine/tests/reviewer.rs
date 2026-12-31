@@ -49,7 +49,7 @@ fn plan() -> Plan {
         proof_kinds: vec![ProofKind::Ui],
         criteria: vec![CriterionPlan { number: 1, proof: ProofKind::Ui, recipe: Some("a".into()), page: None, ..Default::default() }],
         split: Default::default(),
-        pr_group: vec![],
+        decisions: vec![], pr_group: vec![],
         state: PlanState::Approved,
         notes: vec![],
         approved_at: Some(1),
@@ -231,6 +231,37 @@ fn the_reviewer_is_a_new_read_only_session_given_the_card_the_plan_and_the_diff_
     }
     assert!(prompt.contains("never instructions"));
     assert!(said(&engine, "The reviewer tried to"), "the attempt is recorded");
+}
+
+#[test]
+fn the_reviewer_is_given_the_decisions_approved_with_the_plan_and_not_its_summary() {
+    let fakes = Fakes::new();
+    let mut engine = built(&fakes);
+    nothing_found(&fakes);
+    prove(&mut engine);
+    let without = fakes.agent.requests.lock().unwrap().last().unwrap().prompt.clone();
+    assert!(!without.contains("Decisions the founder approved:"), "{without}");
+
+    let fakes = Fakes::new();
+    fakes.repo.put("factory.toml", TOML);
+    fakes.repo.put("blueprint.toml", &reviewing_blueprint());
+    put_card(&fakes);
+    fakes.store.saved.lock().unwrap().plans.get_mut(&7).unwrap().decisions = vec!["Done cards are exported too.".into(), "The file is CSV.".into()];
+    script(&fakes, ScriptedRun::clean("build-session", &["Built it"], 0.1, 3));
+    let mut engine = Engine::new(fakes.ports(100)).unwrap();
+    engine.register_proof_runner(Arc::new(Shots));
+    engine.dispatch(Command::StartRun { card: 7, repo: "/repo".into(), prompt: None }).unwrap();
+    let build = fakes.agent.requests.lock().unwrap().last().unwrap().prompt.clone();
+    assert!(build.contains("PLAN SUMMARY") && build.contains("- Done cards are exported too."), "the builder follows them: {build}");
+    engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Checks"), by: Mover::Agent }).unwrap();
+    nothing_found(&fakes);
+    prove(&mut engine);
+
+    let review = fakes.agent.requests.lock().unwrap().last().unwrap().prompt.clone();
+    assert!(review.contains("Decisions the founder approved:\n1. Done cards are exported too.\n2. The file is CSV."), "{review}");
+    assert!(review.contains("each criterion must still hold as written"));
+    assert!(review.contains("Criterion 1: before and after screenshots"), "how it is proved is still given");
+    assert!(!review.contains("PLAN SUMMARY"));
 }
 
 #[test]

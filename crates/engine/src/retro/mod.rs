@@ -607,7 +607,7 @@ impl Engine {
                 proof_kinds: vec![ProofKind::None],
                 criteria: vec![],
                 split: vec![],
-                pr_group: vec![id],
+                decisions: vec![], pr_group: vec![id],
                 state: PlanState::Approved,
                 notes: vec![],
                 approved_at: Some(now),

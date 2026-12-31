@@ -327,7 +327,7 @@ fn a_grouped_pull_request_carries_every_tickets_code() {
                     proof_kinds: vec![ProofKind::None],
                     criteria: vec![],
                     split: vec![],
-                    pr_group: vec![11, 12],
+                    decisions: vec![], pr_group: vec![11, 12],
                     state: PlanState::Approved,
                     notes: vec![],
                     approved_at: Some(1),

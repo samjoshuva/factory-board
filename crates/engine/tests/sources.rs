@@ -195,7 +195,7 @@ fn pull_request_for_tasks() -> (Fakes, Engine, u64, [String; 2]) {
                 proof_kinds: vec![],
                 criteria: Default::default(),
                 split: Default::default(),
-                pr_group: ids.clone(),
+                decisions: vec![], pr_group: ids.clone(),
                 state: PlanState::Approved,
                 notes: vec![],
                 approved_at: Some(1),

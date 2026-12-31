@@ -34,7 +34,7 @@ fn ready_card(fakes: &Fakes, id: u64, body: &str) {
             proof_kinds: vec![ProofKind::None],
             criteria: Default::default(),
             split: Default::default(),
-            pr_group: vec![],
+            decisions: vec![], pr_group: vec![],
             state: PlanState::Approved,
             notes: vec![],
             approved_at: Some(1),
