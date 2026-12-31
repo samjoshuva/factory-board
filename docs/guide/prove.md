@@ -45,6 +45,6 @@ The builder is told these rules before it starts. When a card comes back for ano
 
 ## When you disagree
 
-You can overrule the reviewer on a criterion, a `check` line or the whole review. Press **Override**, write why, and press **Override with note**. Your note is kept on the card. Once nothing else is open, the card goes on as if the check had passed.
+You can overrule the reviewer on a criterion, a `check` line or the whole review. When the reviewer is what stopped the card, press **Override the reviewer** at the top of the card. For one criterion or line, open the **Proof** tab and press **Override** next to it. Write why, and press **Override with note**. Your note is kept on the card. Once nothing else is open, the card goes on as if the check had passed.
 
 Where your project lets Factory open pull requests, a card that passes goes to Review by itself, and the pull request lists what was not proved. Otherwise press **Send to review** when you are satisfied. If some criteria are not proved, the button says **Send to review anyway**.
