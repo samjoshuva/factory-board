@@ -44,7 +44,6 @@ const TITLE_LENGTH = 80;
 
 const GO: { view: View; label: string; icon: LucideIcon; keys: string }[] = [
   { view: "kanban", label: "Board", icon: Columns3, keys: "g k" },
-  { view: "specs", label: "Specs", icon: Layers, keys: "g s" },
   { view: "activity", label: "Activity", icon: ChartColumnBig, keys: "g a" },
   { view: "retro", label: "Retro", icon: Repeat2, keys: "g t" },
   { view: "blueprints", label: "Blueprint", icon: Workflow, keys: "g w" },

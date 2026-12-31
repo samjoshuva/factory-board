@@ -8,7 +8,6 @@ const GROUPS: { label: string; rows: { keys: string[]; text: string }[] }[] = [
     label: "Go to",
     rows: [
       { keys: ["g", "k"], text: "Board" },
-      { keys: ["g", "s"], text: "Specs" },
       { keys: ["g", "a"], text: "Activity" },
       { keys: ["g", "t"], text: "Retro" },
       { keys: ["g", "w"], text: "Blueprint" },
@@ -43,7 +42,6 @@ const WORDS = [
   ["Gate", "A move only you can approve."],
   ["Proof", "The before-and-after screenshots or numbers that show what a Ticket changed."],
   ["Check", "A command the project runs as part of done."],
-  ["Spec", "A larger piece of work, shown as the progress of its Tickets."],
   ["Needs you", "The card cannot go on until you decide or do something."],
 ];
 

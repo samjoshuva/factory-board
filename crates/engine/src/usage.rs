@@ -190,6 +190,7 @@ impl Engine {
                 && next.stage_of(c) == Stage::Plan
                 && !next.plans.contains_key(&card)
                 && !crate::plans::has_open_blocker(next, card)
+                && !next.someone_elses(card)
                 && !self.as_written_allowed(next, c)
         });
         if lacks {
@@ -199,8 +200,7 @@ impl Engine {
 
     /// Queue work that [`Engine::take_ready_jobs`] starts when its turn comes.
     fn queue_work(&self, next: &mut BoardState, card: CardId, kind: HeldKind) {
-        let in_spec = next.spec_of(card).is_some_and(|(spec, _)| next.spec_runs.contains_key(&spec));
-        if in_spec || !next.cards.iter().any(|c| c.id == card && c.status == Status::Idle) {
+        if !next.cards.iter().any(|c| c.id == card && c.status == Status::Idle) {
             return;
         }
         let Some(repo) = next.codebase_folder_of(card).map(String::from).or_else(|| self.home_folder(next)) else { return };

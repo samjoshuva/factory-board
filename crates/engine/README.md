@@ -106,7 +106,7 @@ organization member, sorted by push) up to three pages and filters client-side. 
 `tests/repos.rs`. Local clone search, the folder picker and `clone` are shell concerns
 (`src-tauri/src/{local_repos,clone}.rs`) with no engine behaviour.
 
-## Tickets, Specs and dependencies
+## Tickets, parents and dependencies
 
 `TakeOn` turns an Idea into a Ticket with no criteria asked for, routed as below. A finished build whose Blueprint has no
 checks and whose next phase is an approval moves there by itself, even with no declared path; nothing is approved by it.
@@ -121,17 +121,12 @@ is a Spec (`CardKind::Spec`): it stays out of the Morning review and `engine.spe
 its shipped-of-total rollup (child closed or in Shipped). An idle card with an open blocker is
 Blocked; it returns to Idle once every blocker is closed. Tests: `tests/tickets.rs`.
 
-### Spec runs (`spec_run.rs`, `docs/adr/0015`)
+### Parents (`parts.rs`)
 
-`StartSpec` refuses a circle of blockers, makes the Spec's branch off the base and takes the children in (a child's own
-label picks its Blueprint, else the parent's). `card_config` gives a child the Spec's branch as its base, so it starts
-from and is compared with what has landed. Every save runs `follow_specs`: new children join, removed ones leave, a
-child that finished its working phases is merged in (**landed**, which meets sibling blockers), and a conflict puts it
-back to work. With every child landed or left out, the parent becomes a card of its own, goes through the checks and one
-approval, and carries the children (`group_of`), so merging finishes them and then it. A failed check there returns the
-last child landed; `SendSpecBack` returns the ones named. A parent with a child never built stays open, saying which.
-`prepare_spec_work` gives the shell what is ready (`RunSpecs` runs it in tests). Children with no order between them run side by side: `prepare_spec_work` starts them while fewer cards are running on the whole board than the Project's `limits.concurrency` (the limit is shared by every running Spec and every other card; one at a time in a Card's own folder). Landing is one merge at a time inside the engine; a merge conflict returns the child with the conflict and spends no Proving retry, and a failure of the whole's checks goes to the child that landed last. Without Git the children share the Spec's one folder, one at a time whatever the limit; each run that changes it keeps a version named for the child (`After <ref>: <title>`), restorable from any of them, and a save to a folder is of the whole (a child is refused) and finishes the children with it. In a local Git project the one approval merges the Spec's branch into the base branch and pushes nothing. `PauseSpec` pauses the whole run or one child (`SpecRun.paused`, `paused_children`): no plan, build or proving is prepared for what is paused, by the board or the Orchestrator; running work carries on. `engine.specs()` gives each Spec `order` (blockers first, the Source's order otherwise) with a `ChildStage` per child (`waiting` with `waits_for`, `ready`, `running`, `needs_you`, `failed`, `paused`, `landed`, `left_out` with `why`, `done`) for the Spec page. `review_children = true` in a Blueprint keeps each child's own review and delivery. Without Git the
-children share the Spec's folder, one at a time. Tests: `tests/spec_run.rs`.
+A parent is never built. Its parts are cards of their own, each with its own branch, checks and review; a part waits for
+its blockers to be closed. The save that finishes the last part finishes the parent too (`finish_parents`), if Factory
+worked on one of them. Nothing starts on a part assigned to someone else (`someone_elses`). A board saved with a Spec run
+opens with its parts as ordinary cards. Tests: `tests/parts.rs`.
 
 ## Blueprint file
 
@@ -421,14 +416,14 @@ the local checkout holding `factory.toml`.
 - Teardown runs `[worktree] teardown`, then removes the worktree. The branch is kept.
 - Long runs are Jobs (`job.rs`; Job in GLOSSARY.md). The shell does not hold the engine during one: it
   takes a `Job` (`start_build`, `start_plan`, `start_proving`, `start_retro`, `start_ship`, `start_setup`,
-  `start_turn`, or what `take_ready_jobs` finds: work the usage limit held, a Spec's ready children and an
+  `start_turn`, or what `take_ready_jobs` finds: work the usage limit held, and an
   Orchestrator turn), runs `Job::execute` (touches no engine state) and records it with `finish_job`, which
   returns the Jobs that follow. The chain is the engine's, in `job.rs`: a build is followed by its done
   check (a Blueprint with no checks phase) or its proving (one with), and a failed one sends the agent
   back to work, until it passes, a person is needed or the retry limit stops it. A Worker's chain stops
   after its check lines are read, because the Orchestrator judges it. A follow-up that cannot start, or a job
   that cannot be recorded, stops its card at Needs you with the reason on the card; a chain is cut at
-  200 jobs the same way (`Engine::stall`, also used by Spec work, the usage resume and the Orchestrator's worker start). The concurrency limit is counted once (`job::slots_left`: the Project's limit minus every card running, whoever started it); the Spec driver, the builder, the usage resume and the Orchestrator all use it, and only a founder's own Start goes past it. `Command::RunChain` runs the whole chain inside `dispatch`; `StartRun`,
+  200 jobs the same way (`Engine::stall`, also used by the usage resume and the Orchestrator's worker start). The concurrency limit is counted once (`job::slots_left`: the Project's limit minus every card running, whoever started it); the Spec driver, the builder, the usage resume and the Orchestrator all use it, and only a founder's own Start goes past it. `Command::RunChain` runs the whole chain inside `dispatch`; `StartRun`,
   `ResumeRun` and `RunProving` run one job and leave the rest to the caller (`finish_job_alone`). Tests:
   `tests/job_chain.rs`. A run left Running by a crash is recovered at the next start (see Recovery).
 
@@ -744,7 +739,7 @@ leaves a call denied when the hook fails. Run it again after a Claude Code upgra
   the PR step reads `pr_group` (only Ideas and Tickets that have not shipped). A plan that is not approved is not
   given to the builder.
 - Split: a Ticket too big for one run comes back with `split` (2 to 8 smaller Tickets, each with criteria).
-  `ApprovePlan` then creates them as sub-issues in the plan step and the card becomes their Spec. Needs a connected repo.
+  `ApprovePlan` then creates them as sub-issues in the plan step and the card becomes their parent. Needs a connected repo.
 - As written: `ApproveAsWritten { card, proof_kinds }` takes a Ticket (or an Idea) with acceptance criteria from
   the Inbox or the plan step to waiting for its build, with no planning run. The issue is the build's whole prompt; no criterion is linked to
   a Proof, so the founder judges each one at review.

@@ -230,7 +230,7 @@ pub(crate) fn issue_closed(state: &BoardState, card: CardId) -> bool {
 }
 
 pub(crate) fn has_open_blocker(state: &BoardState, card: CardId) -> bool {
-    state.github.issues.get(&card).is_some_and(|m| m.blocked_by.iter().any(|b| !state.blocker_met(card, *b)))
+    state.github.issues.get(&card).is_some_and(|m| m.blocked_by.iter().any(|b| !issue_closed(state, *b)))
 }
 
 /// Cards waiting to start, in the founder's order: those in `waiting_order` first, then the rest
@@ -250,8 +250,8 @@ impl Engine {
     /// Check a card can be planned and mark it running. Saves state.
     pub(crate) fn prepare_plan(&mut self, card: CardId, repo: &str) -> Result<PreparedPlan, EngineError> {
         let repo = &self.card_folder(card, repo);
-        if self.state.work_paused(card) {
-            return Err(EngineError::Invalid("this card is paused in its Spec, so nothing new starts on it. Fix: let it go on from the Spec page.".into()));
+        if self.state.someone_elses(card) {
+            return Err(EngineError::Invalid(Self::SOMEONE_ELSES.into()));
         }
         let invalid = |m: String| EngineError::Invalid(m);
         let found = self
@@ -736,10 +736,6 @@ its acceptance criteria. Otherwise leave split empty.\n\nEnd with one fenced blo
         for card in self.startable(&self.state) {
             if self.free_slots(&self.state) == 0 {
                 break;
-            }
-            // A running Spec starts its own tickets.
-            if self.state.spec_of(card).is_some_and(|(spec, _)| self.state.spec_runs.contains_key(&spec)) {
-                continue;
             }
             let asked = match self.go_as_written(card) {
                 // It has a choice of paths first, which is the Orchestrator's.

@@ -82,7 +82,7 @@ pub const GITHUB_SOURCE: &str = "github";
 /// `Card.origin.source` of a card read from dpaperwork.
 pub const TASKS_SOURCE: &str = "dpaperwork";
 mod source;
-mod spec_run;
+mod parts;
 mod stops;
 pub use stops::{CardStop, DeliveryFigures, Stop, StopKind, StopKindCount};
 pub use source::{
@@ -122,10 +122,9 @@ pub use types::{
     CardOrigin, FolderVersion,
     BoardState, BodyChoice, Card, CardGates, CardId, CardKind, CardPage, Command, ConfigFile, Criterion,
     CriterionProgress, GateDecision, GatedPath, PendingApproval, CriterionState, EngineError, Event, GithubSync, IssueMirror, IssueState,
-    AsWrittenCandidate, Kanban, KanbanColumn, LabelConflict, MorningReview, MoveOption, Mover, Phase, PersonTask, ProjectFolder, RunRecord, RunState, RunSummary, SpecChild, ChildStage, SpecProgress, Status,
+    AsWrittenCandidate, Kanban, KanbanColumn, LabelConflict, MorningReview, MoveOption, Mover, Phase, PersonTask, ProjectFolder, RunRecord, RunState, RunSummary, SpecProgress, Status,
     TimelineEntry, TimelineKind, Write, Direction, Plan, PlanDraft, PlanState, CapOverride, ChildDraft, CriterionPlan, ProofKind, CheckResult,
     ProofItem, ProvingRecord, ProvingRun, Review, ReviewAnswer, ReviewFinding, ReviewResult, ReviewStatus, FailureClass, ResultStatus, StepSummary, BlueprintOutline, BlueprintSummary,
     ChecklistOverride, ChecklistResult, ItemScore, PhaseProofFile, CriterionJudgement, Verdict,
 };
 
-pub use spec_run::{SpecRun, SpecWork};

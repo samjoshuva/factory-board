@@ -251,7 +251,7 @@ export function PlanDecision({ page }: { page: Page }) {
           </h3>
           <p className="text-sm">
             {split.length > 0
-              ? "Approving creates these as sub-issues waiting for a plan, and this card becomes their Spec."
+              ? "Approving creates these as sub-issues waiting for a plan, and this card is done when they are."
               : "Approving sends the card on to be built with these Proof kinds."}{" "}
             Denying keeps it where it is; the next plan is written with your note.
           </p>

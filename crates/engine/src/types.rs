@@ -95,8 +95,8 @@ pub enum Status {
     Later,
 }
 
-/// What kind of card this is. A Spec is a parent issue: it is kept on the board for its
-/// rollup but is never shown as a card in a column.
+/// What kind of card this is. A Spec is a parent: its parts are cards of their own, and it is
+/// kept for its progress but never shown as a card in a column.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CardKind {
@@ -120,43 +120,6 @@ pub struct AsWrittenCandidate {
     pub has_plan: bool,
 }
 
-/// Where one child of a Spec is, as one word the page can show.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ChildStage {
-    /// A blocker has not landed or finished yet; `waits_for` names it.
-    Waiting,
-    /// Nothing holds it back; it starts when the Project's limit has room.
-    Ready,
-    Running,
-    NeedsYou,
-    Failed,
-    /// The founder paused it, or its whole Spec: no new work starts on it.
-    Paused,
-    /// Merged into the Spec's branch.
-    Landed,
-    /// Not built; `why` says why.
-    LeftOut,
-    /// Finished and delivered.
-    Done,
-}
-
-/// One child of a Spec, in the order they run, with where it is and what it waits for.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SpecChild {
-    pub id: CardId,
-    pub stage: ChildStage,
-    /// The blockers that still hold it back.
-    #[serde(default)]
-    pub waits_for: Vec<CardId>,
-    /// Why it is left out.
-    #[serde(default)]
-    pub why: Option<String>,
-    /// Every blocker it has, met or not.
-    #[serde(default)]
-    pub blockers: Vec<CardId>,
-}
-
 /// Progress of one Spec: shipped (closed or in Shipped) of total child Tickets.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SpecProgress {
@@ -167,23 +130,7 @@ pub struct SpecProgress {
     /// The Spec's Tickets, in board order.
     #[serde(default)]
     pub children: Vec<Card>,
-    /// The parent's own card, which is checked and approved once every child has landed.
     pub parent: Card,
-    /// It was started and has not been delivered.
-    #[serde(default)]
-    pub running: bool,
-    /// The children merged into the Spec's branch.
-    #[serde(default)]
-    pub landed: Vec<CardId>,
-    /// Why each child that is not moving is not.
-    #[serde(default)]
-    pub held: std::collections::BTreeMap<CardId, String>,
-    /// The children in the order they run: blockers first, the Source's order otherwise.
-    #[serde(default)]
-    pub order: Vec<SpecChild>,
-    /// The whole Spec is paused: no new work starts on any child.
-    #[serde(default)]
-    pub paused: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -212,9 +159,6 @@ pub struct BoardState {
     #[serde(default)]
     pub version: u32,
     pub cards: Vec<Card>,
-    /// The Specs that were started, by the parent's id.
-    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    pub spec_runs: std::collections::BTreeMap<CardId, crate::SpecRun>,
     /// When each card entered its current phase and status, so waiting is not read as card age.
     /// Absent for a card unchanged since before this was kept.
     #[serde(default)]
@@ -987,7 +931,7 @@ pub enum TimelineKind {
     MergeRefused,
     /// The founder sent a pull request back with changes to make.
     ChangesRequested,
-    /// Merged into its Spec's branch.
+    /// Merged into its Spec's branch. No longer written; older boards hold it.
     Landed,
     /// The founder changed this card's cost or turn cap.
     CapsChanged,
@@ -1496,17 +1440,6 @@ pub enum Command {
     SetCodebases { codebases: Vec<crate::Codebase> },
     /// Say which Codebase a Card is built in. Refused once its first run has started.
     SetCardCodebase { card: CardId, folder: String },
-    /// Start a parent and its children as one piece of work (`repo` is the local checkout).
-    StartSpec { card: CardId, repo: String },
-    /// Do everything the running Specs can do now.
-    RunSpecs { repo: String },
-    /// Send a finished Spec back: the note is for these children, and only they run again.
-    SendSpecBack { card: CardId, children: Vec<CardId>, note: String },
-    /// Whether a child is built in its running Spec (`out`: it is not).
-    LeaveOut { card: CardId, out: bool },
-    /// Pause or resume a running Spec, or one of its children (`card` is either). Work already
-    /// running carries on; nothing new starts on what is paused.
-    PauseSpec { card: CardId, paused: bool },
     /// The agent the Orchestrator runs on, from its next wake. The founder's only: no board tool.
     SetOrchestratorAgent { agent: String },
     /// The model the Orchestrator uses when it runs on `agent`; empty means the agent's default.
@@ -1801,10 +1734,8 @@ pub enum Command {
 pub enum Event {
     /// Where a Card is built was set (`SetCardCodebase`).
     CardCodebaseSet { card: CardId, folder: String },
-    SpecStarted { spec: CardId, children: Vec<CardId> },
     /// The Project was tried. `not_ready` names the items that failed.
     ProjectTried { repo: String, ready: bool, not_ready: Vec<String> },
-    SpecSentBack { spec: CardId, children: Vec<CardId> },
     OrchestratorSet { enabled: bool },
     OrchestratorSettingsChanged,
     QuestionAnswered { card: CardId, question: u64 },
@@ -1949,8 +1880,6 @@ impl Command {
     pub(crate) fn project_folder(&self) -> Option<&str> {
         match self {
             Command::ConnectFolder { folder: repo }
-            | Command::StartSpec { repo, .. }
-            | Command::RunSpecs { repo }
             | Command::SaveConfig { repo, .. }
             | Command::SaveBlueprint { repo, .. }
             | Command::ApproveCommands { repo, .. }

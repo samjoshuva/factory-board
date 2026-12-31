@@ -24,7 +24,6 @@ Press `g`, then the second key.
 | `g` `k` | Board |
 | `g` `w` | Blueprint |
 | `g` `a` | Activity |
-| `g` `s` | Specs |
 | `g` `t` | Retro |
 | `g` `l` | Skills |
 | `g` `p` | Project settings |

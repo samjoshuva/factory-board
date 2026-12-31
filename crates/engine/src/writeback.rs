@@ -38,9 +38,9 @@ fn clean(text: &str) -> String {
 
 /// The status a card's item should have where the card now stands, if the board writes one.
 fn wanted(state: &BoardState, card: &Card) -> Option<WorkStatus> {
-    // A parent is being worked on from the first of its children.
-    if let Some(run) = state.spec_runs.get(&card.id).filter(|r| !r.ending) {
-        return run.members.iter().any(|m| state.runs.contains_key(m)).then_some(WorkStatus::InProgress);
+    // A parent is being worked on from the first of its parts.
+    if card.kind == crate::CardKind::Spec && !card.phase.is_done() {
+        return state.parts_of(card.id).iter().any(|p| state.runs.contains_key(p)).then_some(WorkStatus::InProgress);
     }
     match state.stage_of(card) {
         Stage::Inbox | Stage::Lost => None,
@@ -318,13 +318,6 @@ impl Engine {
             next.waiting_order.retain(|c| *c != id);
             next.carries.remove(&id);
             next.carries.values_mut().for_each(|t| t.retain(|c| *c != id));
-            next.spec_runs.remove(&id);
-            for run in next.spec_runs.values_mut() {
-                run.members.remove(&id);
-                run.left_out.remove(&id);
-                run.paused_children.remove(&id);
-                run.landed.retain(|c| *c != id);
-            }
             next.github.lapsed.remove(&id);
             next.github.issues.remove(&id);
             next.github.issue_states.remove(&id);

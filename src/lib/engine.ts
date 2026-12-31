@@ -8,38 +8,15 @@ export type Status = "idle" | "running" | "needs_you" | "failed" | "blocked" | "
 
 export type CardKind = "idea" | "ticket" | "spec" | "review" | "retro";
 
+/** A parent (`kind: "spec"`) and how many of its parts are done. */
 export interface SpecProgress {
   id: number;
   title: string;
   shipped: number;
   total: number;
-  /** The Spec's Tickets, in board order. */
+  /** Its parts, in board order. */
   children: Card[];
-  /** The parent's own card, checked and approved once every Ticket has landed. */
   parent: Card;
-  /** It was started and has not been delivered. */
-  running: boolean;
-  landed: number[];
-  /** Why each Ticket that is not moving is not, by card id. */
-  held: Record<number, string>;
-  /** The Tickets in the order they run, each with where it is. */
-  order: SpecChild[];
-  /** The whole Spec is paused: nothing new starts on any Ticket. */
-  paused: boolean;
-}
-
-/** Where one Ticket of a Spec is, as one word. */
-export type ChildStage = "waiting" | "ready" | "running" | "needs_you" | "failed" | "paused" | "landed" | "left_out" | "done";
-
-export interface SpecChild {
-  id: number;
-  stage: ChildStage;
-  /** The blockers still holding it back. */
-  waits_for: number[];
-  /** Why it is not built, when it is left out. */
-  why: string | null;
-  /** Every blocker it has, met or not. */
-  blockers: number[];
 }
 
 /** Where a card came from, and how that place names it. */
@@ -1826,21 +1803,6 @@ export const source = {
     mock ? mock.source.answerLapse(card, choice) : invoke("dispatch", { command: { type: "answer_lapse", card, choice } }),
   captureAsNew: (title: string): Promise<unknown> =>
     mock ? mock.source.captureAsNew(title) : invoke("dispatch", { command: { type: "capture_as_new", title } }),
-};
-
-/** One start and one review for a parent and its children. */
-export const specRuns = {
-  start: (card: number, repo: string): Promise<unknown> =>
-    mock ? mock.specRuns.start(card) : invoke("dispatch", { command: { type: "start_spec", card, repo } }),
-  /** Pause or resume a running Spec, or one of its Tickets: work already running carries on, nothing new starts. */
-  pause: (card: number, paused: boolean): Promise<unknown> =>
-    mock ? mock.specRuns.pause(card, paused) : invoke("dispatch", { command: { type: "pause_spec", card, paused } }),
-  leaveOut: (card: number, out: boolean): Promise<unknown> =>
-    mock ? mock.specRuns.leaveOut(card, out) : invoke("dispatch", { command: { type: "leave_out", card, out } }),
-  sendBack: (card: number, children: number[], note: string): Promise<unknown> =>
-    mock ? mock.specRuns.sendBack(card, children) : invoke("dispatch", { command: { type: "send_spec_back", card, children, note } }),
-  /** The Tickets that would wait if this one were left out. */
-  waitsOn: (card: number): Promise<number[]> => (mock ? mock.specRuns.waitsOn(card) : invoke<number[]>("waits_on", { card })),
 };
 
 export const repoSync = {

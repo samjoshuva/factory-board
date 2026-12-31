@@ -14,7 +14,6 @@ import { TitleBar } from "@/components/TitleBar";
 import { SyncBanner } from "@/components/SyncBanner";
 import { UpdateNotice } from "@/components/UpdateNotice";
 import { UsageBanner } from "@/components/UsageBanner";
-import { SpecsView } from "@/components/SpecsView";
 import { BlueprintProblem } from "@/components/BlueprintProblem";
 import { Button } from "@/components/ui/button";
 import { Toaster } from "@/components/ui/sonner";
@@ -69,7 +68,6 @@ function Shell() {
             <UpdateNotice />
             <BlueprintProblem />
             {view === "kanban" && <Kanban />}
-            {view === "specs" && <SpecsView />}
             {view === "activity" && <ActivityView />}
             {view === "retro" && <RetroView />}
             {view === "settings" && <SettingsView />}

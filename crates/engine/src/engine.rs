@@ -403,9 +403,6 @@ impl Engine {
         if self.state.has_choice(card) {
             return (true, "The Orchestrator chooses where it goes next.");
         }
-        if self.state.spec_of(card.id).is_some_and(|(spec, _)| self.state.spec_runs.contains_key(&spec)) {
-            return (true, "Waits for its turn in its Spec.");
-        }
         let why = match stage {
             Stage::Plan if self.state.plans.contains_key(&card.id) => "Its plan step has nothing running. Open it to go on.",
             Stage::Plan => "No plan is being drafted. Start it.",
@@ -582,12 +579,7 @@ impl Engine {
     pub(crate) fn commit(&mut self, mut next: BoardState) -> Result<(), EngineError> {
         next.settle_origins();
         self.place_cards(&mut next);
-        if !next.spec_runs.is_empty() {
-            self.follow_specs(&mut next);
-            self.place_cards(&mut next);
-            // A landed child frees the siblings it blocked.
-            Self::refresh_derived(&mut next);
-        }
+        self.finish_parents(&mut next);
         next.drop_stale_holds();
         self.stamp_since(&mut next);
         self.open_auto_merges(&mut next);
@@ -737,9 +729,8 @@ impl Engine {
         self.state
             .cards
             .iter()
-            .filter(|c| c.kind == CardKind::Spec || self.state.spec_runs.contains_key(&c.id))
+            .filter(|c| c.kind == CardKind::Spec)
             .map(|spec| {
-                let run = self.state.spec_runs.get(&spec.id);
                 let children: Vec<&Card> = self
                     .state
                     .cards
@@ -760,11 +751,6 @@ impl Engine {
                     total: children.len(),
                     children: children.into_iter().cloned().collect(),
                     parent: spec.clone(),
-                    running: run.is_some(),
-                    landed: run.map(|r| r.landed.clone()).unwrap_or_default(),
-                    held: self.spec_holds(spec.id),
-                    order: self.spec_order(spec.id),
-                    paused: run.is_some_and(|r| r.paused),
                 }
             })
             .collect()
@@ -819,9 +805,6 @@ impl Engine {
             }
             Command::PlanCard { card, repo } => {
                 return self.plan_blocking(card, &repo, emit);
-            }
-            Command::RunSpecs { repo } => {
-                return self.run_specs(&repo, emit);
             }
             Command::TryProject { repo } => {
                 return self.try_project(&repo, emit);
@@ -1128,8 +1111,7 @@ impl Engine {
             | Command::Sync
             | Command::Exchange
             | Command::WakeOrchestrator { .. }
-            | Command::TryProject { .. }
-            | Command::RunSpecs { .. } => unreachable!("handled in dispatch_with"),
+            | Command::TryProject { .. } => unreachable!("handled in dispatch_with"),
             Command::SetLater { card, later } => self.set_later(next, card, later),
             Command::StartAnyway { card, note } => self.start_anyway(next, card, &note),
             Command::MakeRepairTicket { repo, item } => self.make_repair_ticket(next, &repo, &item),
@@ -1292,10 +1274,6 @@ impl Engine {
                 Ok(vec![])
             }
             Command::AnswerLapse { card, choice } => self.answer_lapse(next, card, choice),
-            Command::StartSpec { card, repo } => self.start_spec(next, card, &repo),
-            Command::SendSpecBack { card, children, note } => self.send_spec_back(next, card, &children, &note),
-            Command::LeaveOut { card, out } => self.leave_out(next, card, out),
-            Command::PauseSpec { card, paused } => self.pause_spec(next, card, paused),
             Command::SetCodebases { codebases } => self.set_codebases(next, codebases),
             Command::SetCardCodebase { card, folder } => self.set_card_codebase(next, card, &folder),
             Command::ConnectFolder { folder } => {
@@ -1467,10 +1445,9 @@ impl Engine {
         let parents: Vec<CardId> = next.github.issues.values().filter_map(|m| m.parent).collect();
         let blocked: Vec<CardId> = next.cards.iter().filter(|c| crate::plans::has_open_blocker(next, c.id)).map(|c| c.id).collect();
         for card in next.cards.iter_mut() {
-            // A finished Spec's parent is a card of its own while it is checked and approved.
-            if parents.contains(&card.id) && !next.spec_runs.get(&card.id).is_some_and(|r| r.ending) {
+            if parents.contains(&card.id) {
                 card.kind = CardKind::Spec;
-            } else if card.kind == CardKind::Spec && !parents.contains(&card.id) && !next.spec_runs.contains_key(&card.id) {
+            } else if card.kind == CardKind::Spec {
                 // Its last part was deleted or moved away: it is one piece of work again.
                 card.kind = if next.plans.contains_key(&card.id) || !card.phase.is_inbox() { CardKind::Ticket } else { CardKind::Idea };
             }

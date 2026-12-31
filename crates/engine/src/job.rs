@@ -382,7 +382,7 @@ impl Engine {
     }
 
     /// Everything the board can start now, each marked running: work the usage limit held once
-    /// it has reset, what the running Specs are ready for, and an Orchestrator turn when
+    /// it has reset, and an Orchestrator turn when
     /// something it should hear about has happened. Cheap to ask and safe to ask twice. A
     /// client asks wherever the board may have moved on: a job ended, an answer, a clock tick.
     pub fn take_ready_jobs(&mut self) -> Ready {
@@ -398,15 +398,6 @@ impl Engine {
                 crate::ResumedJob::DoneCheck => self.after_build(work.card, &repo),
             };
             jobs.extend(kinds.into_iter().map(|kind| Job { kind, repo: repo.clone(), step: 0 }));
-        }
-        if let Some(repo) = self.home_folder(&self.state) {
-            for work in self.prepare_spec_work(&repo) {
-                jobs.push(match work {
-                    crate::SpecWork::Build(_, p) => Job::new(p, &repo),
-                    crate::SpecWork::Prove(_, p) => Job::new(p, &repo),
-                    crate::SpecWork::Plan(p) => Job::new(p, &repo),
-                });
-            }
         }
         if let Some(repo) = self.home_folder(&self.state) {
             // A finished build whose checks never started, for one because the app closed in between.

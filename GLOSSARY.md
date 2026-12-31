@@ -24,16 +24,9 @@ _Avoid_: Story, task
 The card for one pull request. Lists the tickets the pull request carries; they ship together when it merges.
 _Avoid_: PR card
 
-**Spec**:
-A parent issue whose child issues are Tickets. Shown as a progress rollup, not as a card in a column.
+**Parent**:
+A card whose smaller parts (sub-issues or subtasks) are Cards of their own. It is not built itself, is not shown in a column, and is done when its last part is. The code calls it a Spec.
 _Avoid_: Epic, project
-
-**Spec run**:
-Building a Spec's Tickets as one piece of work, in the order their blockers give, each on the ones before it, ending in one review and one pull request. Each Ticket is a Card of its own.
-
-**Landed**:
-A Ticket of a Spec run that finished its steps and was merged into the Spec's shared branch. It frees the Tickets it blocked; nothing has reached the base branch.
-_Avoid_: Batch, sprint
 
 **Blueprint**:
 The shareable description of how a Card gets from captured to shipped: the Steps it goes through, in order, and how the work is delivered.

@@ -36,8 +36,6 @@ import type {
   CheckResult,
   BlueprintTemplate,
   RepoLabel,
-  SpecChild,
-  ChildStage,
   SpecProgress,
   SyncSnapshot,
   UpdateView,
@@ -141,9 +139,6 @@ export function createMock() {
   let statusWrites = true;
   let resultWrites = true;
   const lapses = new Map<number, Lapse>();
-  const specsRunning = new Map<number, { landed: Set<number>; out: Set<number>; paused: boolean; pausedKids: Set<number> }>();
-  // The demo opens with a Spec half way: its first Ticket is done, the next has landed, one is being built.
-  specsRunning.set(3, { landed: new Set([13]), out: new Set(), paused: false, pausedKids: new Set() });
   const results = new Map<number, SentResult>();
   const taskOrigin = (id: number) => ({ source: "dpaperwork", key: `task-${id}`, label: `ACME-${id}`, url: `https://tasks.example/tasks/${id}` });
   if (demoTasks) {
@@ -1599,39 +1594,6 @@ export function createMock() {
         .filter((r) => r.card.kind === "spec")
         .map((spec) => {
           const kids = [...recs.values()].filter((r) => r.parent === spec.card.id).map((r) => r.card);
-          const run = specsRunning.get(spec.card.id);
-          const held: Record<number, string> = {};
-          if (run) for (const k of kids) if (run.out.has(k.id)) held[k.id] = "Not built: you left it out";
-          const blockers = (id: number) => recs.get(id)?.blockedBy ?? [];
-          const placed: number[] = [];
-          while (placed.length < kids.length) {
-            const next = kids.find((k) => !placed.includes(k.id) && blockers(k.id).every((b) => !kids.some((x) => x.id === b) || placed.includes(b)));
-            placed.push((next ?? kids.find((k) => !placed.includes(k.id))!).id);
-          }
-          const order: SpecChild[] = placed.map((id) => {
-            const c = kids.find((k) => k.id === id)!;
-            const met = (b: number) => (recs.get(b) ? ph(recs.get(b)!.card) === "shipped" : true) || !!run?.landed.has(b);
-            const waits_for = blockers(id).filter((b) => !met(b));
-            const left = !!run?.out.has(id);
-            const stage: ChildStage = run?.landed.has(id)
-              ? "landed"
-              : ph(c) === "shipped"
-                ? "done"
-                : left
-                  ? "left_out"
-                  : run && (run.paused || run.pausedKids.has(id))
-                    ? "paused"
-                    : c.status === "failed"
-                      ? "failed"
-                      : c.status === "needs_you"
-                        ? "needs_you"
-                        : c.status === "running"
-                          ? "running"
-                          : waits_for.length
-                            ? "waiting"
-                            : "ready";
-            return { id, stage, waits_for, why: left ? "you left it out" : null, blockers: blockers(id) };
-          });
           return {
             id: spec.card.id,
             title: spec.card.title,
@@ -1639,11 +1601,6 @@ export function createMock() {
             total: kids.length,
             children: kids,
             parent: spec.card,
-            running: !!run,
-            landed: run ? kids.filter((c) => !run.out.has(c.id) && run.landed.has(c.id)).map((c) => c.id) : [],
-            held,
-            order,
-            paused: !!run?.paused,
           };
         });
       return delay(clone(out), 100);
@@ -1894,39 +1851,6 @@ export function createMock() {
       return delay(undefined, 150);
     },
   };
-  const specRuns = {
-    start: async (card: number) => {
-      const kids = [...recs.values()].filter((r) => r.parent === card).map((r) => r.card);
-      // The demo shows a run half way: the first Ticket has landed.
-      specsRunning.set(card, { landed: new Set(kids.slice(0, 1).map((c) => c.id)), out: new Set(), paused: false, pausedKids: new Set() });
-      return delay(undefined, 200);
-    },
-    pause: async (card: number, paused: boolean) => {
-      const whole = specsRunning.get(card);
-      const parent = recs.get(card)?.parent;
-      const run = whole ?? (parent == null ? undefined : specsRunning.get(parent));
-      if (!run) throw new Error("that card is not part of a Spec that is running.");
-      if (whole) whole.paused = paused;
-      else if (paused) run.pausedKids.add(card);
-      else run.pausedKids.delete(card);
-      return delay(undefined, 100);
-    },
-    leaveOut: async (card: number, out: boolean) => {
-      const spec = recs.get(card)?.parent;
-      const run = spec === undefined || spec === null ? undefined : specsRunning.get(spec);
-      if (out) run?.out.add(card);
-      else run?.out.delete(card);
-      return delay(undefined, 100);
-    },
-    sendBack: async (card: number, children: number[]) => {
-      for (const c of children) specsRunning.get(card)?.landed.delete(c);
-      return delay(undefined, 100);
-    },
-    waitsOn: async (card: number) => {
-      const spec = recs.get(card)?.parent;
-      return delay([...recs.values()].filter((r) => r.parent === spec && r.card.id > card && r.card.status === "blocked").map((r) => r.card.id), 60);
-    },
-  };
   const connect = engine.connectRepo;
   engine.connectRepo = async (repo: string) => {
     await connect(repo);
@@ -2059,7 +1983,6 @@ export function createMock() {
     readiness: readinessDemo,
     sync,
     source,
-    specRuns,
     githubAuth,
     repos,
     orchestrator,

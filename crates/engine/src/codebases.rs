@@ -52,8 +52,7 @@ impl Engine {
     /// A command that names a Card and a folder works in the Card's Codebase.
     pub(crate) fn in_cards_codebase(&self, mut command: Command) -> Command {
         match &mut command {
-            Command::StartSpec { card, repo }
-            | Command::StartRun { card, repo, .. }
+            Command::StartRun { card, repo, .. }
             | Command::RunChain { card, repo, .. }
             | Command::ResumeRun { card, repo }
             | Command::TeardownRun { card, repo }

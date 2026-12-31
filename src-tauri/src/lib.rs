@@ -136,7 +136,7 @@ pub fn run() {
                     for e in &notices {
                         publish(&handle, e);
                     }
-                    // Work the usage limit held, a Spec's next child, and the Orchestrator: wakes
+                    // Work the usage limit held, and the Orchestrator: wakes
                     // the app kept from before it closed, or that a turn left behind.
                     jobs::settle(&handle);
                     std::thread::sleep(std::time::Duration::from_secs(30));
@@ -169,7 +169,6 @@ pub fn run() {
             commands::board::add_codebase,
             commands::board::codebases,
             commands::board::merge_in_background,
-            commands::board::waits_on,
             commands::board::morning_review,
             commands::board::specs,
             commands::board::as_written_candidates,

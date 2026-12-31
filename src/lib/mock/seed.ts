@@ -114,7 +114,7 @@ export function seedBoard(now: number): Seed {
   );
   recs.push(rec(card(16, "idea", "inbox", "idle", "Refresh the board when the window regains focus", ago(0, 2))));
 
-  // A Spec with children, some shipped.
+  // A parent with parts, some shipped.
   recs.push(
     rec(card(3, "spec", "building", "idle", "Rebuild the onboarding flow", ago(9)), {
       criteria: [crit(1, "A new user reaches a connected repo in under three minutes"), crit(2, "Progress survives a restart")],

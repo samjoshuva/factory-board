@@ -974,15 +974,6 @@ fn remap_card(next: &mut BoardState, old: CardId, new: CardId) {
     rekey(&mut next.orchestrator.sent_back, old, new);
     rekey(&mut next.merge_approvals, old, new);
     rekey(&mut next.carries, old, new);
-    rekey(&mut next.spec_runs, old, new);
-    for run in next.spec_runs.values_mut() {
-        run.landed.iter_mut().for_each(swap);
-        for set in [&mut run.members, &mut run.left_out, &mut run.paused_children] {
-            if set.remove(&old) {
-                set.insert(new);
-            }
-        }
-    }
     rekey(&mut next.github.issues, old, new);
     next.carries.values_mut().for_each(|v| v.iter_mut().for_each(swap));
     next.waiting_order.iter_mut().for_each(swap);
