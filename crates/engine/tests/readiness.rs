@@ -174,7 +174,7 @@ fn a_try_starts_no_agent() {
 }
 
 #[test]
-fn nothing_a_person_has_not_read_is_run_and_no_secret_value_is_kept() {
+fn a_delivery_command_and_the_end_to_end_suite_are_never_run() {
     let file = format!("{FILE}\n[review]\ne2e = \"run the agentic suite\"\n\n[sandbox]\nagent = \"docker\"\n");
     let (fakes, mut engine) = engine(&file);
     fakes.repo.put(
@@ -188,9 +188,6 @@ deliver = { commands = ["./deploy.sh"], secrets = ["DEPLOY_TOKEN"] }
 name = "Build"
 "#,
     );
-    engine
-        .dispatch(Command::SetSecret { repo: DIR.into(), name: "DEPLOY_TOKEN".into(), value: factory_board_engine::Secret("super-secret-value".into()) })
-        .unwrap();
     let items = try_it(&mut engine);
 
     let ran = fakes.worktrees.commands().join("\n");
@@ -199,9 +196,6 @@ name = "Build"
     assert_eq!(item(&items, "End-to-end suite").state, ReadyState::NotTried);
     assert_eq!(item(&items, "Agent sandbox").state, ReadyState::NotTried);
     assert_eq!(item(&items, "Command sandbox").state, ReadyState::Ready);
-    assert_eq!(item(&items, "Delivery secret DEPLOY_TOKEN").state, ReadyState::Ready, "stored, and only its name is looked at");
-    let kept = serde_json::to_string(&engine.state().readiness).unwrap();
-    assert!(!kept.contains("super-secret-value"));
 }
 
 #[test]

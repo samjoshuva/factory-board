@@ -33,10 +33,8 @@ export function deliverSentence(deliver: Deliver | null): string {
   if (deliver === null) return "The card is Done once you approve it. Nothing is delivered.";
   if (deliver === "pull request") return "The work is delivered as a pull request, or merged on this computer when no GitHub repo is connected.";
   if (deliver === "folder") return "The finished files are saved to a folder you choose.";
-  return "These commands deliver the work, once you have allowed them.";
+  return "Nothing is delivered. This file has delivery commands, which Factory no longer runs: run them yourself.";
 }
-
-export const commandsOf = (deliver: Deliver | null): string[] => (deliver && typeof deliver === "object" ? deliver.commands : []);
 
 /** Which step the board's checks follow: the last one an agent does, when a pull request comes out. */
 export const checksAfter = (steps: Step[], deliver: Deliver | null): number =>

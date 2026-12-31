@@ -793,9 +793,9 @@ pub fn proof_link(card: CardId, run: u32, name: &str) -> String {
     format!("proof/card-{card}/run-{run}/{name}")
 }
 
-/// Where the secrets a Blueprint's delivery commands need are kept: the operating system's
-/// keychain, by name. A value goes in through `set`, is read back only to be handed to the
-/// approved delivery command, and is never copied anywhere else.
+/// Where secrets, such as a Source's token, are kept: the operating system's
+/// keychain, by name. A value goes in through `set`, is read back only to be handed to what
+/// it signs in to, and is never copied anywhere else.
 pub trait SecretStore: Send + Sync {
     fn get(&self, name: &str) -> Result<Option<String>, EngineError>;
     fn set(&self, name: &str, value: &str) -> Result<(), EngineError>;

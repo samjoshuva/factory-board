@@ -828,11 +828,7 @@ impl Factories {
                 view.insert(blueprint::BLUEPRINT_FILE.to_string(), text);
             }
         }
-        let (mut way, problems) = self.engine.way_of_files(&first, &view);
-        for c in way.commands.iter_mut().flat_map(|p| &mut p.commands) {
-            c.approved = false;
-        }
-        (way, problems)
+        self.engine.way_of_files(&first, &view)
     }
 
     fn review(&mut self) -> Result<Vec<FactoryEvent>, EngineError> {
@@ -939,11 +935,6 @@ impl Factories {
                 }
             }
             None => {}
-        }
-        // Creating approves the commands that were shown in review, as accepting a Setup does.
-        for p in engine.command_approvals(&first_codebase) {
-            let commands = p.commands.iter().map(|c| c.command.clone()).collect();
-            engine.dispatch(Command::ApproveCommands { repo: first_codebase.clone(), blueprint: p.blueprint, phase: p.phase, commands })?;
         }
         Ok(engine)
         };

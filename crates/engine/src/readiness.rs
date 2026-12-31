@@ -108,8 +108,6 @@ pub struct PreparedReadiness {
     worktrees: Arc<dyn Worktrees>,
     folders: Arc<dyn CardFolders>,
     browser: Arc<dyn Browser>,
-    /// Each secret a delivery names and whether it is stored. Never a value.
-    secrets: Vec<(String, bool)>,
     made_at: u64,
     fingerprint: String,
     /// Set to stop the try between items.
@@ -307,7 +305,6 @@ impl PreparedReadiness {
         if let Some(config) = config {
             self.try_commands(&mut b, config, checkout.as_deref(), &mut blocker, stop);
         }
-        self.try_secrets(&mut b);
 
         if let Some(path) = checkout {
             if let Some(config) = config {
@@ -554,20 +551,6 @@ impl PreparedReadiness {
         }
     }
 
-    fn try_secrets(&self, b: &mut Builder) {
-        for (name, stored) in &self.secrets {
-            let item = format!("Delivery secret {name}");
-            if *stored {
-                b.ready(&item, None);
-            } else {
-                // Only the name is ever looked at, never a value.
-                let it = b.push(&item, ReadyState::NotReady);
-                it.ran = Some("look for the stored name".into());
-                it.output = Some(format!("{name} is not stored."));
-                it.fix = Some(format!("Store {name} in the Blueprint view before the first delivery. A person delivers, so no Card waits for it."));
-            }
-        }
-    }
 }
 
 impl Engine {
@@ -583,7 +566,6 @@ impl Engine {
             worktrees: self.ports.worktrees.clone(),
             folders: self.ports.folders.clone(),
             browser: self.ports.browser.clone(),
-            secrets: self.secrets(repo).into_iter().map(|s| (s.name, s.stored)).collect(),
             made_at: self.ports.clock.now_unix(),
             fingerprint: self.readiness_fingerprint(repo),
             stop: Arc::new(AtomicBool::new(false)),

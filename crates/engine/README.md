@@ -138,7 +138,7 @@ version = 2
 
 [blueprints.software]
 labels = ["bug"]                 # optional: cards with this label take this Blueprint
-deliver = "pull request"         # or "folder", or { commands = [...], secrets = [...] }, or left out
+deliver = "pull request"         # or "folder", or left out
 
 [[blueprints.software.steps]]
 name = "Plan"
@@ -170,7 +170,7 @@ The app shows `blueprint_problem(repo)` before a run needs the file, and edits i
 `blueprint_text_problems` and `SaveBlueprint`, which writes only a file the board can run.
 
 A diff that changes `factory.toml`, `blueprint.toml` (`gates::RULE_FILES`) or anything under a skill folder (`gates::RULE_DIRS`, `.claude/skills/` and `.claude/orchestrator/`) is a gated path (`Gate::RuleChange`),
-so the founder approves it before the merge, a save to a folder or the delivery commands (`ApproveMergeGate` on a card without a pull request approves that card's own paths; folder runs have no diff, so no paths there); no project file can turn this off. The guard also refuses a run's writes to `.claude/` (skills included) with or without Git; the founder's own edits in the app go through `SaveSkill` and need no approval. Design: `docs/adr/0002-workflow-is-a-data-file.md`. Tests: `tests/blueprint_file.rs`.
+so the founder approves it before the merge or a save to a folder (`ApproveMergeGate` on a card without a pull request approves that card's own paths; folder runs have no diff, so no paths there); no project file can turn this off. The guard also refuses a run's writes to `.claude/` (skills included) with or without Git; the founder's own edits in the app go through `SaveSkill` and need no approval. Design: `docs/adr/0002-workflow-is-a-data-file.md`. Tests: `tests/blueprint_file.rs`.
 
 ## Phases and placements (`placement.rs`)
 
@@ -1157,10 +1157,10 @@ The Orchestrator takes no step on a card whose GitHub issue is closed; the next 
 
 `Command::TryProject { repo }` tries the Project on a throwaway checkout of its base branch with no Card and no agent (docs/specs/project-readiness.md). `prepare_readiness`, `PreparedReadiness::execute(&stop)` and `finish_readiness` are the three steps for a shell that must not hold the engine while commands run; the command does all three. The result is kept in `BoardState.readiness` and read with `Engine::readiness(repo)` (items, base commit, when, `ready`, `trusted`).
 
-- Items, in order: Project file, Agent, Commands (Command sandbox when one is chosen), each service, Setup, each Check (all of them, none stops the others), commands of a checks phase (only approved ones run), each screenshot recipe (its first theme, once), Behaviour proof (`test` on one existing file matching `test_paths`), Performance proof (`build`, then `run` once, which must print a number), delivery secrets (only whether each name is stored). Each has a state: `ready`, `not_ready` (carrying what was run, what it printed and the fix), `not_set_up` (no such section) or `not_tried` (naming the item it waits for, or why).
+- Items, in order: Project file, Agent, Commands (Command sandbox when one is chosen), each service, Setup, each Check (all of them, none stops the others), commands of a checks phase (only approved ones run), each screenshot recipe (its first theme, once), Behaviour proof (`test` on one existing file matching `test_paths`), Performance proof (`build`, then `run` once, which must print a number). Each has a state: `ready`, `not_ready` (carrying what was run, what it printed and the fix), `not_set_up` (no such section) or `not_tried` (naming the item it waits for, or why).
 - Commands get a Card's environment and sandbox, with the database `factory_readiness` and port 49100, which no Card has. `[worktree] teardown` runs before setup and again at the end; the checkout is always removed. A stop leaves what is left `not_tried`.
-- Never run: a delivery command, the `[review] e2e` suite, a phase command nobody approved. No secret value is read.
-- A folder without Git is tried for the project file, agent, sandbox, services and secrets; the items that need a Card's files are `not_tried`, and a missing `factory.toml` there is no failure.
+- Never run: the `[review] e2e` suite.
+- A folder without Git is tried for the project file, agent, sandbox and services; the items that need a Card's files are `not_tried`, and a missing `factory.toml` there is no failure.
 - Trust: a changed project file or checks phase makes a result untrusted; a merge alone does not for 24 hours, and later only while the base branch has not moved.
 - Whether an agent Docker Sandbox can be tried cheaply: no. Nothing the engine can call says so without starting an agent, so it is listed `not_tried`.
 - The page and the shell: `Engine::start_try(repo)` gives the try as a `Job` (`None` while one runs; a person's try lifts a stop), `stop_try()` stops it after the item it is at and keeps the last whole result (held Cards then wait for a person to try again), `trying()` says where it is, and `project_readiness(repo)` is the one read for the page: the last result, the try running, and the Cards held with what they wait for. The shell tries by itself after `AcceptSetup`, `SaveConfig` and `SaveBlueprint`.
@@ -1262,73 +1262,21 @@ after it, the plan), leaving a step with `who = "you"`, entering Review, and lea
 proved criteria, and delivery of a pull request goes through Merge. The board adds Review to every Blueprint and unknown
 keys are refused, so no file removes a hold. Tests: `tests/approval.rs`, `tests/review_guard.rs`.
 
-## Delivery commands (`phase_commands.rs`)
-
-A Blueprint's `deliver = { commands = [...], secrets = [...] }`. The board runs them in the card's worktree and only after a
-person approved the exact text: `Command::ApproveCommands { repo, blueprint, phase: "Delivery", commands }` records it in
-`BoardState.command_approvals` (by Blueprint name and command), and is refused when `blueprint.toml` no longer lists exactly
-those commands. A new or changed command is unapproved again. `Engine::command_approvals(repo)` lists them with `approved`,
-so the app shows the exact text. They run when a person moves the card from Review to Done: unapproved or failing, the move
-is refused and the reason, with the last output, is on the card's timeline. An agent's move to Done is always refused.
-Tests: `tests/phase_commands.rs`.
-
 ## The environment of project commands
 
-Setup, Checks, proof, capture, teardown and delivery commands start from an empty environment (`CommandEnv`). They
+Setup, Checks, proof, capture and teardown commands start from an empty environment (`CommandEnv`). They
 inherit a base list (`PATH`, `HOME`, `LANG`, toolchain folders and the like) plus `[agent] allowed_env`, never the
-board's `gh` login or the Claude credentials, and get the card's variables. All but delivery also have `gh` signed
-out. Delivery commands add their secrets.
+board's `gh` login or the Claude credentials, and get the card's variables, with `gh` signed out.
 
-They run directly on the machine unless the project chose a sandbox (`[sandbox] agent`, ADR 0022). Then all of them but
-delivery also carry a `Sandbox`, which the shell enforces with
+They run directly on the machine unless the project chose a sandbox (`[sandbox] agent`, ADR 0022). Then all of them
+also carry a `Sandbox`, which the shell enforces with
 [`sandbox-runtime`](https://github.com/anthropics/sandbox-runtime) (`npm install -g
 @anthropic-ai/sandbox-runtime@0.0.83`, or `FACTORY_BOARD_SRT=<path to srt>`). A command writes only its own folder, a
 temporary folder of its own and `[sandbox] write`; reaches localhost and `[sandbox] domains`; reaches only the
 `[sandbox] unix_sockets` listed; and cannot read logins, the keychain or the board's data. If the sandbox cannot start
 the command does not run. `[sandbox] unsandboxed` names commands, written as elsewhere in the file, that run without
-it (Docker needs this). `~/.npmrc` stays readable, so a registry token in it is exposed. Delivery commands are not
-sandboxed yet. The agent's own commands are not either.
-
-## Delivery secrets (`secrets.rs`)
-
-A delivery with `commands` may name `secrets = ["NAME"]` (names are environment variable names). The Blueprint holds the names only. Values live in the OS keychain behind the `SecretStore` port
-(`Ports.secrets`; fake `InMemorySecretStore`, real `KeychainSecretStore` in `src-tauri/src/keychain.rs`, one entry per
-name, global to the app). `Command::SetSecret { repo, name, value }` enters or replaces one and `RemoveSecret` removes it;
-both are refused for a name no Blueprint of the project names, and the value is a `Secret` whose `Debug` is hidden.
-`Engine::secrets(repo)` lists `SecretStatus { name, stored, used_by }` and never a value. When a person delivers (the
-move to Done), the commands get each secret as an environment variable of the same name; a secret that is not stored
-refuses the move with the names missing (the UI asks first, `DeliverySecrets.tsx`). Only the board's delivery command
-sees it: not a checks command, not an agent run. Command output and start errors are redacted (the value becomes
-`[secret NAME]`) before they reach the timeline or a refusal. Tests: `tests/secrets.rs` (asserts the value is in none of
-the timeline, saved or live state, events or repo files).
-
-# factory-board blueprint bundle 1
-=== file: blueprint.toml ===          the Blueprint file (a base is folded in; `default` is that Blueprint)
-=== file: skills/<name>/SKILL.md === each skill the phases name, then its supporting files
-=== file: skills/<name>/<file> ===
-=== file: instructions.md ===        the Blueprint's Orchestrator instructions, when it has any
-```
-
-Only those paths are allowed; anything else, a duplicate, a missing `blueprint.toml` or a skill without `SKILL.md` is a
-problem with a Fix. A plain Blueprint file shared the old way (no header line) is read as a bundle of `blueprint.toml` alone.
-
-`Engine::export_blueprint(repo, name)` returns the bundle (a phase's skill that is not in the Project is left out; a
-supporting file that cannot be read as text, a line that looks like a file marker, or a credential refuses the export).
-`Engine::preview_blueprint_import(repo, text)` reads a bundle or plain file without writing and returns every phase (with
-commands, skills, goal, done-when), every skill in full (`ImportSkill`: text, supporting files, problems, `taken`, `same`),
-the instructions in full (`ImportInstructions`), whether the name is taken, which labels clash, and `problems` (does not
-parse, the board cannot run it: the same `parse` floor as saving; more than one Blueprint; empty skill;
-a credential, named by file and line and never repeated, in which case nothing else of the bundle is shown).
-`Command::ImportBlueprint { repo, text, name, without_labels }` writes the Blueprint into `blueprint.toml` (starting from the
-built-in file when the repo has none), the skills into `.claude/skills/<name>/`, the instructions into
-`.claude/orchestrator/<name>.md` (under the name it is imported as) and emits `BlueprintImported { blueprint, skills,
-instructions }`. It never overwrites and writes nothing when it refuses: a taken name (after `name` renames it), a label in
-use (unless `without_labels`), a skill here with other text, or instructions here with other text. A skill or instructions
-already here with the same text is not a clash and is not rewritten. Importing is the founder accepting the preview in the
-app; it is the only way a shared skill or instruction reaches the Project (ADR 0010), and once written they are rule files
-like any other (`gates.rs`). Commands arrive unapproved (`command_approvals`), so nothing runs until a person approves each,
-per "A phase's own commands". Approval is by Blueprint, phase and exact command, so an import never inherits an approval, not
-even one left by a Blueprint once called the same. Tests: `tests/blueprint_share.rs`, `tests/blueprint_bundle.rs`.
+it (Docker needs this). `~/.npmrc` stays readable, so a registry token in it is exposed. The agent's own commands are not
+sandboxed yet.
 
 ## Orchestrator settings
 

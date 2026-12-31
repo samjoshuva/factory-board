@@ -253,13 +253,12 @@ function sourceName(s: DraftView["draft"]["source"]): string {
 export function ReviewStep({ view, setPending }: StepProps & { view: DraftView }) {
   useEffect(() => setPending([]), [setPending]);
   const way = view.way;
-  const commands = way?.commands.reduce((n, p) => n + p.commands.length, 0) ?? 0;
   const files = view.files.map((f) => ({ path: `${f.folder}/${f.path}`, text: f.text, before: f.before }));
   return (
     <>
       <Heading title="Read it, then create it">
         Creating writes {files.length} {files.length === 1 ? "file" : "files"}
-        {commands > 0 ? ` and allows the ${commands === 1 ? "command" : `${commands} commands`} shown in the steps` : ""}. Everything is shown here in full.
+        . Everything is shown here in full.
       </Heading>
       <Problems title="It cannot be created yet. Go back and change it" problems={view.problems} />
       {view.notes.length > 0 && (

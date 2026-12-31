@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
 use crate::config::{self, ProjectConfig};
-use crate::approval::Hold;
 use crate::placement::Stage;
 use crate::connect;
 use crate::blueprint::{self, BlueprintFile};
@@ -28,7 +27,7 @@ pub struct Ports {
     pub browser: Arc<dyn crate::ports::Browser>,
     /// The folders a Project without Git gives its Cards.
     pub folders: Arc<dyn crate::ports::CardFolders>,
-    /// Where the secrets delivery commands need are kept (the OS keychain).
+    /// Where a Source's token is kept (the OS keychain).
     pub secrets: Arc<dyn crate::ports::SecretStore>,
     /// Opens a Source other than the code host's issues (dpaperwork).
     pub sources: Arc<dyn crate::ports::SourceConnector>,
@@ -895,7 +894,6 @@ impl Engine {
                     return Err(EngineError::Invalid(reason));
                 }
                 let at = self.ports.clock.now_unix();
-                let has_pr = crate::pr::pull_request_of(next, card).is_some();
                 let Some(c) = next.cards.iter().find(|c| c.id == card).cloned() else {
                     return Err(EngineError::Invalid(format!("card #{card} is not on the board")));
                 };
@@ -910,14 +908,7 @@ impl Engine {
                 }
                 // Moving a waiting card to its own phase starts it.
                 let dest = if from == dest.phase { crate::placement::Dest { waiting: false, ..dest } } else { dest };
-                let hold = self.hold_between(next, &c, &dest);
-                // A person delivering runs the delivery phase's approved commands first, by the board.
-                let delivery = if c.status != Status::Running && by == Mover::Founder && hold == Some(Hold::Delivery) && !has_pr {
-                    self.run_delivery_commands(next, card)
-                } else {
-                    None
-                };
-                let refusal = self.move_refusal(next, &c, &dest, by).or(delivery);
+                let refusal = self.move_refusal(next, &c, &dest, by);
                 let to = dest.phase.clone();
                 if let Some(reason) = refusal {
                     next.timelines.entry(card).or_default().push(TimelineEntry {
@@ -977,6 +968,11 @@ impl Engine {
                     text,
                     delivered: false,
                 });
+                if to.is_done() {
+                    if let Some(own) = next.flow_of(&c).and_then(|f| f.delivery_commands()).map(|d| d.commands.join("; ")) {
+                        self.record(next, card, TimelineKind::Decision, format!("Nothing was delivered by the board: it no longer runs delivery commands. Run them yourself: {own}"));
+                    }
+                }
                 Ok(vec![Event::CardMoved { card, from, to, by }])
             }
             Command::SaveConfig { repo, text, previous } => {
@@ -1089,12 +1085,9 @@ impl Engine {
             Command::OverrideChecklist { card, run, item, note } => self.override_checklist(next, card, run, item, &note),
             Command::OverrideCriterion { card, run, criterion, note } => self.override_criterion(next, card, run, criterion, &note),
             Command::OverrideReview { card, run, note } => self.override_review(next, card, run, &note),
-            Command::ApproveCommands { repo, blueprint, phase, commands } => self.approve_commands(next, &repo, &blueprint, &phase, &commands),
             Command::StandardSetup { repo, template } => self.standard_setup(next, &repo, &template),
             Command::AcceptSetup { repo, number } => self.accept_setup(next, &repo, number),
             Command::DiscardSetup => Ok(next.setup.take().map(|_| Event::SetupDiscarded).into_iter().collect()),
-            Command::SetSecret { repo, name, value } => self.set_secret(&repo, &name, &value),
-            Command::RemoveSecret { repo, name } => self.remove_secret(&repo, &name),
             Command::StartRun { .. }
             | Command::RunChain { .. }
             | Command::ResumeRun { .. }

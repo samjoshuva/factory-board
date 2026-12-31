@@ -130,9 +130,9 @@ const COMMAND_INHERIT: &[&str] = &[
 /// Logins that no project command inherits, even when `allowed_env` lists them.
 const NEVER_INHERIT: &[&str] = &["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"];
 
-/// What a delivery command sees: the base names, the project's `allowed_env` and the card's
-/// variables. The phase adds its secrets.
-pub(crate) fn delivery_env(allowed: &[String], card: CardId, database: &str) -> CommandEnv {
+/// What every project command starts from: the base names, the project's `allowed_env` and the
+/// card's variables.
+pub(crate) fn base_env(allowed: &[String], card: CardId, database: &str) -> CommandEnv {
     let mut inherit: Vec<String> = vec![];
     for name in COMMAND_INHERIT.iter().copied().chain(allowed.iter().map(String::as_str)) {
         let barred = NEVER_INHERIT.contains(&name) || crate::pr::BOARD_GH_ENV.contains(&name);
@@ -143,10 +143,10 @@ pub(crate) fn delivery_env(allowed: &[String], card: CardId, database: &str) -> 
     CommandEnv { inherit, vars: card_env(card, database), sandbox: None, time_limit: None }
 }
 
-/// What every other project command sees (setup, Checks, proof, teardown). These run code the
+/// What a project command sees (setup, Checks, proof, teardown). These run code the
 /// agent wrote, so `gh` is signed out for them as it is for the agent.
 pub(crate) fn command_env(config: &ProjectConfig, card: CardId, database: &str) -> CommandEnv {
-    let mut env = delivery_env(&config.agent.allowed_env, card, database);
+    let mut env = base_env(&config.agent.allowed_env, card, database);
     env.vars.push(("GH_CONFIG_DIR".into(), crate::pr::AGENT_GH_CONFIG_DIR.into()));
     env.time_limit = Some(config.limits.command_time());
     let settings = &config.sandbox;
@@ -164,7 +164,7 @@ pub(crate) fn command_env(config: &ProjectConfig, card: CardId, database: &str) 
 /// What a `[[services]]` command sees: nothing of a Card, because every Card shares the service, and
 /// no sandbox, because it has to reach the machine (a container, a system service).
 pub(crate) fn service_env(config: &ProjectConfig) -> CommandEnv {
-    CommandEnv { vars: vec![("GH_CONFIG_DIR".into(), crate::pr::AGENT_GH_CONFIG_DIR.into())], ..delivery_env(&config.agent.allowed_env, 0, "") }
+    CommandEnv { vars: vec![("GH_CONFIG_DIR".into(), crate::pr::AGENT_GH_CONFIG_DIR.into())], ..base_env(&config.agent.allowed_env, 0, "") }
 }
 
 /// Where logins and the board's own data live; no sandboxed command reads them.

@@ -36,8 +36,8 @@ pub fn forget_github_token() {
     }
 }
 
-/// The secrets a Blueprint's delivery commands need, one Keychain entry each. The engine reads a
-/// value only to hand it to the approved delivery command.
+/// Secrets such as a Source's token, one Keychain entry each. The engine reads a
+/// value only to hand it to what it signs in to.
 pub struct KeychainSecretStore;
 
 impl KeychainSecretStore {

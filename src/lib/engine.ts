@@ -275,28 +275,6 @@ export interface BlueprintTemplate {
   skills: string[];
 }
 
-/** One command a phase asks to run, as it will be typed, and whether a person approved exactly this text. */
-export interface CommandToApprove {
-  command: string;
-  approved: boolean;
-}
-
-/** The commands one Blueprint delivers with. The board runs none of them until each is approved. */
-export interface PhaseCommands {
-  blueprint: string;
-  /** Always "Delivery". */
-  phase: string;
-  commands: CommandToApprove[];
-}
-
-/** A secret a Blueprint's delivery names, and whether a person has stored it. The value is never sent back. */
-export interface SecretStatus {
-  name: string;
-  stored: boolean;
-  /** Each Blueprint and phase that names it. */
-  used_by: string[];
-}
-
 /** The Orchestrator's instructions for one Blueprint: a file in the Project, kept with a card's version like its skills. */
 export interface BlueprintInstructions {
   blueprint: string;
@@ -407,8 +385,6 @@ export interface WayOfWorking {
   alone: string[];
   /** What agents and commands may use beyond the card's own folder. */
   reach: string[];
-  /** Commands the phases themselves run, with what a person has approved. */
-  commands: PhaseCommands[];
 }
 
 /** One file a setup writes. `before` is what it holds now; null when it is new. */
@@ -1066,17 +1042,6 @@ const tauriEngine = {
   blueprintOutlineOf: (text: string, folder?: string | null) => invoke<BlueprintOutline>("blueprint_outline_of", { text, folder: folder ?? null }),
   /** The built-in Templates, each with its phases. */
   blueprintTemplates: () => invoke<BlueprintTemplate[]>("blueprint_templates"),
-  /** The commands the blueprint file asks to run, with what is approved. */
-  commandApprovals: (folder: string) => invoke<PhaseCommands[]>("command_approvals", { folder }),
-  /** Approve the commands of a phase exactly as shown; refused when the file changed since. */
-  approveCommands: (repo: string, blueprint: string, phase: string, commands: string[]) =>
-    invoke("dispatch", { command: { type: "approve_commands", repo, blueprint, phase, commands } }),
-  /** The secrets the Blueprints name, and which are stored in the keychain. */
-  secrets: (folder: string) => invoke<SecretStatus[]>("secrets", { folder }),
-  /** Enter or replace a secret. It goes to the keychain and is never shown again. */
-  setSecret: (repo: string, name: string, value: string) =>
-    invoke("dispatch", { command: { type: "set_secret", repo, name, value } }),
-  removeSecret: (repo: string, name: string) => invoke("dispatch", { command: { type: "remove_secret", repo, name } }),
   /** The Project's skills, each with its problems and the phases using it. */
   skills: (folder: string) => invoke<Skill[]>("skills", { folder }),
   /** Create a skill (`previous` null) or edit one (`previous` is the text opened). Rejects with a message that never repeats a secret. */

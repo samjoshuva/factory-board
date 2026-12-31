@@ -50,9 +50,9 @@ pub struct Blueprint {
     /// A card carrying one of these labels takes this blueprint.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub labels: Vec<String>,
-    /// How approved work leaves the board: `"pull request"`, `"folder"` (a folder you choose), or
-    /// `{ commands = [...], secrets = [...] }`. Always after your review. Absent: nothing is
-    /// delivered and the card is Done once you approve it.
+    /// How approved work leaves the board: `"pull request"`, or `"folder"` (a folder you choose).
+    /// Always after your review. Absent: nothing is delivered and the card is Done once you
+    /// approve it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deliver: Option<Deliver>,
     /// The agent and model of the judge, the reviewer and whoever reads a `check` line. Absent:
@@ -147,13 +147,13 @@ pub enum DeliverKind {
     Folder,
 }
 
+/// No longer run: a file that has them still opens, and delivers nothing by itself.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeliverCommands {
-    /// Shell commands, run in order. A person approves the exact text first.
+    /// Shell commands. Not run.
     pub commands: Vec<String>,
-    /// Names of secrets the commands need, kept in the keychain and given to them as environment
-    /// variables of the same name. Never an agent run, never written to a file.
+    /// Names of secrets the commands needed. Not asked for.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub secrets: Vec<String>,
 }
@@ -167,7 +167,7 @@ impl<'de> Deserialize<'de> for Deliver {
         }
         serde_json::from_value(value)
             .map(Deliver::Known)
-            .map_err(|_| D::Error::custom("deliver is \"pull request\", \"folder\" or { commands = [\"...\"] }"))
+            .map_err(|_| D::Error::custom("deliver is \"pull request\" or \"folder\""))
     }
 }
 
@@ -321,7 +321,7 @@ fn problems(file: &BlueprintFile) -> Vec<String> {
     out
 }
 
-const NO_CREDENTIALS: &str = "this text looks like it holds a password or key. Fix: keep credentials out of this file; name a secret in `secrets` beside the delivery's commands, or leave it in the connection's own settings.";
+const NO_CREDENTIALS: &str = "this text looks like it holds a password or key. Fix: keep credentials out of this file; leave them in the connection's own settings.";
 
 fn step_problems(blueprint: &str, step: &Step, plan: bool, out: &mut Vec<String>) {
     let at = format!("blueprint \"{blueprint}\", step \"{}\"", step.name);
@@ -386,20 +386,8 @@ fn deliver_problems(blueprint: &str, flow: &Blueprint, out: &mut Vec<String>) {
     if flow.pull_request() && flow.last_build().is_none() && !flow.steps.is_empty() {
         no("a pull request needs a step in which an agent builds something. Fix: add one, or deliver another way.".into());
     }
-    let Some(Deliver::Commands(own)) = &flow.deliver else { return };
-    if own.commands.is_empty() || own.commands.iter().any(|c| c.trim().is_empty()) {
-        no("there is no command to run, or one is empty. Fix: write the commands, or remove deliver.".into());
-    }
-    if own.commands.iter().any(|c| text_holds_secret(c)) {
+    if flow.delivery_commands().is_some_and(|own| own.commands.iter().any(|c| text_holds_secret(c))) {
         no(NO_CREDENTIALS.into());
-    }
-    for (i, secret) in own.secrets.iter().enumerate() {
-        if !crate::secrets::valid_name(secret) {
-            no(format!("the secret name \"{secret}\" must be letters, digits and underscores, not starting with a digit, as it is an environment variable."));
-        }
-        if own.secrets[..i].contains(secret) {
-            no(format!("the secret \"{secret}\" is listed twice."));
-        }
     }
 }
 

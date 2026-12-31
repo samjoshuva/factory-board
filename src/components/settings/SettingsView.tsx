@@ -1,4 +1,4 @@
-import { BookOpenText, Bot, FileCog, KeyRound, Laptop, ListChecks, Palette, Plug, type LucideIcon } from "lucide-react";
+import { BookOpenText, Bot, FileCog, Laptop, ListChecks, Palette, Plug, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { showGettingStarted } from "@/components/GettingStarted";
 import { ProjectSettingsView } from "@/components/ProjectSettingsView";
@@ -6,7 +6,6 @@ import { SkillsView } from "@/components/SkillsView";
 import { Appearance } from "@/components/settings/Appearance";
 import { OrchestratorSettings } from "@/components/settings/OrchestratorSettings";
 import { ProjectConnection } from "@/components/settings/ProjectConnection";
-import { Secrets } from "@/components/settings/Secrets";
 import { ThisComputer } from "@/components/settings/ThisComputer";
 import { navigate, openSettings, useRoute, type SettingsSection } from "@/lib/route";
 import { cn } from "@/lib/utils";
@@ -27,7 +26,6 @@ export const SETTINGS_GROUPS: { label: string; items: Item[] }[] = [
       { id: "project", label: "Project and GitHub", icon: Plug, words: "connect folder repo sign in sync import issues labels dpaperwork tasks source where work comes from" },
       { id: "file", label: "Codebase file", icon: FileCog, words: "project.toml factory.toml checks limits agent model gates worktree services proof sandbox docker e2b daytona cloud where work runs" },
       { id: "skills", label: "Skills", icon: BookOpenText, words: "SKILL.md" },
-      { id: "secrets", label: "Secrets", icon: KeyRound, words: "keychain password store token delivery" },
     ],
   },
   {
@@ -47,7 +45,6 @@ const PAGES: Record<SettingsSection, () => React.JSX.Element> = {
   project: ProjectConnection,
   file: ProjectSettingsView,
   skills: SkillsView,
-  secrets: Secrets,
   orchestrator: OrchestratorSettings,
   computer: ThisComputer,
   appearance: Appearance,

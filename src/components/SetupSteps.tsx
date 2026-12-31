@@ -20,7 +20,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/card-bits";
 import { showGettingStarted } from "@/components/GettingStarted";
 import { DiffLines } from "@/components/DiffLines";
-import { pickBlueprint, Problems, WaySummary, BlueprintPicker } from "@/components/WaySummary";
+import { Problems, WaySummary, BlueprintPicker } from "@/components/WaySummary";
 import { engine, orchestrator, type AgentChoice, type SetupFile, type SetupView, type WayOfWorking } from "@/lib/engine";
 import { lineDiff } from "@/lib/lineDiff";
 import { message } from "@/lib/message";
@@ -172,7 +172,6 @@ function ReadDraft({ folder, view, way, setup }: { folder: string; view: SetupVi
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState(false);
-  const commands = way.commands.reduce((n, p) => n + p.commands.filter((c) => !c.approved).length, 0);
   const files = view.files.length;
   // Against what the project does now; a first setup has nothing to differ from.
   const changes = setup.way?.set_up ? wayChanges(setup.way, way) : null;
@@ -256,7 +255,7 @@ function ReadDraft({ folder, view, way, setup }: { folder: string; view: SetupVi
         note={
           files === 0
             ? "The project already works this way."
-            : `Using it writes ${files} ${files === 1 ? "file" : "files"} to ${repoName(folder)}${commands ? ` and allows the ${commands === 1 ? "command" : `${commands} commands`} shown in the steps` : ""}.${view.way?.base_branch ? " Nothing is committed." : ""}`
+            : `Using it writes ${files} ${files === 1 ? "file" : "files"} to ${repoName(folder)}.${view.way?.base_branch ? " Nothing is committed." : ""}`
         }
         error={error}
         actions={(changing) => (

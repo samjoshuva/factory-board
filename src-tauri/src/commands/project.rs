@@ -193,17 +193,6 @@ mod link_tests {
     }
 }
 
-#[tauri::command(async)]
-pub fn command_approvals(engine: State<AppEngine>, folder: String) -> Vec<factory_board_engine::PhaseCommands> {
-    engine.lock().command_approvals(folder.trim())
-}
-
-/// The secrets the Blueprints name and whether each is stored. Never the value.
-#[tauri::command(async)]
-pub fn secrets(engine: State<AppEngine>, folder: String) -> Vec<factory_board_engine::SecretStatus> {
-    engine.lock().secrets(folder.trim())
-}
-
 /// The Project's skills (folders with a SKILL.md), each with its problems and the phases using it.
 #[tauri::command(async)]
 pub fn skills(engine: State<AppEngine>, folder: String) -> Result<Vec<factory_board_engine::Skill>, String> {

@@ -1895,7 +1895,7 @@ impl Default for Fakes {
     }
 }
 
-/// An in-memory keychain for the secrets delivery commands need. `peek` lets a test see what a
+/// An in-memory keychain for secrets. `peek` lets a test see what a
 /// real keychain would hold.
 #[derive(Default)]
 pub struct InMemorySecretStore {

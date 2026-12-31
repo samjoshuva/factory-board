@@ -61,7 +61,7 @@ impl Engine {
                 _ if name.starts_with("Service ") => not_ready,
                 _ if name.starts_with("Check ") => not_ready && runs_checks,
                 _ if name.starts_with("Screenshot recipe ") => not_ready && asks(ProofKind::Ui),
-                // Delivery secrets, the agent sandbox and the end-to-end suite hold nobody.
+                // The agent sandbox and the end-to-end suite hold nobody.
                 _ => false,
             };
             if holds {

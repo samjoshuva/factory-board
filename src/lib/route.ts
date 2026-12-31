@@ -4,8 +4,8 @@ export type View = "kanban" | "activity" | "retro" | "blueprints" | "settings" |
 export const VIEWS: readonly View[] = ["kanban", "activity", "retro", "blueprints", "settings", "new-factory"];
 
 /** The parts of the Settings page, in the order its list shows them. */
-export type SettingsSection = "project" | "file" | "skills" | "secrets" | "orchestrator" | "computer" | "appearance";
-export const SETTINGS_SECTIONS: readonly SettingsSection[] = ["project", "file", "skills", "secrets", "orchestrator", "computer", "appearance"];
+export type SettingsSection = "project" | "file" | "skills" | "orchestrator" | "computer" | "appearance";
+export const SETTINGS_SECTIONS: readonly SettingsSection[] = ["project", "file", "skills", "orchestrator", "computer", "appearance"];
 
 export interface Route {
   view: View;

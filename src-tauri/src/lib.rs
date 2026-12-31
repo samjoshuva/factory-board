@@ -71,7 +71,7 @@ pub fn run() {
             let dir = app.path().app_data_dir()?;
             let mut ports = Fakes::new().ports(0);
             ports.before_build = factory_board_engine::config::BeforeBuild::Hold;
-            // Delivery secrets live only in the Keychain.
+            // Secrets live only in the Keychain.
             ports.secrets = Arc::new(keychain::KeychainSecretStore);
             ports.sources = Arc::new(dpaperwork::Dpaperwork::default());
             ports.github = Arc::new(GhCli::new(LocalIssues::new(dir.join("issue-counter"))));
@@ -191,11 +191,9 @@ pub fn run() {
             commands::project::checks_change,
             commands::project::step_reshape,
             commands::project::blueprint_templates,
-            commands::project::command_approvals,
             commands::project::skills,
             commands::project::orchestrator_instructions,
             commands::project::open_skill_folder,
-            commands::project::secrets,
             commands::project::default_clone_parent,
             commands::project::choose_folder,
             commands::project::open_in_browser,

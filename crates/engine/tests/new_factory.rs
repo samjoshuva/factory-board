@@ -136,7 +136,6 @@ fn review_shows_every_file_in_full_and_every_command_read_from_the_drafted_files
     let drafted: Vec<&str> = way.outline.blueprints[0].steps.iter().map(|s| s.step.name.as_str()).collect();
     assert_eq!(drafted, software.steps.iter().map(|s| s.step.name.as_str()).collect::<Vec<_>>());
     assert!(factory_board_engine::blueprint::parse(&template_text).is_ok());
-    assert!(way.commands.iter().flat_map(|p| &p.commands).all(|c| !c.approved));
     assert!(v.problems.is_empty(), "{:?}", v.problems);
 }
 
@@ -147,7 +146,6 @@ fn create_writes_the_files_and_lands_on_the_new_factorys_board() {
     filled(&mut f);
     say(&mut f, FactoryCommand::ReviewDraft);
     let reviewed: Vec<_> = view(&f).files.iter().map(|x| (x.path.clone(), x.text.clone())).collect();
-    let commands: Vec<String> = view(&f).way.unwrap().commands.iter().flat_map(|p| p.commands.iter().map(|c| c.command.clone())).collect();
 
     let events = say(&mut f, FactoryCommand::CreateFactory);
     assert!(matches!(&events[0], FactoryEvent::FactoryCreated { .. }), "{events:?}");
@@ -168,11 +166,6 @@ fn create_writes_the_files_and_lands_on_the_new_factorys_board() {
     assert_eq!(f.engine().state().project.as_ref().unwrap().folder, CODE);
     assert_eq!(f.engine().state().github.source, SourceChoice::None);
 
-    // Accepting approved the commands that were shown.
-    let approved: Vec<String> = f.engine().state().command_approvals.iter().map(|a| a.command.clone()).collect();
-    for c in &commands {
-        assert!(approved.contains(c), "{c} not approved");
-    }
     // The Factory reads from its home from now on.
     assert!(f.factory_file().unwrap().is_some());
 }

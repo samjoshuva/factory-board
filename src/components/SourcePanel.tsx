@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Ban, Loader2 } from "lucide-react";
+import { Ban } from "lucide-react";
 import { toast } from "sonner";
 import { DpaperworkMark, GithubMark } from "@/components/BrandMarks";
 import { DpaperworkSignIn, SourceTile } from "@/components/SourceGuide";

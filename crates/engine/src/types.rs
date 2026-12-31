@@ -260,9 +260,6 @@ pub struct BoardState {
     /// The folder connected as a Project, whether or not it is a Git repository.
     #[serde(default)]
     pub project: Option<ProjectFolder>,
-    /// Commands a person approved to run in a phase, by the exact text. A changed command is a new one.
-    #[serde(default)]
-    pub command_approvals: Vec<crate::phase_commands::CommandApproval>,
     /// What the last try of the Project found (Readiness). `None` until the first try.
     #[serde(default)]
     pub readiness: Option<crate::readiness::Readiness>,
@@ -1628,10 +1625,6 @@ pub enum Command {
     /// run, not superseded, with the card in its checks phase and not running. Only a person can:
     /// no agent or Orchestrator tool does this, and the next Proving run reviews afresh.
     OverrideReview { card: CardId, run: u32, note: String },
-    /// A person approves the commands of one phase as they stand in `blueprint.toml`. Refused when
-    /// the file no longer lists exactly these, so what is approved is what was shown. Until then
-    /// the board runs none of them.
-    ApproveCommands { repo: String, #[serde(alias = "workflow")] blueprint: String, phase: String, commands: Vec<String> },
     /// Draft how the project works from what the person wrote (or a change to the draft, or to the
     /// project's files when there is none). An agent reads the project; nothing is written to it.
     /// Blocks until done.
@@ -1644,11 +1637,6 @@ pub enum Command {
     AcceptSetup { repo: String, number: u32 },
     /// Throw the draft away. One being drafted is dropped when it ends.
     DiscardSetup,
-    /// A person enters or replaces a secret a Blueprint's delivery names. It goes to the keychain
-    /// and nowhere else; see `secrets.rs`.
-    SetSecret { repo: String, name: String, value: crate::Secret },
-    /// A person removes a stored secret. A delivery that needs it asks again.
-    RemoveSecret { repo: String, name: String },
     /// Create or edit a skill of the project: the folder `.claude/skills/<name>` with its
     /// `SKILL.md`. `previous` is the text the person opened (`None` when creating): creating never
     /// overwrites a skill, and an edit is refused when the file changed since. Refused for an
@@ -1762,7 +1750,6 @@ pub enum Event {
     /// A sync finished. `error` is set if sending writes stopped early; the rest stay queued.
     Synced { imported: usize, pending_writes: usize, error: Option<String> },
     ConfigApproved { repo: String, path: String },
-    CommandsApproved { #[serde(alias = "workflow")] blueprint: String, phase: String, commands: Vec<String> },
     /// One live line of what the agent drafting a setup is doing.
     SetupProgress { text: String },
     SetupDrafted { repo: String, number: u32 },
@@ -1770,9 +1757,6 @@ pub enum Event {
     SetupDiscarded,
     /// A setup was written into the project.
     SetupAccepted { repo: String, files: Vec<String> },
-    /// A secret was stored or replaced. Never carries the value.
-    SecretStored { name: String },
-    SecretRemoved { name: String },
     /// A skill was created or edited in the project's `.claude/skills`.
     SkillSaved { repo: String, name: String },
     /// The Orchestrator's instructions for a Blueprint were created or edited.
@@ -1874,14 +1858,11 @@ impl Command {
             Command::ConnectFolder { folder: repo }
             | Command::SaveConfig { repo, .. }
             | Command::SaveBlueprint { repo, .. }
-            | Command::ApproveCommands { repo, .. }
             | Command::DraftSetup { repo, .. }
             | Command::AskForFix { repo, .. }
             | Command::MakeRepairTicket { repo, .. }
             | Command::StandardSetup { repo, .. }
             | Command::AcceptSetup { repo, .. }
-            | Command::SetSecret { repo, .. }
-            | Command::RemoveSecret { repo, .. }
             | Command::SaveSkill { repo, .. }
             | Command::SaveOrchestratorInstructions { repo, .. }
             | Command::DeleteSkill { repo, .. }

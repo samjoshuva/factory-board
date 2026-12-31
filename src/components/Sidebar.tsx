@@ -3,7 +3,6 @@ import {
   Ellipsis,
   ChartColumnBig,
   Columns3,
-  Layers,
   Repeat2,
   Settings,
   Workflow,

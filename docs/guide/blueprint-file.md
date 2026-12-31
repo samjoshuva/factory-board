@@ -62,10 +62,9 @@ With more than one, write `default = "name"` at the top for cards no label picks
 | --- | --- |
 | `"pull request"` | Merges a pull request, or the branch if there is no GitHub |
 | `"folder"` | Saves the files where you choose |
-| `{ commands = [...], secrets = [...] }` | Runs your own commands. You must allow each one first |
 | left out | Nothing is delivered. The card is done |
 
-A delivery command may need a password or key. List its name in `secrets`, and Factory asks for the value and keeps it in your system's password store. Never write the value in the file.
+Files from an older version may have `{ commands = [...] }` here. Factory no longer runs those commands: run them yourself, or in your own CI, once the card is done.
 
 The checks and proof that run on your code are in `project.toml`, with how many times a failed card is tried again. See [Project settings](/docs/project-settings).
 

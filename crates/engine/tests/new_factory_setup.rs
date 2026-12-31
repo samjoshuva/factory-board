@@ -193,10 +193,7 @@ fn review_shows_every_drafted_file_in_full_and_every_command() {
     assert_eq!(skill.text.trim_end(), SKILL.trim_end());
     let wf = v.files.iter().find(|x| x.path == ".factory/blueprint.toml").unwrap();
     assert!(wf.text.contains("./smoke.sh"));
-    let way = v.way.expect("read from the drafted files");
-    let commands: Vec<&str> = way.commands.iter().flat_map(|p| p.commands.iter().map(|c| c.command.as_str())).collect();
-    assert!(commands.contains(&"./smoke.sh"), "{commands:?}");
-    assert!(way.commands.iter().flat_map(|p| &p.commands).all(|c| !c.approved));
+    assert!(v.way.expect("read from the drafted files").set_up);
 }
 
 #[test]
@@ -209,8 +206,6 @@ fn create_writes_what_was_reviewed_into_the_home_and_each_codebase() {
     assert!(fakes.repo.get(".factory/blueprint.toml").unwrap().contains("Build it"));
     assert!(fakes.repo.get(".claude/skills/build-app/SKILL.md").is_some());
     assert_eq!(f.list().last().unwrap().codebases.len(), 2);
-    let approved: Vec<String> = f.engine().state().command_approvals.iter().map(|a| a.command.clone()).collect();
-    assert!(approved.contains(&"./smoke.sh".to_string()), "{approved:?}");
 }
 
 #[test]

@@ -83,8 +83,6 @@ fn what_a_person_reads_comes_from_the_drafted_files() {
     assert_eq!(way.outline.blueprints[0].steps[0].problems, Vec::<String>::new(), "its skill is in the draft");
     assert_eq!(way.checks[0].command, "pnpm run test");
     assert_eq!(way.base_branch.as_deref(), Some("trunk"));
-    assert_eq!((way.commands[0].phase.as_str(), way.commands[0].commands[0].command.as_str()), ("Delivery", "./smoke.sh"));
-    assert!(!way.commands[0].commands[0].approved);
 }
 
 #[test]
@@ -111,7 +109,7 @@ fn accepting_writes_the_files_and_approves_the_commands_shown() {
     assert_eq!(fakes.repo.get("project.toml").as_deref(), Some(CONFIG));
     assert!(engine.setup_view("/repo").is_none());
     let way = engine.way_of_working("/repo");
-    assert!(way.set_up && way.commands[0].commands[0].approved);
+    assert!(way.set_up);
     assert_eq!(engine.state().described["/repo"], [WORDS]);
     assert!(engine.state().blueprints.contains_key("app"), "cards are placed by the new Blueprint at once");
 }

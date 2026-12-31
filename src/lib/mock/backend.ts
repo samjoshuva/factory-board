@@ -28,8 +28,6 @@ import type {
   Kanban,
   MorningReview,
   NeedsYou,
-  PhaseCommands,
-  SecretStatus,
   Skill,
   BlueprintOutline,
   CheckResult,
@@ -255,7 +253,7 @@ export function createMock() {
     if (new URLSearchParams(window.location.search).get("demo") === "blueprints") {
       file.blueprints.docs = {
         labels: ["docs"],
-        deliver: { commands: ["./scripts/publish.sh docs"], secrets: ["DOCS_PUBLISH_TOKEN"] },
+        deliver: "folder",
         checker: null,
         steps: [
           { name: "Draft", do: "Write the first draft from the brief.", skills: ["write-article"] },
@@ -279,17 +277,6 @@ export function createMock() {
       }),
     ),
   });
-  /** Commands a person approved, by Blueprint, phase and exact text: a changed command is a new one. */
-  const approvedCommands = new Set<string>();
-  /** Names of secrets a person stored; the mock keeps no values at all. */
-  const storedSecrets = new Set<string>();
-  /** A file's delivery commands, by Blueprint, with whether a person allowed each. */
-  const commandsOf = (text: string): PhaseCommands[] =>
-    outlineOf(text).blueprints.flatMap((w) => {
-      const commands = typeof w.deliver === "object" && w.deliver ? w.deliver.commands : [];
-      if (!commands.length) return [];
-      return [{ blueprint: w.name, phase: "Delivery", commands: commands.map((command) => ({ command, approved: approvedCommands.has(`${w.name}\nDelivery\n${command}`) })) }];
-    });
   const columnDefs = (): { name: string; step: StepType | null; plan: boolean; phase: string; place: Place }[] => {
     const [plan, build] = agentSteps();
     const column = (name: string, step: StepType | null, place: Place, first = false) => ({ name, step, plan: first, phase: name, place });
@@ -662,21 +649,17 @@ export function createMock() {
       if (name) skillFiles.set(name, { content: text, files: skillFiles.get(name)?.files ?? [] });
     }
   };
-  const approveCommandList = (list: PhaseCommands[]) =>
-    list.forEach((p) => p.commands.forEach((c) => approvedCommands.add(`${p.blueprint}\n${p.phase}\n${c.command}`)));
 
   // --- Setup: say how you work, read the draft, accept it ---
   const setup = createSetup({
     templates: TEMPLATES.map((x) => ({ id: x.id, text: x.text, skills: x.skills.map(([name, text]) => ({ name, text })) })),
     outlineOf,
-    commandsOf,
     read: (path) => {
       if (path === "blueprint.toml") return blueprintFile;
       if (path === "project.toml") return projectFile;
       return skillFiles.get(/^\.claude\/skills\/([^/]+)\/SKILL\.md$/.exec(path)?.[1] ?? "")?.content ?? null;
     },
     write: writeProjectFile,
-    approve: approveCommandList,
     defaultBlueprint: defaultBlueprintFull,
     hasGit: () => demoFolderSlug(readRepoFolder()) !== null || !empty,
     defaultConfig: demoConfig,
@@ -719,7 +702,6 @@ export function createMock() {
     empty,
     // Creating writes the first Codebase's files into the demo board and approves what was shown.
     write: writeProjectFile,
-    approve: approveCommandList,
     // Read when asked: the repo list is made further down, and follows the demo's sign-in.
     repos: () => repos.list(),
     login: "samjoshuva",
@@ -1305,35 +1287,6 @@ export function createMock() {
         bad ? { ...out, problems: ['blueprint "bug": the board cannot show named proof files yet.'] } : out,
         80,
       );
-    },
-    commandApprovals: async () => delay(commandsOf(blueprintFile ?? defaultBlueprintFull()), 60),
-    approveCommands: async (_repo, blueprint, phase, commands) => {
-      const shown = commandsOf(blueprintFile ?? defaultBlueprintFull()).find((p) => p.blueprint === blueprint && p.phase === phase);
-      if (!shown || shown.commands.map((c) => c.command).join("\n") !== commands.join("\n")) {
-        throw new Error(`the commands of step "${phase}" are not what you were shown: blueprint.toml changed. Fix: reload and read them again.`);
-      }
-      for (const c of commands) approvedCommands.add(`${blueprint}\n${phase}\n${c}`);
-      return delay([{ type: "commands_approved", blueprint, phase, commands }], 60);
-    },
-    secrets: async () => {
-      const found = new Map<string, SecretStatus>();
-      for (const w of outlineFlows(blueprintFile ?? defaultBlueprintFull()).blueprints) {
-        for (const name of (typeof w.deliver === "object" && w.deliver?.secrets) || []) {
-          const own = found.get(name) ?? { name, stored: storedSecrets.has(name), used_by: [] };
-          own.used_by.push(`${w.name} / Delivery`);
-          found.set(name, own);
-        }
-      }
-      return delay([...found.values()], 40);
-    },
-    setSecret: async (_repo, name, value) => {
-      if (!value.trim()) throw new Error(`the secret "${name}" is empty. Fix: enter its value.`);
-      storedSecrets.add(name);
-      return delay([{ type: "secret_stored", name }], 40);
-    },
-    removeSecret: async (_repo, name) => {
-      storedSecrets.delete(name);
-      return delay([{ type: "secret_removed", name }], 40);
     },
     skills: async () =>
       delay(

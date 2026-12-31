@@ -6,7 +6,7 @@ import { addCheck } from "@/lib/mock/blueprintFile";
  * steps before it, a change clears the review, two Codebases each say what they own) so the
  * flow can be exercised in a plain browser.
  */
-import type { SourceChoice, RepoChoice, DraftCodebase, DraftSetup, FactoryEvent, SetupNews, PhaseCommands, DraftFile, DraftStep, DraftView, FactoryCommand, FactoryDraft, FactorySummary, WayOfWorking } from "@/lib/engine";
+import type { SourceChoice, RepoChoice, DraftCodebase, DraftSetup, FactoryEvent, SetupNews, DraftFile, DraftStep, DraftView, FactoryCommand, FactoryDraft, FactorySummary, WayOfWorking } from "@/lib/engine";
 import { DRAFT_STEPS } from "@/lib/engine";
 import { demoFolderSlug } from "@/lib/mock/repos";
 import { repoName } from "@/lib/repoFolder";
@@ -20,7 +20,6 @@ interface Deps {
   empty: boolean;
   /** Put a file in the demo board's Project. */
   write: (path: string, text: string) => Promise<void>;
-  approve: (commands: PhaseCommands[]) => void;
   /** The repos the demo account can see, with why one cannot be a home. Rejects when signed out, in the sign-in words. */
   repos: () => Promise<RepoChoice[]>;
   /** The demo account's login, so a new repo's full name can be shown. */
@@ -260,8 +259,6 @@ export function createFactories(deps: Deps) {
     // The first Codebase's own files are where the Blueprint's skills are read from.
     const drafted = Object.fromEntries(list.filter((f) => first && f.folder === first.folder).map((f) => [f.path, f.text]));
     const way = text ? deps.way(text, config, drafted) : null;
-    // Whatever a Factory approved before, these commands are shown as not approved yet.
-    way?.commands.forEach((p) => p.commands.forEach((c) => (c.approved = false)));
     return structuredClone({
       draft,
       setup: words ? ({ number: words.number, state: words.state, words: words.words, asked: words.asked, failure: words.failure, summary: words.summary, cost_usd: words.cost_usd } satisfies DraftSetup) : null,
@@ -472,7 +469,6 @@ export function createFactories(deps: Deps) {
           if (f.path === ".factory/blueprint.toml") await deps.write("blueprint.toml", f.text);
           else if (f.folder === first.folder) await deps.write(f.path, f.text);
         }
-        deps.approve(view()?.way?.commands ?? []);
         if (draft.source) deps.useSource(draft.source);
         draftToken = null;
         const id = `factory-${made.length + 1}`;
